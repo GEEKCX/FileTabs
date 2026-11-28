@@ -119,6 +119,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     private string _title = "New tab";
     private bool _isActive;
+    private string? _dropTargetHint;
     private bool _isPinned;
     private string _tabKind = "Folder";
     private ShellObject? _paneRebuildTarget;
@@ -156,6 +157,21 @@ public sealed class BrowserTab : INotifyPropertyChanged
         set
         {
             _isActive = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// 跨标签拖放悬停提示（"移动到 xxx"/"复制到 xxx"）；null 表示当前不是
+    /// 拖放目标。放在标签对象上走绑定驱动模板里的高亮层，避免 code-behind
+    /// 直接翻找模板内部元素。
+    /// </summary>
+    public string? DropTargetHint
+    {
+        get => _dropTargetHint;
+        set
+        {
+            _dropTargetHint = value;
             OnPropertyChanged();
         }
     }

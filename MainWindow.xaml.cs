@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -18,6 +19,7 @@ using DragDropEffects = System.Windows.DragDropEffects;
 using DragEventArgs = System.Windows.DragEventArgs;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MessageBox = System.Windows.MessageBox;
+using Point = System.Windows.Point;
 using Button = System.Windows.Controls.Button;
 using MenuItem = System.Windows.Controls.MenuItem;
 using TextBlock = System.Windows.Controls.TextBlock;
@@ -29,6 +31,45 @@ using MessageBoxResult = System.Windows.MessageBoxResult;
 using Wpf.Ui.Controls;
 
 namespace FileTabs;
+
+/// <summary>
+/// 跨标签拖放的纯判定逻辑：effect 跟随修饰键、可落目标判定、标签矩形命中。
+/// 与窗口和 OLE 细节解耦，单测直接覆盖。
+/// </summary>
+public static class TabDropLogic
+{
+    // 与 OLE 的 DROPEFFECT_* 同值；WPF 的 DragDropEffects 枚举也是同一组数值。
+    public const uint DropEffectNone = 0;
+    public const uint DropEffectCopy = 1;
+    public const uint DropEffectMove = 2;
+
+    /// <summary>
+    /// 拖放语义跟随修饰键：无修饰键与 Shift 都是移动，Ctrl 是复制，
+    /// 与资源管理器的默认口径一致。
+    /// </summary>
+    public static uint DropEffectFor(bool ctrl, bool shift)
+        => ctrl ? DropEffectCopy : DropEffectMove;
+
+    /// <summary>
+    /// 虚拟文件夹（"此电脑"等，路径以 :: 开头）与空路径都不是真实目录，
+    /// 文件没法落进去，一律拒绝。
+    /// </summary>
+    public static bool IsDroppableTarget(string? path)
+        => !string.IsNullOrWhiteSpace(path) && !path.StartsWith("::", StringComparison.Ordinal);
+
+    /// <summary>
+    /// 标签矩形命中测试：返回命中的索引，全部未命中返回 -1。
+    /// 相邻标签矩形有重叠时先声明的（左侧）标签胜出。
+    /// </summary>
+    public static int HitTestTabIndex(IReadOnlyList<Rect> tabRects, Point p)
+    {
+        for (var i = 0; i < tabRects.Count; i++)
+        {
+            if (tabRects[i].Contains(p)) return i;
+        }
+        return -1;
+    }
+}
 
 public partial class MainWindow : FluentWindow
 {
@@ -88,6 +129,14 @@ public partial class MainWindow : FluentWindow
     private BrowserTab? _pendingBreadcrumbTab;
     private BreadcrumbSegment? _lastBreadcrumbClickSegment;
     private DateTime _lastBreadcrumbClickAt;
+    // 面包屑原始段列表（折叠不破坏它）；折叠计划缓存避免 resize 每 tick 重建。
+    private List<BreadcrumbSegment> _breadcrumbSegments = new();
+    private BreadcrumbCollapsePlan? _lastBreadcrumbPlan;
+    // 行内项目计数：Items.Count 必须在后台线程读（架构规则），请求键丢弃过期结果。
+    private int _itemCountRequest;
+    private bool _itemCountUpdateQueued;
+    private bool _itemCountHasValue;
+    private DateTime _lastItemCountReadAt;
     private DateTime _addressEditEnteredAt;
     private bool _addressOpenedByBreadcrumbClick;
     private string _addressDisplayText = string.Empty;
@@ -120,6 +169,8 @@ public partial class MainWindow : FluentWindow
         // 还是上一次布局的值，拖窗口时会一直落后一步，右边按钮会被挤出去。
         MainTitleBar.SizeChanged += (_, _) => UpdateTitleBarLayout();
         TabBar.SizeChanged += (_, _) => UpdateTabWidth();
+        // 宽度不够时把长路径折叠成「…」，窗口 resize 时重算（任务2）。
+        BreadcrumbBar.SizeChanged += (_, _) => ApplyBreadcrumbDisplay();
         SizeChanged += (_, _) => TrackNormalWindowBounds();
         LocationChanged += (_, _) => TrackNormalWindowBounds();
         StateChanged += (_, _) => TrackNormalWindowBounds();
@@ -225,6 +276,10 @@ public partial class MainWindow : FluentWindow
         SearchBox.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SearchPanel.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SearchToggleButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
+        // Arke 的 count 档位：行宽不够时行内计数先让路给按钮。
+        ItemCountText.Visibility = collapsed || !_itemCountHasValue
+            ? Visibility.Collapsed
+            : Visibility.Visible;
     }
 
     // Sizes of the pieces WPF-UI puts to the right of the TitleBar Header.
@@ -1217,6 +1272,8 @@ public partial class MainWindow : FluentWindow
         UpdatePasteButton();
         UpdateRenameButton();
         UpdateFileCommandButtons();
+        // 显示的路径变了（导航完成或切标签）：行内计数立即跟随焦点窗格刷新。
+        QueueItemCountUpdate(force: true);
     }
 
     /// <summary>
@@ -1254,15 +1311,12 @@ public partial class MainWindow : FluentWindow
     private void UpdateBreadcrumbs(string parsingPath, string? shellName = null)
     {
         var displayText = ShellDisplayName(parsingPath, shellName);
-        BreadcrumbItems.ItemsSource = BuildBreadcrumbs(parsingPath, displayText, shellName);
+        // 路径变化即重置折叠状态：新路径一律按当前可用宽度重算显示项。
+        _breadcrumbSegments = BuildBreadcrumbs(parsingPath, displayText, shellName);
+        _lastBreadcrumbPlan = null;
+        ApplyBreadcrumbDisplay();
         ShowBreadcrumb(shouldEdit: false);
     }
-
-    private sealed record BreadcrumbSegment(
-        string Path,
-        string Label,
-        int TextStart,
-        int TextLength);
 
     // Friendly label for a shell location. Drive paths pass through unchanged;
     // virtual folders fall back to the known Chinese names, then to the shell
@@ -1381,6 +1435,67 @@ public partial class MainWindow : FluentWindow
         return result;
     }
 
+    // ---------- 面包屑折叠显示 ----------
+
+    // 按当前可用宽度重建面包屑显示项：宽度充足全显示，不足时从中间折叠成
+    // 「…」（盘符与当前文件夹保留）。折叠算法在 BreadcrumbCollapse.Plan，
+    // 这里只负责用 FormattedText 实测宽度并喂给纯函数。
+    private void ApplyBreadcrumbDisplay()
+    {
+        var segments = _breadcrumbSegments;
+        if (segments.Count == 0)
+        {
+            BreadcrumbItems.ItemsSource = null;
+            _lastBreadcrumbPlan = null;
+            return;
+        }
+        // BreadcrumbBar 的 Padding 已给 AddressTail 预留 56px，再留 4px 余量。
+        var available = BreadcrumbBar.ActualWidth
+                        - BreadcrumbBar.Padding.Left - BreadcrumbBar.Padding.Right - 4;
+        if (available <= 0 || segments.Count < 3)
+        {
+            BreadcrumbItems.ItemsSource = BreadcrumbCollapse.BuildDisplayItems(
+                segments, BreadcrumbCollapsePlan.None);
+            _lastBreadcrumbPlan = BreadcrumbCollapsePlan.None;
+            return;
+        }
+
+        // 每项渲染宽度 = 段间 › + Margin(0,0,2,0) + 标签 + 段 Border 左右 Padding。
+        var chevronWidth = MeasureBreadcrumbTextWidth("›") + 2;
+        var widths = new double[segments.Count];
+        for (var i = 0; i < segments.Count; i++)
+        {
+            widths[i] = MeasureBreadcrumbTextWidth(segments[i].Label) + chevronWidth + 6;
+        }
+        var ellipsisWidth = MeasureBreadcrumbTextWidth("…") + chevronWidth + 6;
+        var plan = BreadcrumbCollapse.Plan(widths, available, ellipsisWidth);
+        if (_lastBreadcrumbPlan is not null && plan == _lastBreadcrumbPlan)
+        {
+            return; // resize 中跨过阈值才重建，避免每个 tick 都重新生成容器
+        }
+        _lastBreadcrumbPlan = plan;
+        BreadcrumbItems.ItemsSource = BreadcrumbCollapse.BuildDisplayItems(segments, plan);
+    }
+
+    private double MeasureBreadcrumbTextWidth(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        var typeface = new Typeface(
+            BreadcrumbItems.FontFamily,
+            FontStyles.Normal,
+            FontWeights.Normal,
+            FontStretches.Normal);
+        var formatted = new FormattedText(
+            text,
+            CultureInfo.CurrentCulture,
+            System.Windows.FlowDirection.LeftToRight,
+            typeface,
+            BreadcrumbItems.FontSize,
+            System.Windows.Media.Brushes.Black, // 宽度测量与颜色无关，占位画刷即可
+            VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        return formatted.Width;
+    }
+
     private void ShowBreadcrumb(bool shouldEdit)
     {
         if (shouldEdit)
@@ -1497,6 +1612,123 @@ public partial class MainWindow : FluentWindow
         _pendingBreadcrumbTab = null;
         _lastBreadcrumbClickSegment = null;
         _lastBreadcrumbClickAt = default;
+    }
+
+    // ---------- 面包屑「…」与段间 › 菜单 ----------
+
+    // 「…」段：左键弹出被隐藏层级的菜单；右键由 ContextMenu 默认行为打开。
+    private void BreadcrumbEllipsis_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BreadcrumbEllipsis ellipsis } target)
+        {
+            return;
+        }
+        e.Handled = true;
+        CancelBreadcrumbInteraction();
+        if (ellipsis.HiddenSegments.Count == 0 || target.ContextMenu is not { } menu) return;
+        menu.PlacementTarget = target;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    // 「…」菜单项：跳到被隐藏的那一层。
+    private void HiddenBreadcrumb_Click(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not MenuItem { DataContext: BreadcrumbSegment segment }) return;
+        e.Handled = true;
+        CancelBreadcrumbInteraction();
+        NavigateActive(segment.Path);
+    }
+
+    // 段间 ›：点击才枚举左侧段的同级文件夹（懒加载，绝不在 BuildBreadcrumbs
+    // 里枚举）。枚举在 Task.Run 后台线程（架构规则），无权限/慢盘时菜单显示
+    // 「无法读取」，异常不落到 UI。
+    private async void BreadcrumbChevron_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement target)
+        {
+            e.Handled = true;
+            return;
+        }
+        // 「…」段前的 › 同样吞掉事件，避免落到空白处的编辑态。
+        if (target.DataContext is not BreadcrumbSegment segment)
+        {
+            e.Handled = true;
+            return;
+        }
+        e.Handled = true;
+        CancelBreadcrumbInteraction();
+        var parent = BreadcrumbCollapse.SiblingMenuParent(segment.Path);
+        if (parent is null) return; // 盘符段（首段）之前没有父层：› 保持装饰性
+
+        SiblingFolderListing listing;
+        try
+        {
+            listing = await Task.Run(() => BreadcrumbCollapse.EnumerateSiblingFolders(parent));
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or ArgumentException)
+        {
+            listing = SiblingFolderListing.FailedListing;
+        }
+        // await 期间路径可能已变：段实例不再挂在面包屑上就丢弃结果。
+        if (!ReferenceEquals(target.DataContext, segment) || !target.IsLoaded || _isClosing) return;
+        OpenSiblingMenu(target, segment, listing);
+    }
+
+    private void OpenSiblingMenu(
+        FrameworkElement target,
+        BreadcrumbSegment segment,
+        SiblingFolderListing listing)
+    {
+        var menu = new ContextMenu
+        {
+            PlacementTarget = target,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+        };
+        if (listing.Failed)
+        {
+            menu.Items.Add(new MenuItem { Header = "无法读取", IsEnabled = false });
+        }
+        else if (listing.Folders.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "（没有同级文件夹）", IsEnabled = false });
+        }
+        else
+        {
+            // 超大目录截断，菜单无界会把 UI 卡在布局上。
+            const int MaxSiblingMenuItems = 200;
+            var currentPath = segment.Path;
+            var shown = 0;
+            foreach (var folder in listing.Folders)
+            {
+                if (shown >= MaxSiblingMenuItems) break;
+                shown++;
+                var item = new MenuItem { Header = folder.Name, ToolTip = folder.Path, Tag = folder.Path };
+                if (BreadcrumbCollapse.IsSameFolder(folder.Path, currentPath))
+                {
+                    item.FontWeight = FontWeights.Bold; // 当前段加粗（Arke 口径）
+                }
+                item.Click += SiblingFolderMenu_Click;
+                menu.Items.Add(item);
+            }
+            if (listing.Folders.Count > shown)
+            {
+                menu.Items.Add(new MenuItem
+                {
+                    Header = $"… 共 {listing.Folders.Count} 个文件夹",
+                    IsEnabled = false,
+                });
+            }
+        }
+        menu.IsOpen = true;
+    }
+
+    private void SiblingFolderMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string path }) return;
+        e.Handled = true;
+        CancelBreadcrumbInteraction();
+        NavigateActive(path);
     }
 
     private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -2328,6 +2560,204 @@ public partial class MainWindow : FluentWindow
         UpdateFileCommandButtons();
     }
 
+    // ---------- 跨标签页拖放 ----------
+
+    // 标签项左右各 8px 是负边距造型的重叠/留白区（见标签模板 TabRoot 的
+    // Margin="-8,6,-8,0"），命中区按可见标签体计算：左右各收缩 8px。
+    private const double TabHitInset = 8;
+
+    // 拖放会话内只解析一次的源信息：DragOver 随每次鼠标移动回调，
+    // 反复读 data object 是纯浪费。
+    private bool _tabDropHasFiles;
+    private string? _tabDropSourceDir;
+
+    /// <summary>
+    /// shell 视图自己发起的拖放 WPF 完全看不到，唯一接入点是窗口 HWND 上的
+    /// OLE drop target。这个注册位被 WPF 自己占着（书签栏 AllowDrop 依赖它，
+    /// 也不能抢），所以直接给 TabBar 开 AllowDrop：OLE 从光标下的窗口沿父链
+    /// 向上找第一个注册目标——悬停在 shell 视图上时命中的是 shell 自己注册的
+    /// 子窗口目标，只有悬停在标签栏这类纯 WPF 区域时才轮到 WPF 注册的窗口级
+    /// 目标并路由到 TabBar，两边互不打架。
+    /// </summary>
+    private void TabBar_DragEnter(object sender, DragEventArgs e)
+    {
+        // 源目录取第一个拖拽文件的所在目录，用于"拖回自己"的早退判断。
+        try
+        {
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            _tabDropHasFiles = files is { Length: > 0 };
+            _tabDropSourceDir = _tabDropHasFiles ? Path.GetDirectoryName(files![0]) : null;
+        }
+        catch
+        {
+            // data object 读取失败按非文件拖放处理，不能把异常抛回 OLE 循环。
+            _tabDropHasFiles = false;
+            _tabDropSourceDir = null;
+        }
+        UpdateTabDropHover(e);
+    }
+
+    private void TabBar_DragOver(object sender, DragEventArgs e) => UpdateTabDropHover(e);
+
+    private void TabBar_DragLeave(object sender, DragEventArgs e) => ClearTabDropHints();
+
+    private void TabBar_Drop(object sender, DragEventArgs e)
+    {
+        var index = FindTabDropIndex(e.GetPosition(TabStrip));
+        ClearTabDropHints();
+        if (index < 0 || index >= _tabs.Count) return;
+        var target = _tabs[index];
+        if (!TabDropLogic.IsDroppableTarget(target.CurrentPath)) return;
+        string[] paths;
+        try
+        {
+            paths = e.Data.GetData(DataFormats.FileDrop) as string[] ?? Array.Empty<string>();
+        }
+        catch
+        {
+            return;
+        }
+        if (paths.Length == 0) return;
+        var copy = TabDropLogic.DropEffectFor(
+            e.KeyStates.HasFlag(DragDropKeyStates.ControlKey),
+            e.KeyStates.HasFlag(DragDropKeyStates.ShiftKey)) == TabDropLogic.DropEffectCopy;
+        e.Effects = copy ? DragDropEffects.Copy : DragDropEffects.Move;
+        e.Handled = true;
+        var source = FocusedTab;
+        var captured = paths.ToList();
+        // Drop 回调仍在 OLE 拖放循环内：文件操作可能弹覆盖确认框、耗时较长，
+        // 一律延后到 Dispatcher 执行，模态等待会把整个拖放流程卡死。
+        Dispatcher.InvokeAsync(() => ExecuteTabDrop(captured, source, index, copy));
+    }
+
+    /// <summary>
+    /// 拖放悬停：命中标签时设置提示文字并回送移动/复制效果；未命中、非文件
+    /// 拖拽、拖回源目录或目标是虚拟文件夹时一律 None 且不高亮。悬停只高亮，
+    /// 不切换标签。Ctrl 按下/松开时 OLE 持续回调 DragOver，提示随之实时切换。
+    /// </summary>
+    private void UpdateTabDropHover(DragEventArgs e)
+    {
+        if (!_tabDropHasFiles)
+        {
+            ClearTabDropHints();
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+        var index = FindTabDropIndex(e.GetPosition(TabStrip));
+        var tab = index >= 0 && index < _tabs.Count ? _tabs[index] : null;
+        if (tab is null
+            || !TabDropLogic.IsDroppableTarget(tab.CurrentPath)
+            || ShellFileOperations.IsSamePath(tab.CurrentPath, _tabDropSourceDir))
+        {
+            ClearTabDropHints();
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+        var ctrl = e.KeyStates.HasFlag(DragDropKeyStates.ControlKey);
+        e.Effects = TabDropLogic.DropEffectFor(ctrl, e.KeyStates.HasFlag(DragDropKeyStates.ShiftKey))
+                == TabDropLogic.DropEffectCopy
+            ? DragDropEffects.Copy
+            : DragDropEffects.Move;
+        e.Handled = true;
+        SetTabDropHint(index, ctrl ? $"复制到 {tab.Title}" : $"移动到 {tab.Title}");
+        ClearOtherTabHints(index);
+    }
+
+    /// <summary>
+    /// 把拖放点换算成标签索引。矩形取自 ItemContainerGenerator 并收缩掉
+    /// 负边距溢出的 8px，让命中区对齐可见标签体。
+    /// </summary>
+    private int FindTabDropIndex(Point p)
+    {
+        try
+        {
+            var rects = new List<Rect>(_tabs.Count);
+            for (var i = 0; i < _tabs.Count; i++)
+            {
+                if (TabStrip.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement container)
+                {
+                    var bounds = container.TransformToAncestor(TabStrip)
+                        .TransformBounds(new Rect(container.RenderSize));
+                    rects.Add(new Rect(
+                        bounds.X + TabHitInset,
+                        bounds.Y,
+                        Math.Max(0, bounds.Width - 2 * TabHitInset),
+                        bounds.Height));
+                }
+                else
+                {
+                    // 容器还没生成的标签（极端布局时机）当作不可命中。
+                    rects.Add(Rect.Empty);
+                }
+            }
+            return TabDropLogic.HitTestTabIndex(rects, p);
+        }
+        catch
+        {
+            // 布局未就绪时宁可视为未命中，也不能把异常抛回 OLE 拖放循环。
+            return -1;
+        }
+    }
+
+    private void SetTabDropHint(int index, string? hint)
+    {
+        if ((uint)index >= (uint)_tabs.Count) return;
+        var tab = _tabs[index];
+        if (tab.DropTargetHint == hint) return;
+        tab.DropTargetHint = hint;
+    }
+
+    /// <summary>清掉指定标签以外的所有悬停提示：跨标签移动时旧提示要立刻熄灭。</summary>
+    private void ClearOtherTabHints(int exceptIndex)
+    {
+        for (var i = 0; i < _tabs.Count; i++)
+        {
+            if (i != exceptIndex) SetTabDropHint(i, null);
+        }
+    }
+
+    private void ClearTabDropHints()
+    {
+        for (var i = 0; i < _tabs.Count; i++)
+        {
+            SetTabDropHint(i, null);
+        }
+    }
+
+    /// <summary>
+    /// 执行跨标签拖放的实际文件操作（在 Dispatcher 上运行）。已在目标目录
+    /// 里的文件剔除：把文件"移动回它所在目录"是无意义操作，资源管理器同样
+    /// 忽略，但不能让这批文件连累同拖的其它文件。
+    /// </summary>
+    private void ExecuteTabDrop(List<string> paths, BrowserTab? sourceTab, int targetIndex, bool copy)
+    {
+        if ((uint)targetIndex >= (uint)_tabs.Count) return;
+        var target = _tabs[targetIndex];
+        var dest = target.CurrentPath;
+        if (!TabDropLogic.IsDroppableTarget(dest)) return;
+        var pending = paths
+            .Where(p => !ShellFileOperations.IsSamePath(Path.GetDirectoryName(p), dest))
+            .ToList();
+        if (pending.Count == 0) return;
+        RunShellOperation(
+            copy ? () => ShellFileOperations.Copy(pending, dest)
+                 : () => ShellFileOperations.Move(pending, dest),
+            copy ? "复制失败" : "移动失败");
+        // 刷新源与目标两个视图：源按拖起时的焦点窗格记录（副窗格不在 _tabs，
+        // FocusedTab 照样拿得到），目标按命中的标签；沿用 RefreshActive 的
+        // "重新导航当前位置"做法而不是 Navigate。
+        if (sourceTab is { CurrentLocation: { } sourceLocation })
+        {
+            RefreshTab(sourceTab, sourceLocation);
+        }
+        if (target.CurrentLocation is { } targetLocation)
+        {
+            RefreshTab(target, targetLocation);
+        }
+    }
+
     private void PropertiesButton_Click(object sender, RoutedEventArgs e)
     {
         if (FocusedTab is not { } tab) return;
@@ -2734,6 +3164,88 @@ public partial class MainWindow : FluentWindow
         {
             _statusBarUpdateQueued = false;
             UpdateStatusBar();
+            // 选中/内容变化合并到同一个 Background 周期，计数跟随刷新；
+            // 带节流，选择风暴不会反复枚举整层。
+            QueueItemCountUpdate(force: false);
+        }));
+    }
+
+    // ---------- 行内项目计数 ----------
+
+    // Items.Count 在后台线程读（架构规则：shell/COM 操作不占 UI 线程）。
+    // 导航中途 shell 会抛 COMException/InvalidOperationException，接住后由
+    // 下一次导航事件重试（与 UpdateStatusBar 的 catch 同口径）。
+    private async void UpdateItemCount(bool force)
+    {
+        if (FocusedTab is not { HasCompletedNavigation: true } tab || tab.Browser is not { } browser)
+        {
+            HideItemCount();
+            return;
+        }
+        var parsing = tab.CurrentPath;
+        if (!BreadcrumbCollapse.IsFileSystemPath(parsing))
+        {
+            // shell 位置（此电脑/回收站等）没有廉价总数：隐藏计数而不是猜。
+            HideItemCount();
+            return;
+        }
+        if (!force && (DateTime.UtcNow - _lastItemCountReadAt).TotalSeconds < 2)
+        {
+            return; // 选择/内容变化风暴：2 秒内不重复枚举整层
+        }
+        _lastItemCountReadAt = DateTime.UtcNow;
+        var request = ++_itemCountRequest;
+        try
+        {
+            var count = await Task.Run(() => browser.Items.Count);
+            if (request != _itemCountRequest || _isClosing) return;
+            ApplyItemCount(count);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException
+            or COMException
+            or ObjectDisposedException
+            or NullReferenceException)
+        {
+            // The shell view is mid-navigation (or the tab was closed while
+            // the read was in flight); the next navigation event refreshes.
+        }
+    }
+
+    private void ApplyItemCount(int count)
+    {
+        var text = BreadcrumbCollapse.FormatItemCountText(count);
+        _itemCountHasValue = text is not null;
+        ItemCountText.Text = text ?? string.Empty;
+        ItemCountText.Visibility = _itemCountHasValue && ActualWidth > MinWidth + 20
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void HideItemCount()
+    {
+        _itemCountHasValue = false;
+        ItemCountText.Text = string.Empty;
+        ItemCountText.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 行内计数刷新入口。导航/切标签走 force（必刷）；选中与内容变化走
+    /// Background 合并 + 2 秒节流。隐藏项数量不可得（shell view 不暴露，
+    /// 任何取法都要每次导航全盘枚举，任务卡明确不做），文案只有「N 个项目」。
+    /// </summary>
+    private void QueueItemCountUpdate(bool force)
+    {
+        if (force)
+        {
+            UpdateItemCount(force: true);
+            return;
+        }
+        if (_itemCountUpdateQueued) return;
+        _itemCountUpdateQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            _itemCountUpdateQueued = false;
+            UpdateItemCount(force: false);
         }));
     }
 
