@@ -421,15 +421,14 @@
                             Click="PropertiesButton_Click" ToolTip="属性">
                         <ui:SymbolIcon Symbol="Info24" FontSize="18"/>
                     </Button>
-                    <Border Style="{StaticResource FileTabs.CommandSeparator}"/>
-                    <!-- 双栏视图开关：只做工具栏入口，不加快捷键（任务口径）。
-                         开关状态不反映在图标上，配合 SplitPaneHost 的显隐生效。 -->
-                    <Button x:Name="SecondPaneButton" Style="{StaticResource FileTabs.CommandButton}"
-                            Click="SecondPaneButton_Click" ToolTip="双栏视图">
-                        <ui:SymbolIcon Symbol="LayoutColumnTwo20" FontSize="18"/>
-                    </Button>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- 双栏开关放在右侧固定列：左侧按钮组过长时 StackPanel 不折叠，
+                             放末尾会被裁掉；贴着「更多操作」才保证任何窗口宽度都可见。 -->
+                        <Button x:Name="SecondPaneButton" Style="{StaticResource FileTabs.CommandButton}"
+                                Click="SecondPaneButton_Click" ToolTip="双栏视图">
+                            <ui:SymbolIcon Symbol="LayoutColumnTwo20" FontSize="18"/>
+                        </Button>
                         <Button x:Name="ToolbarMenuButton" Style="{StaticResource FileTabs.CommandButton}"
                                 Click="ToolbarMenuButton_Click"
                                 ToolTip="更多操作">
