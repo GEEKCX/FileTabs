@@ -273,4 +273,46 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
         Assert.True(File.Exists(file + ".1"));
         Assert.True(new FileInfo(file).Length < 1024 * 1024);
     }
+
+    // ---------- 双栏视图设置（任务二） ----------
+
+    [Fact]
+    public void SecondPaneSettingsDefaultAndRoundTrip()
+    {
+        ClearDataDirectory();
+
+        // 默认值：单栏、副窗格从"此电脑"开始、宽度对半。
+        var fresh = new AppSettings();
+        Assert.False(fresh.ShowSecondPane);
+        Assert.Equal(BrowserTab.ThisPc, fresh.SecondPanePath);
+        Assert.Equal(0.5, fresh.SecondPaneWidthRatio, 9);
+
+        AppStorage.SaveSettings(new AppSettings
+        {
+            ShowSecondPane = true,
+            SecondPanePath = @"D:\Projects\FileTabs",
+            SecondPaneWidthRatio = 0.3,
+        });
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.True(loaded.ShowSecondPane);
+        Assert.Equal(@"D:\Projects\FileTabs", loaded.SecondPanePath);
+        Assert.Equal(0.3, loaded.SecondPaneWidthRatio, 9);
+    }
+
+    [Fact]
+    public void SecondPaneSettingsMissingFieldsFallBackToDefaults()
+    {
+        ClearDataDirectory();
+
+        // 直接写一份缺字段的 JSON 再读回，模拟旧版 settings.json 的升级
+        // 路径：反序列化必须落到属性默认值，而不是 0/空串。
+        var file = Path.Combine(AppStorage.DataDirectory, "settings.json");
+        File.WriteAllText(file, "{}");
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.False(loaded.ShowSecondPane);
+        Assert.Equal(BrowserTab.ThisPc, loaded.SecondPanePath);
+        Assert.Equal(0.5, loaded.SecondPaneWidthRatio, 9);
+    }
 }

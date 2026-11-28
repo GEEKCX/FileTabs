@@ -23,10 +23,35 @@ public static class ShellFileOperations
         new("3AD05575-8857-4850-9277-11B85BDB8E09");
 
     public static void Copy(IReadOnlyList<string> sources, string destinationFolder)
-        => Run(sources, destinationFolder, delete: false);
+        => Run(sources, destinationFolder, delete: false, move: false);
+
+    /// <summary>
+    /// 剪切粘贴的"移动"半程。走 IFileOperation.MoveItem 而不是 File.Move，
+    /// 让撤销栈和资源管理器行为保持一致；FOF_ALLOWUNDO 保证移动可撤销。
+    /// </summary>
+    public static void Move(IReadOnlyList<string> sources, string destinationFolder)
+        => Run(sources, destinationFolder, delete: false, move: true);
 
     public static void DeleteToRecycleBin(IReadOnlyList<string> sources)
-        => Run(sources, null, delete: true);
+        => Run(sources, null, delete: true, move: false);
+
+    /// <summary>
+    /// 判断剪贴板 "Preferred DropEffect" 的整数值是否表示剪切。
+    /// 只有 MOVE(2) 算剪切；COPY(1)、LINK(4) 及组合值(5) 都按复制处理。
+    /// 粘贴端必须读回这个值，否则剪切永远退化成复制、源文件不删。
+    /// </summary>
+    public static bool IsCutDropEffect(int dropEffect)
+        => (dropEffect & 2) == 2 && (dropEffect & 1) == 0;
+
+    /// <summary>
+    /// 同一路径判断（大小写不敏感、忽略结尾分隔符），用于"剪切后把文件
+    /// 移动回它所在目录"这类无意义操作的早退判断。
+    /// </summary>
+    public static bool IsSamePath(string? left, string? right)
+        => string.Equals(
+            left?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            right?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Rename a single shell item. Going through IFileOperation instead of
@@ -61,7 +86,7 @@ public static class ShellFileOperations
     }
 
     private static void Run(IReadOnlyList<string> sources, string? destinationFolder,
-        bool delete)
+        bool delete, bool move)
     {
         if (sources.Count == 0) return;
 
@@ -84,9 +109,12 @@ public static class ShellFileOperations
                     {
                         // Skipping the omitted "advise" sink (null) is valid:
                         // the shell then uses its standard progress UI.
+                        // move 与 copy 共用同一条提交路径，只在入队这一处分叉。
                         ThrowIfFailed(delete
                             ? operation.DeleteItem(item, IntPtr.Zero)
-                            : operation.CopyItem(item, destination!, null, IntPtr.Zero));
+                            : move
+                                ? operation.MoveItem(item, destination!, null, IntPtr.Zero)
+                                : operation.CopyItem(item, destination!, null, IntPtr.Zero));
                     }
                     finally
                     {

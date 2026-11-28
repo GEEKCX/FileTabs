@@ -38,6 +38,42 @@ public sealed class ShellFileOperationsTests : IDisposable
         Assert.Contains("abc.txt", Directory.GetFiles(_root).Select(Path.GetFileName));
     }
 
+    [Fact]
+    public void MoveTransfersFileOutOfSourceFolder()
+    {
+        var sourceDir = Path.Combine(_root, "move-src");
+        var targetDir = Path.Combine(_root, "move-dst");
+        Directory.CreateDirectory(sourceDir);
+        Directory.CreateDirectory(targetDir);
+        var source = Path.Combine(sourceDir, "mv.txt");
+        File.WriteAllText(source, "x");
+
+        RunSta(() => ShellFileOperations.Move(new[] { source }, targetDir));
+
+        // 剪切粘贴的核心语义：源文件消失，目标目录出现同名文件。
+        Assert.False(File.Exists(source));
+        Assert.Contains("mv.txt", Directory.GetFiles(targetDir).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public void IsCutDropEffectMatchesOnlyMove()
+    {
+        Assert.False(ShellFileOperations.IsCutDropEffect(0)); // DROPEFFECT_NONE
+        Assert.False(ShellFileOperations.IsCutDropEffect(1)); // DROPEFFECT_COPY
+        Assert.True(ShellFileOperations.IsCutDropEffect(2)); // DROPEFFECT_MOVE
+        Assert.False(ShellFileOperations.IsCutDropEffect(4)); // DROPEFFECT_LINK
+        Assert.False(ShellFileOperations.IsCutDropEffect(5)); // COPY|LINK，工具栏复制写入的值
+    }
+
+    [Fact]
+    public void IsSamePathIgnoresCaseAndTrailingSeparator()
+    {
+        Assert.True(ShellFileOperations.IsSamePath(@"C:\Dir", @"c:\dir\"));
+        Assert.True(ShellFileOperations.IsSamePath(null, null));
+        Assert.False(ShellFileOperations.IsSamePath(@"C:\Dir", @"C:\Other"));
+        Assert.False(ShellFileOperations.IsSamePath(@"C:\Dir", null));
+    }
+
     /// <summary>IFileOperation needs an STA thread; xUnit workers are MTA.</summary>
     private static void RunSta(Action action)
     {

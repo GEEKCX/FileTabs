@@ -37,6 +37,12 @@ public partial class MainWindow : FluentWindow
     private readonly ObservableCollection<Bookmark> _bookmarks = new();
     private readonly List<RecentLocation> _recentLocations = new();
     private BrowserTab? _active;
+    // 双栏视图状态。副窗格是独立 BrowserTab，绝不进入 _tabs / 标签栏 /
+    // BuildSessionData；_active 的语义保持"当前窗格 = 当前激活标签"不变，
+    // 需要按焦点分发的地方（文件操作、状态栏、视图菜单）显式走 FocusedTab。
+    private BrowserTab? _secondary;
+    private bool _secondaryHasFocus;
+    private bool _secondPaneVisible;
     private Bookmark? _renameTarget;
     private BrowserTab? _dragTab;
     private System.Windows.Point _dragStart;
@@ -121,6 +127,8 @@ public partial class MainWindow : FluentWindow
         Closing += (_, _) => SaveWindowPlacement();
         Closed += (_, _) => _captureService.Dispose();
         Closed += (_, _) => _isClosing = true;
+        // 副窗格的 shell 子类化和 COM 对象不依赖窗口关闭流程，统一在这里释放。
+        Closed += (_, _) => _secondary?.Dispose();
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewMouseDown += MainWindow_PreviewMouseDown;
         Deactivated += (_, _) => CancelBreadcrumbInteraction();
@@ -319,7 +327,11 @@ public partial class MainWindow : FluentWindow
     {
         if (_shellViewsSuppressed) return;
         _shellViewsSuppressed = true;
+        // 双栏时宿主分布在 SplitPaneHost。两个容器互斥，这里统一都折叠，
+        // EndSizeMove 再按当前模式恢复；漏掉任何一个，副窗格都会在拖动
+        // 窗口时露出桌面底色（NOTES.md 的 airspace 教训同样适用于它）。
         ViewContainer.Visibility = Visibility.Collapsed;
+        SplitPaneHost.Visibility = Visibility.Collapsed;
     }
 
     private void EndSizeMove()
@@ -328,7 +340,14 @@ public partial class MainWindow : FluentWindow
         _sizeMoveWatchdog.Stop();
         if (!_shellViewsSuppressed) return;
         _shellViewsSuppressed = false;
-        ViewContainer.Visibility = Visibility.Visible;
+        // 恢复谁可见由当前模式决定，不能无脑把 ViewContainer 拉回来：
+        // 双栏时它必须保持折叠，否则会盖在 SplitPaneHost 上。
+        ViewContainer.Visibility = _secondPaneVisible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        SplitPaneHost.Visibility = _secondPaneVisible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     // A drag that is interrupted (the shell swallowed the mouse-up, a modal
@@ -442,6 +461,12 @@ public partial class MainWindow : FluentWindow
             AddTab(AppSettings.Current.NewTabPath);
         }
         StartupTiming.Mark("session-restored");
+        // 双栏状态在会话恢复之后套用：副窗格路径独立于标签会话，
+        // ShowSecondPane 才不会和 RestoreLastSession 互相干扰。
+        if (AppSettings.Current.ShowSecondPane)
+        {
+            SetSecondPaneVisible(true);
+        }
         ApplyCaptureExplorerSetting();
         UpdateTitleBarLayout();
         UpdateTabWidth();
@@ -610,6 +635,7 @@ public partial class MainWindow : FluentWindow
         {
             if (!ReferenceEquals(_active, tab)) return;
             UpdateRenameButton();
+            UpdateFileCommandButtons();
             QueueStatusBarUpdate();
         };
         // Alt+Left / Alt+Right typed inside the native shell view; the WPF
@@ -618,6 +644,9 @@ public partial class MainWindow : FluentWindow
         // Ctrl shortcuts have the same problem, one step worse: the shell also
         // binds most of the same chords, so BrowserTab reports and swallows.
         tab.ShellShortcutRequested += HandleShellShortcut;
+        // 主窗格的 shell 视图拿到键盘焦点（WM_SETFOCUS）时清掉副窗格焦点
+        // 标记；双栏下焦点来回移动靠这条路径保持 FocusedTab 正确。
+        tab.ShellFocusEntered += (_, _) => OnPrimaryShellFocusEntered();
         _tabs.Add(tab);
         return tab;
     }
@@ -639,7 +668,8 @@ public partial class MainWindow : FluentWindow
             StartupTiming.Mark($"tab-materialize {tab.Title}");
             if (tab.Host is { } host)
             {
-                ViewContainer.Children.Add(host);
+                // 双栏时主窗格 host 必须落在 SplitLeftPane；单栏维持 ViewContainer。
+                PrimaryHostContainer.Children.Add(host);
                 host.Visibility = Visibility.Hidden;
             }
             Dispatcher.BeginInvoke(
@@ -805,6 +835,10 @@ public partial class MainWindow : FluentWindow
             }
         }
         _active = tab;
+        // 双栏开关只搬当时激活那个标签的宿主；切到另一个标签时它的宿主
+        // 可能还留在另一个（此刻折叠的）容器里，直接显示会得到一块空白。
+        // 按当前模式归位，Contains 判断保证重复调用幂等。
+        MoveActiveHost(intoSplit: _secondPaneVisible);
         UpdateTabCount();
         SyncNavigationBar();
         UpdateStatusBar();
@@ -855,7 +889,7 @@ public partial class MainWindow : FluentWindow
         var wasActive = ReferenceEquals(_active, tab);
         var closedPath = tab.SessionPath;
         _tabs.Remove(tab);
-        if (tab.Host is { } host) ViewContainer.Children.Remove(host);
+        DetachTabHost(tab);
         if (ReferenceEquals(_loadingTab, tab)) HideTabLoadingOverlay();
         tab.Dispose();
 
@@ -869,6 +903,291 @@ public partial class MainWindow : FluentWindow
         if (wasActive) ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
         if (!string.IsNullOrEmpty(closedPath)) RememberClosedPath(closedPath);
         SaveCurrentSession();
+    }
+
+    // ---------- 双栏视图 ----------
+
+    /// <summary>
+    /// 焦点所在的窗格：副窗格 shell 视图持焦点时返回副窗格，否则返回当前
+    /// 激活标签。文件操作、状态栏、视图菜单按它分发；导航栏同步、标签
+    /// 切换、会话保存必须继续锚定 _active（语义不动，避免大面积重构）。
+    /// 判定本体是 DualPaneLogic.ResolveFocusedTab，可脱离窗口单测。
+    /// </summary>
+    private BrowserTab? FocusedTab
+        => DualPaneLogic.ResolveFocusedTab(_secondaryHasFocus, _active, _secondary);
+
+    /// <summary>双栏时主窗格 host 的实际容器；单栏时仍是 ViewContainer。</summary>
+    private System.Windows.Controls.Grid PrimaryHostContainer
+        => _secondPaneVisible ? SplitLeftPane : ViewContainer;
+
+    private void SecondPaneButton_Click(object sender, RoutedEventArgs e)
+        => SetSecondPaneVisible(!_secondPaneVisible);
+
+    /// <summary>
+    /// 双栏开关。两个容器互斥显示，主窗格 host 在 ViewContainer 与
+    /// SplitLeftPane 之间换父级（WindowsFormsHost 会重建子 HWND，shell
+    /// 视图重绘一次，低频操作可接受）；副窗格走"关闭即销毁、开启即重建"
+    /// ——ExplorerBrowser 的 HWND 复活路径不可靠（airspace 历史问题多），
+    /// 重建比复用宿主安全，位置从 SecondPanePath 恢复。
+    /// </summary>
+    private void SetSecondPaneVisible(bool show)
+    {
+        if (show == _secondPaneVisible) return;
+        _secondPaneVisible = show;
+        if (show)
+        {
+            ApplySecondPaneWidth(AppSettings.Current.SecondPaneWidthRatio);
+            EnsureSecondaryCreated();
+            // 先让容器起来再搬宿主：搬的时候 host 的目标父级必须已处于
+            // 可见状态，否则 WindowsFormsHost 会在折叠容器里建出 HWND，
+            // 出现"切到双栏但左半边空白"。
+            SplitPaneHost.Visibility = Visibility.Visible;
+            ViewContainer.Visibility = Visibility.Collapsed;
+            MoveActiveHost(intoSplit: true);
+            SyncSecondaryNavigationBar();
+        }
+        else
+        {
+            _secondaryHasFocus = false;
+            SaveSecondPanePath();
+            if (_secondary is { } tab)
+            {
+                if (tab.Host is { } host) SplitRightPane.Children.Remove(host);
+                tab.Dispose();
+            }
+            _secondary = null;
+            // 与开启时同理反着来：先把单栏容器恢复可见，再把宿主搬回来。
+            ViewContainer.Visibility = Visibility.Visible;
+            MoveActiveHost(intoSplit: false);
+            SplitPaneHost.Visibility = Visibility.Collapsed;
+        }
+        AppSettings.Current.ShowSecondPane = show;
+        AppStorage.SaveSettings(AppSettings.Current);
+        // 状态栏跟随焦点窗格；副窗格刚销毁时焦点标记已复位，立即同步一次。
+        QueueStatusBarUpdate();
+    }
+
+    /// <summary>
+    /// 创建副窗格。复用 BrowserTab 拿到导航、历史、子类化快捷键、主题等
+    /// 全部能力，但绝不 _tabs.Add：不进标签栏、不进 ActivateTab 的
+    /// IsActive 循环、不进 BuildSessionData。
+    /// </summary>
+    private void EnsureSecondaryCreated()
+    {
+        if (_secondary is not null) return;
+        var tab = new BrowserTab(AppSettings.Current.SecondPanePath);
+        _secondary = tab;
+        tab.NavigationStateChanged += (_, _) => SyncSecondaryNavigationBar();
+        tab.NavigationCompleted += (_, _) =>
+        {
+            SyncSecondaryNavigationBar();
+            // 副窗格位置只在导航真正落地后记录，恢复时才不会拿半途路径。
+            SaveSecondPanePath();
+        };
+        tab.ShellFocusEntered += (_, _) => OnSecondaryShellFocusEntered();
+        // Alt+Left/Right 作用于副窗格自己的历史，绝不接 CycleTabBy——
+        // 那是切标签，副窗格不在标签体系里。
+        tab.TabSwitchRequested += direction =>
+            _secondary?.NavigateHistory(direction > 0
+                ? NavigationLogDirection.Forward
+                : NavigationLogDirection.Backward);
+        // Ctrl+T/W/F/L… 是窗口级动作，与主窗格共用同一入口。
+        tab.ShellShortcutRequested += HandleShellShortcut;
+        // 副窗格的选中变化同样要刷状态栏与文件按钮（焦点在副窗格时）。
+        tab.SelectionStateChanged += (_, _) =>
+        {
+            if (_secondaryHasFocus)
+            {
+                UpdateFileCommandButtons();
+                QueueStatusBarUpdate();
+            }
+        };
+        try
+        {
+            tab.Materialize();
+        }
+        catch (Exception ex)
+        {
+            // 副窗格创建失败只影响辅助窗格本身：回退单栏，不拖垮主窗格。
+            // Materialize 半途失败时可能已建出 COM 对象/宿主，统一走
+            // Dispose 释放（内部对 null 成员安全）。
+            AppStorage.Log($"Second pane materialization failed: {ex}");
+            tab.Dispose();
+            _secondary = null;
+            return;
+        }
+        if (tab.Host is { } host)
+        {
+            // 副窗格不在 _tabs 里，ActivateTab 的显隐循环管不到它，直接可见。
+            host.Visibility = Visibility.Visible;
+            SplitRightPane.Children.Add(host);
+        }
+        Dispatcher.BeginInvoke(
+            DispatcherPriority.Background,
+            new Action(tab.StartInitialNavigation));
+    }
+
+    /// <summary>
+    /// 主窗格 host 在 ViewContainer 与 SplitLeftPane 之间换父级。
+    /// Contains 判断让重复调用幂等：未物化的标签没有 host，等
+    /// EnsureTabMaterialized 时按 PrimaryHostContainer 落位即可。
+    /// </summary>
+    private void MoveActiveHost(bool intoSplit)
+    {
+        if (_active?.Host is not { } host) return;
+        if (intoSplit)
+        {
+            if (SplitLeftPane.Children.Contains(host)) return;
+            ViewContainer.Children.Remove(host);
+            SplitLeftPane.Children.Add(host);
+        }
+        else
+        {
+            if (ViewContainer.Children.Contains(host)) return;
+            SplitLeftPane.Children.Remove(host);
+            ViewContainer.Children.Add(host);
+        }
+    }
+
+    /// <summary>
+    /// 把标签宿主从任何可能的容器里摘除。双栏切换只移动 _active 的宿主，
+    /// 其余后台标签的宿主可能还留在 ViewContainer，关闭时两边都要清。
+    /// </summary>
+    private void DetachTabHost(BrowserTab tab)
+    {
+        if (tab.Host is not { } host) return;
+        ViewContainer.Children.Remove(host);
+        SplitLeftPane.Children.Remove(host);
+    }
+
+    private void ApplySecondPaneWidth(double ratio)
+    {
+        var clamped = DualPaneLogic.ClampWidthRatio(ratio);
+        SplitLeftColumn.Width = new GridLength(1 - clamped, GridUnitType.Star);
+        SplitRightColumn.Width = new GridLength(clamped, GridUnitType.Star);
+    }
+
+    private void SplitPaneSplitter_DragCompleted(
+        object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        var total = SplitLeftPane.ActualWidth + SplitRightPane.ActualWidth;
+        if (total <= 0 || !double.IsFinite(total)) return;
+        AppSettings.Current.SecondPaneWidthRatio =
+            DualPaneLogic.ClampWidthRatio(SplitRightPane.ActualWidth / total);
+        AppStorage.SaveSettings(AppSettings.Current);
+    }
+
+    private void SaveSecondPanePath()
+    {
+        if (_secondary is not { } tab) return;
+        var path = tab.CurrentPath;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        AppSettings.Current.SecondPanePath = path;
+        AppStorage.SaveSettings(AppSettings.Current);
+    }
+
+    // WM_SETFOCUS 信号（BrowserTab.ShellSubclassProc）：主窗格拿到焦点就
+    // 清副窗格标记，反之亦然。两个方向都要先判当前状态再动作，避免
+    // 互相触发时的无谓状态栏刷新。
+    private void OnPrimaryShellFocusEntered()
+    {
+        if (!_secondaryHasFocus) return;
+        _secondaryHasFocus = false;
+        QueueStatusBarUpdate();
+    }
+
+    private void OnSecondaryShellFocusEntered()
+    {
+        if (_secondaryHasFocus) return;
+        _secondaryHasFocus = true;
+        QueueStatusBarUpdate();
+    }
+
+    private void SyncSecondaryNavigationBar()
+    {
+        if (_secondary is not { } tab) return;
+        var log = tab.Browser?.NavigationLog;
+        SecondaryPathText.Text = ShellDisplayName(
+            tab.CurrentPath, tab.CurrentLocation?.Name ?? tab.Title);
+        SecondaryBackButton.IsEnabled =
+            tab.Browser is not null && (log?.CanNavigateBackward ?? false);
+        SecondaryForwardButton.IsEnabled =
+            tab.Browser is not null && (log?.CanNavigateForward ?? false);
+    }
+
+    private void SecondaryBack_Click(object sender, RoutedEventArgs e)
+        => _secondary?.NavigateHistory(NavigationLogDirection.Backward);
+
+    private void SecondaryForward_Click(object sender, RoutedEventArgs e)
+        => _secondary?.NavigateHistory(NavigationLogDirection.Forward);
+
+    private void SecondaryUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_secondary?.CurrentLocation?.Parent is { } parent)
+        {
+            _secondary.NavigateTo(parent.ParsingName);
+        }
+    }
+
+    private void SecondaryRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (_secondary is { } tab && tab.CurrentLocation is { } location)
+        {
+            RefreshTab(tab, location);
+        }
+    }
+
+    // 窄栏不做面包屑：TextBlock 单击进入编辑，Enter 提交 / Escape 取消，
+    // 不弹自动补全（主地址栏的能力，副窗格不接 Ctrl+L）。
+    private void SecondaryPathText_Click(object sender, MouseButtonEventArgs e)
+        => BeginSecondaryPathEdit();
+
+    private void BeginSecondaryPathEdit()
+    {
+        if (_secondary is null) return;
+        // 编辑框里放原始 parsing name（含 shell GUID），提交时原样导航。
+        SecondaryPathBox.Text = _secondary.CurrentPath;
+        SecondaryPathText.Visibility = Visibility.Collapsed;
+        SecondaryPathBox.Visibility = Visibility.Visible;
+        SecondaryPathBox.Focus();
+        SecondaryPathBox.SelectAll();
+    }
+
+    private void EndSecondaryPathEdit()
+    {
+        SecondaryPathBox.Visibility = Visibility.Collapsed;
+        SecondaryPathText.Visibility = Visibility.Visible;
+    }
+
+    private void SecondaryPathBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            NavigateSecondary(SecondaryPathBox.Text.Trim());
+            EndSecondaryPathEdit();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            EndSecondaryPathEdit();
+            e.Handled = true;
+        }
+    }
+
+    private void SecondaryPathBox_LostFocus(object sender, RoutedEventArgs e)
+        => EndSecondaryPathEdit();
+
+    private void NavigateSecondary(string path)
+    {
+        if (_secondary is not { } tab || string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            tab.NavigateTo(path);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Navigate failed");
+        }
     }
 
     private void SyncNavigationBar()
@@ -897,6 +1216,7 @@ public partial class MainWindow : FluentWindow
         NewFolderButton.IsEnabled = CanModifyCurrentFolder();
         UpdatePasteButton();
         UpdateRenameButton();
+        UpdateFileCommandButtons();
     }
 
     /// <summary>
@@ -905,7 +1225,7 @@ public partial class MainWindow : FluentWindow
     /// </summary>
     private void UpdateRenameButton()
     {
-        if (_active is { HasCompletedNavigation: true } tab
+        if (FocusedTab is { HasCompletedNavigation: true } tab
             && tab.Browser is { } browser)
         {
             try
@@ -1227,6 +1547,9 @@ public partial class MainWindow : FluentWindow
         {
             MessageBox.Show(this, ex.Message, "Copy failed");
         }
+        // 复制路径之后焦点停在地址栏尾部的小按钮上，不归还的话视图里的
+        // Ctrl+C/X/V 要再点一次文件列表才恢复。
+        FocusActiveShellView();
     }
 
     private void EditAddress_Click(object sender, RoutedEventArgs e) => ShowBreadcrumb(shouldEdit: true);
@@ -1633,12 +1956,20 @@ public partial class MainWindow : FluentWindow
 
     // ---------- file commands ----------
 
-    private string? CurrentFolderPath()
+    private string? CurrentFolderPath() => FolderPathOf(_active);
+
+    /// <summary>
+    /// 焦点窗格版的当前目录：粘贴/属性/终端等按焦点分发的入口用它；
+    /// 新建文件夹、搜索范围等未列入焦点分发的入口继续走 CurrentFolderPath。
+    /// </summary>
+    private string? FocusedFolderPath() => FolderPathOf(FocusedTab);
+
+    private static string? FolderPathOf(BrowserTab? tab)
     {
         // Directory.Exists on an offline UNC share or a disconnected mapped
         // drive blocks for the network timeout. Trust the loaded shell view
         // instead; if the folder vanished, the file command reports the error.
-        if (_active is not { HasCompletedNavigation: true } tab) return null;
+        if (tab is not { HasCompletedNavigation: true }) return null;
         var path = tab.CurrentPath;
         if (string.IsNullOrWhiteSpace(path) ||
             path.StartsWith("::", StringComparison.Ordinal))
@@ -1685,16 +2016,39 @@ public partial class MainWindow : FluentWindow
         {
             _newFolderInProgress = false;
             NewFolderButton.IsEnabled = CanModifyCurrentFolder();
+            FocusActiveShellView();
         }
     }
 
-    private void CutButton_Click(object sender, RoutedEventArgs e) => SetFileClipboard(cut: true);
+    /// <summary>
+    /// 把键盘焦点还给当前标签的原生 shell 视图。工具栏按钮被点过之后焦点
+    /// 落在 WPF 按钮上，Ctrl+C/X/V 等按键既进不了 shell 视图也没有 WPF
+    /// 控件去处理，表现为"快捷键哑掉"；只做文件操作的按钮处理完必须归还。
+    /// </summary>
+    private void FocusActiveShellView() => _active?.FocusShellView();
 
-    private void CopyButton_Click(object sender, RoutedEventArgs e) => SetFileClipboard(cut: false);
+    /// <summary>
+    /// 焦点归还给操作目标窗格的 shell 视图。单栏时与 FocusActiveShellView
+    /// 等价；双栏下文件操作按钮作用于 FocusedTab，焦点也必须还给它，
+    /// 否则副窗格里点完工具栏，Ctrl+C/X/V 会落到主窗格上。
+    /// </summary>
+    private void FocusFocusedShellView() => FocusedTab?.FocusShellView();
+
+    private void CutButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetFileClipboard(cut: true);
+        FocusFocusedShellView();
+    }
+
+    private void CopyButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetFileClipboard(cut: false);
+        FocusFocusedShellView();
+    }
 
     private void SetFileClipboard(bool cut)
     {
-        if (_active is not { } tab || tab.Browser is not { } browser) return;
+        if (FocusedTab is not { } tab || tab.Browser is not { } browser) return;
         var paths = new System.Collections.Specialized.StringCollection();
         foreach (var item in browser.SelectedItems)
         {
@@ -1721,7 +2075,8 @@ public partial class MainWindow : FluentWindow
 
     private void UpdatePasteButton()
     {
-        PasteButton.IsEnabled = CanModifyCurrentFolder() && ClipboardHasFiles();
+        // 粘贴目标是焦点窗格的目录；单栏时 FocusedTab 即 _active。
+        PasteButton.IsEnabled = FocusedFolderPath() is not null && ClipboardHasFiles();
     }
 
     private static bool ClipboardHasFiles()
@@ -1753,13 +2108,57 @@ public partial class MainWindow : FluentWindow
 
     private void PasteButton_Click(object sender, RoutedEventArgs e)
     {
-        var folder = CurrentFolderPath();
+        var folder = FocusedFolderPath();
         if (folder is null || !ClipboardHasFiles()) return;
         var sources = ClipboardFilePaths();
         if (sources.Count == 0) return;
-        RunShellOperation(() => ShellFileOperations.Copy(sources, folder),
+        var isCut = ClipboardIsCut();
+        // 剪切状态下把文件"移动回它原本所在的目录"是无意义操作，资源管理器
+        // 对此同样不做任何事。只剔除这一个，不能让它在多选粘贴里连带跳过
+        // 其它文件——那种"粘贴后什么都没发生"正是本次要修的手感问题。
+        if (isCut)
+        {
+            sources.RemoveAll(source =>
+                ShellFileOperations.IsSamePath(Path.GetDirectoryName(source), folder));
+            if (sources.Count == 0) return;
+        }
+        RunShellOperation(isCut
+                ? () => ShellFileOperations.Move(sources, folder)
+                : () => ShellFileOperations.Copy(sources, folder),
             "粘贴失败");
-        RefreshActive();
+        RefreshFocused();
+        FocusFocusedShellView();
+    }
+
+    /// <summary>
+    /// 剪贴板里是否带着"剪切"标记。SetFileClipboard 写入 Preferred
+    /// DropEffect 时区分了复制/剪切，粘贴端必须读回同一个值，否则剪切永远
+    /// 退化成复制、源文件不会被删除。读不到或出错时按复制处理——这是保守
+    /// 方向：宁可不删源文件，也不能误删。
+    /// </summary>
+    private static bool ClipboardIsCut()
+    {
+        try
+        {
+            var data = Clipboard.GetDataObject()?.GetData("Preferred DropEffect");
+            if (data is MemoryStream stream)
+            {
+                stream.Seek(0, SeekOrigin.Begin);
+                Span<byte> buffer = stackalloc byte[4];
+                if (stream.Read(buffer) < buffer.Length) return false;
+                return ShellFileOperations.IsCutDropEffect(BitConverter.ToInt32(buffer));
+            }
+            if (data is byte[] bytes && bytes.Length >= 4)
+            {
+                // OLE 反序列化可能把流还原成字节数组，语义相同。
+                return ShellFileOperations.IsCutDropEffect(BitConverter.ToInt32(bytes, 0));
+            }
+            return false;
+        }
+        catch (Exception ex) when (ex is ExternalException or IOException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     private static List<string> ClipboardFilePaths()
@@ -1785,7 +2184,8 @@ public partial class MainWindow : FluentWindow
         if (sources.Count == 0) return;
         RunShellOperation(() => ShellFileOperations.DeleteToRecycleBin(sources),
             "删除失败");
-        RefreshActive();
+        RefreshFocused();
+        FocusFocusedShellView();
     }
 
     private void RenameButton_Click(object sender, RoutedEventArgs e)
@@ -1818,10 +2218,58 @@ public partial class MainWindow : FluentWindow
     /// </summary>
     private string? _shellRenameTarget;
 
+    /// <summary>
+    /// 只判断"有没有至少一个可根路径的选中项"，命中即返回。比
+    /// SelectedShellPaths 少一次完整遍历和 List 分配：这个判断挂在选择变化
+    /// 的合并回调上，Ctrl+A 上万项时不能每次都构建完整 List（思路同
+    /// NOTES.md 2026-10-31 的 Selection 性能修复）。
+    /// </summary>
+    private bool HasAnySelectedShellPath()
+    {
+        if (FocusedTab is not { } tab || tab.Browser is not { } browser) return false;
+        try
+        {
+            foreach (var item in browser.SelectedItems)
+            {
+                if (item is ShellObject shellItem
+                    && Path.IsPathRooted(shellItem.ParsingName))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        catch (COMException)
+        {
+            // The shell view is between item collections during navigation.
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 剪切/复制/删除/属性按钮的统一禁用态：没有选中项时点了也只会静默
+    /// 无反应，不如直接禁用给用户可见反馈。刷新走导航同步和选择变化的
+    /// 合并回调；导航中途 SelectedItems 会抛 COMException，内部已处理。
+    /// 选中项按焦点窗格判定（FocusedTab），双栏下文件操作跟着焦点走。
+    /// </summary>
+    private void UpdateFileCommandButtons()
+    {
+        var hasSelection = HasAnySelectedShellPath();
+        CutButton.IsEnabled = hasSelection;
+        CopyButton.IsEnabled = hasSelection;
+        DeleteButton.IsEnabled = hasSelection;
+        // 属性按钮在没有选中项时要保留可用：PropertiesButton_Click 里有一条
+        // \"无选中项则显示当前文件夹属性\" 的兜底分支，只按选中项禁用会把它
+        // 从工具栏彻底切断。
+        PropertiesButton.IsEnabled = hasSelection || FocusedFolderPath() is not null;
+        // 终端按钮只取决于当前目录能否解析，与选中项无关。
+        TerminalButton.IsEnabled = FocusedFolderPath() is not null;
+    }
+
     private List<string> SelectedShellPaths()
     {
         var result = new List<string>();
-        if (_active is not { } tab || tab.Browser is not { } browser) return result;
+        if (FocusedTab is not { } tab || tab.Browser is not { } browser) return result;
         try
         {
             foreach (var item in browser.SelectedItems)
@@ -1840,6 +2288,15 @@ public partial class MainWindow : FluentWindow
     private void RefreshActive()
     {
         if (_active is { } tab && tab.CurrentLocation is { } location)
+        {
+            RefreshTab(tab, location);
+        }
+    }
+
+    /// <summary>焦点窗格版的刷新：粘贴/删除等按焦点分发的操作完成后刷它。</summary>
+    private void RefreshFocused()
+    {
+        if (FocusedTab is { } tab && tab.CurrentLocation is { } location)
         {
             RefreshTab(tab, location);
         }
@@ -1866,11 +2323,14 @@ public partial class MainWindow : FluentWindow
             MessageBox.Show(this, ex.Message, failureTitle,
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+        // 操作完成后选中项可能已不存在（删除/移动走完），按钮可用性统一
+        // 刷一次，保证不残留"可点但无反应"的状态。
+        UpdateFileCommandButtons();
     }
 
     private void PropertiesButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_active is not { } tab) return;
+        if (FocusedTab is not { } tab) return;
         try
         {
             if (tab.Browser is { } browser
@@ -1879,7 +2339,7 @@ public partial class MainWindow : FluentWindow
             {
                 ShowShellProperties(item.ParsingName);
             }
-            else if (CurrentFolderPath() is { } folder)
+            else if (FocusedFolderPath() is { } folder)
             {
                 ShowShellProperties(folder);
             }
@@ -1890,6 +2350,7 @@ public partial class MainWindow : FluentWindow
             MessageBox.Show(this, ex.Message, "无法打开属性",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+        FocusFocusedShellView();
     }
 
     private void ShowShellProperties(string path)
@@ -2118,7 +2579,8 @@ public partial class MainWindow : FluentWindow
 
     private void ViewModeMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (_active is null || sender is not MenuItem { Tag: string tag }) return;
+        // 视图模式按焦点窗格分发：双栏下点菜单改的是焦点所在那一栏。
+        if (FocusedTab is null || sender is not MenuItem { Tag: string tag }) return;
         var mode = tag switch
         {
             "Details" => ExplorerBrowserViewMode.Details,
@@ -2136,19 +2598,21 @@ public partial class MainWindow : FluentWindow
             "ExtraLargeIcon" => 256,
             _ => (int?)null,
         };
-        _active.SetViewMode(mode, thumbnailSize);
+        FocusedTab.SetViewMode(mode, thumbnailSize);
         SyncViewMenuChecks();
+        // 菜单项点击后焦点在 WPF 菜单上，文件视图收不到快捷键；归还焦点。
+        FocusFocusedShellView();
     }
 
     // The shell owns the real view state and may cluster two modes under one
     // radio choice, so a best-effort match is all the check marks can show.
     private void SyncViewMenuChecks()
     {
-        var current = _active?.Browser is { IsHandleCreated: true } browser
+        var current = FocusedTab?.Browser is { IsHandleCreated: true } browser
             ? browser.ContentOptions.ViewMode
             : ExplorerBrowserViewMode.Auto;
         var thumbnailSize = 0;
-        if (_active?.Browser is { IsHandleCreated: true } activeBrowser)
+        if (FocusedTab?.Browser is { IsHandleCreated: true } activeBrowser)
         {
             try
             {
@@ -2202,7 +2666,8 @@ public partial class MainWindow : FluentWindow
 
     private void UpdateStatusBar()
     {
-        if (_active is not { } tab || tab.Browser is not { } browser)
+        // 状态栏跟随焦点窗格：双栏下选中摘要显示的是焦点所在那一栏的选中项。
+        if (FocusedTab is not { } tab || tab.Browser is not { } browser)
         {
             HideStatusBar();
             return;
@@ -2342,7 +2807,7 @@ public partial class MainWindow : FluentWindow
 
     private void OpenTerminal_Click(object sender, RoutedEventArgs e)
     {
-        var path = _active?.CurrentPath;
+        var path = FocusedTab?.CurrentPath;
         if (string.IsNullOrWhiteSpace(path)) return;
 
         var directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
@@ -2369,6 +2834,7 @@ public partial class MainWindow : FluentWindow
                 StartWindowsTerminalOrCommandPrompt(directory);
                 break;
         }
+        FocusFocusedShellView();
     }
 
     private static bool TryStartWarp(string directory)
@@ -2530,7 +2996,7 @@ public partial class MainWindow : FluentWindow
         foreach (var tab in _tabs.Reverse())
         {
             _tabs.Remove(tab);
-            if (tab.Host is { } host) ViewContainer.Children.Remove(host);
+            DetachTabHost(tab);
             tab.Dispose();
         }
 
@@ -2747,11 +3213,13 @@ public partial class MainWindow : FluentWindow
     private void Back_Click(object sender, RoutedEventArgs e)
     {
         _active?.NavigateHistory(NavigationLogDirection.Backward);
+        FocusActiveShellView();
     }
 
     private void Forward_Click(object sender, RoutedEventArgs e)
     {
         _active?.NavigateHistory(NavigationLogDirection.Forward);
+        FocusActiveShellView();
     }
 
     private void Up_Click(object sender, RoutedEventArgs e)
@@ -2760,6 +3228,7 @@ public partial class MainWindow : FluentWindow
         {
             NavigateActive(parent.ParsingName);
         }
+        FocusActiveShellView();
     }
 
     private void Refresh_Click(object sender, RoutedEventArgs e)
@@ -2768,6 +3237,9 @@ public partial class MainWindow : FluentWindow
         {
             RefreshTab(tab, location);
         }
+        // 工具栏刷新按钮点完后焦点在 WPF 按钮上，不归还的话视图里的
+        // Ctrl+C/X/V 要再点一次文件列表才恢复。
+        FocusActiveShellView();
     }
 
     private void SearchToggleButton_Click(object sender, RoutedEventArgs e)
@@ -2878,8 +3350,58 @@ public partial class MainWindow : FluentWindow
         }
 
         if (Keyboard.Modifiers != ModifierKeys.Control) return;
-        e.Handled = HandleWindowShortcut(e.Key, shift);
+        if (HandleWindowShortcut(e.Key, shift))
+        {
+            e.Handled = true;
+            return;
+        }
+        // 兜底：焦点还落在 WPF 控件上时，文件类 Ctrl 快捷键进不了 shell
+        // 视图（窗口自己的快捷键上面已处理完）。文本框/列表控件有自己的
+        // 复制与全选语义，绝不能转发，否则"复制文本、全选列表"会被抢成
+        // "复制文件、全选文件"。
+        if (WpfFocusClaimsFileShortcuts(Keyboard.FocusedElement)) return;
+        if (e.Key is not (Key.C or Key.X or Key.V or Key.A or Key.Z or Key.Y)) return;
+        ForwardKeyToShellView(e.Key);
+        e.Handled = true;
     }
+
+    /// <summary>
+    /// 焦点控件是否自己声明了这些 Ctrl 快捷键的语义。命中的按键必须留在
+    /// WPF 里处理，不能转发给 shell 视图。
+    /// </summary>
+    private static bool WpfFocusClaimsFileShortcuts(object? focused)
+        => focused is System.Windows.Controls.Primitives.TextBoxBase
+            || focused is System.Windows.Controls.PasswordBox
+            || focused is System.Windows.Controls.Primitives.Selector
+            || focused is System.Windows.Controls.Primitives.MultiSelector;
+
+    private void ForwardKeyToShellView(Key key)
+    {
+        if (_active is not { } tab) return;
+        // 先把焦点还给 shell 视图，再补发一次按下/抬起。WM_KEYDOWN 的
+        // lParam 必须带扫描码和 down 位（位 0），否则部分 shell 窗口会
+        // 忽略这条消息；抬起消息还需要"前次按下"(位 30)与"释放"(位 31)。
+        tab.FocusShellView();
+        var hwnd = tab.LastFocusedShellHandle;
+        if (hwnd == IntPtr.Zero) return;
+        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+        var scanCode = MapVirtualKey(virtualKey, MapVirtualKeyVkToVsc);
+        var down = 0x00000001 | (scanCode << 16);
+        var up = (int)((uint)down | 0xC0000000u);
+        PostMessage(hwnd, WmKeyDown, (IntPtr)virtualKey, (IntPtr)down);
+        PostMessage(hwnd, WmKeyUp, (IntPtr)virtualKey, (IntPtr)up);
+    }
+
+    private const uint WmKeyDown = 0x0100;
+    private const uint WmKeyUp = 0x0101;
+    // MAPVK_VK_TO_VSC
+    private const int MapVirtualKeyVkToVsc = 0;
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern int MapVirtualKey(int virtualKey, int mapType);
 
     /// <summary>
     /// The Ctrl shortcuts the window owns. Both the WPF key path and the
@@ -3388,6 +3910,8 @@ public partial class MainWindow : FluentWindow
         if (RecentLocationsList.SelectedItem is not RecentLocationDisplay item) return;
         RecentLocationsPopup.IsOpen = false;
         OpenFolderTab(item.Path);
+        // 弹层关闭后焦点还留在列表/按钮上，文件视图收不到快捷键；归还。
+        FocusActiveShellView();
     }
 
     private void RecentLocationsList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)

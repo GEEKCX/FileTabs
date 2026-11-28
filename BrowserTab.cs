@@ -62,6 +62,14 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public event EventHandler? NavigationStateChanged;
 
     /// <summary>
+    /// 本标签的 shell 视图（含任意子窗口）收到 WM_SETFOCUS 时触发。
+    /// HwndHost 的鼠标/键盘事件进不了 WPF，这个子类化回调是"哪个窗格
+    /// 持有键盘焦点"的唯一可靠信号；MainWindow 据此在双栏下判定
+    /// FocusedTab。消息本身不吞，焦点机制照常走 DefSubclassProc。
+    /// </summary>
+    public event EventHandler? ShellFocusEntered;
+
+    /// <summary>
     /// 该标签第一次真正拿到非零视图项时触发一次。NavigationComplete 只代表
     /// 地址切换完成，此时 DirectUI 列表还没填充；用它收起等待提示会让用户
     /// 只剩系统那句"正在处理…"。这里以 ItemsChanged 且项数 &gt; 0 为准。
@@ -248,6 +256,11 @@ public sealed class BrowserTab : INotifyPropertyChanged
             ApplyShellTheme();
             // The rebuilt view means new child HWNDs to cover for wheel/keys.
             InstallShellSubclassTree();
+            // DirectUI 子树是懒创建的：导航刚结束时部分子窗口还没建出来，
+            // 立即枚举会漏。推迟到 Background 优先级再补一次；不做定时轮询
+            // （无谓烧 CPU）。InstallShellSubclass 有去重，重复调用安全。
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(
+                DispatcherPriority.Background, new Action(InstallShellSubclassTree));
             ContinuePaneRebuild(e.NewLocation);
             SelectionStateChanged?.Invoke(this, EventArgs.Empty);
             NavigationCompleted?.Invoke(this, EventArgs.Empty);
@@ -696,6 +709,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
         _requestedThumbnailSize = thumbnailSize;
         if (Browser is not { IsHandleCreated: true }) return;
         ApplyViewMode();
+        // 切视图模式会让 DirectUI 重建子窗口，新窗口同样需要补上子类化，
+        // 否则 Ctrl+滚轮 / Alt+Left 在新窗口上会漏。
+        InstallShellSubclassTree();
     }
 
     private void ApplyViewMode()
@@ -727,6 +743,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private const uint WmMouseWheel = 0x020A;
     private const uint WmSysKeyDown = 0x0104;
     private const uint WmKeyDown = 0x0100;
+    private const uint WmSetFocus = 0x0007;
     private const int VkControl = 0x11;
     private const int VkLeft = 0x25;
     private const int VkRight = 0x27;
@@ -766,6 +783,40 @@ public sealed class BrowserTab : INotifyPropertyChanged
         SetWindowSubclass(hwnd, ShellSubclassProcRef, UIntPtr.Zero, IntPtr.Zero);
     }
 
+    /// <summary>
+    /// 把键盘焦点还给当前标签的 shell 视图。真正接收键盘输入的是
+    /// DirectUIHWND 子窗口，宿主 HWND 自己不处理按键，所以聚焦目标是它；
+    /// 找不到时退回宿主 HWND。WPF 工具栏按钮被点过后必须走这里归还焦点，
+    /// 否则 Ctrl+C/X/V 在视图里全部失效。
+    /// </summary>
+    public void FocusShellView()
+    {
+        // 先失效缓存：视图不可用时调用方（按键转发）必须放弃，不能对旧
+        // HWND 补发消息。
+        LastFocusedShellHandle = IntPtr.Zero;
+        if (Browser is not { IsHandleCreated: true } browser || !HasCompletedNavigation) return;
+        var target = IntPtr.Zero;
+        _ = EnumChildWindows(browser.Handle, (hwnd, _) =>
+        {
+            var buffer = new char[32];
+            if (GetClassName(hwnd, buffer, buffer.Length) <= 0) return true;
+            if (new string(buffer, 0, buffer.Length).TrimEnd('\0') != ShellViewClassName) return true;
+            target = hwnd;
+            return false; // 找到即停，不需要完整遍历
+        }, IntPtr.Zero);
+        if (target == IntPtr.Zero) target = browser.Handle;
+        LastFocusedShellHandle = target;
+        _ = SetFocus(target);
+    }
+
+    /// <summary>
+    /// 最近一次 FocusShellView 聚焦的 HWND；窗口侧的按键转发用它补发模拟
+    /// 按键。视图不可用时为 Zero，调用方必须据此放弃转发。
+    /// </summary>
+    public IntPtr LastFocusedShellHandle { get; private set; }
+
+    private const string ShellViewClassName = "DirectUIHWND";
+
     private void ReleaseShellSubclasses()
     {
         foreach (var hwnd in _shellSubclassed)
@@ -781,6 +832,13 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (!ShellSubclassOwners.TryGetValue(hwnd, out var tab))
         {
             return DefSubclassProc(hwnd, msg, wParam, lParam);
+        }
+
+        // 焦点进入本标签 shell 视图的信号。只发事件不吞消息：
+        // DefSubclassProc 必须继续处理，焦点机制本身不能被打断。
+        if (msg == WmSetFocus)
+        {
+            tab.ShellFocusEntered?.Invoke(tab, EventArgs.Empty);
         }
 
         if (msg == WmMouseWheel && (GetKeyState(VkControl) & 0x8000) != 0)
@@ -888,6 +946,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(
         IntPtr parent, EnumChildProcDelegate callback, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, char[] className, int maxCount);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hwnd);
 
     [DllImport("user32.dll")]
     private static extern short GetKeyState(int virtualKey);

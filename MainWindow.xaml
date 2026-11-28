@@ -396,6 +396,13 @@
                             Click="PropertiesButton_Click" ToolTip="属性">
                         <ui:SymbolIcon Symbol="Info24" FontSize="18"/>
                     </Button>
+                    <Border Style="{StaticResource FileTabs.CommandSeparator}"/>
+                    <!-- 双栏视图开关：只做工具栏入口，不加快捷键（任务口径）。
+                         开关状态不反映在图标上，配合 SplitPaneHost 的显隐生效。 -->
+                    <Button x:Name="SecondPaneButton" Style="{StaticResource FileTabs.CommandButton}"
+                            Click="SecondPaneButton_Click" ToolTip="双栏视图">
+                        <ui:SymbolIcon Symbol="LayoutColumnTwo20" FontSize="18"/>
+                    </Button>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="ToolbarMenuButton" Style="{StaticResource FileTabs.CommandButton}"
@@ -746,6 +753,83 @@
 
             <!-- one WindowsFormsHost per tab, stacked here; only active is visible -->
             <Grid x:Name="ViewContainer" Grid.Column="0"/>
+
+            <!-- 双栏视图：ViewContainer 的兄弟容器，两者互斥显示（同一时刻
+                 只有一个可见，否则两块 WindowsFormsHost 会叠出 airspace）。
+                 单栏时维持原状；双栏时左列放主窗格 host（从 ViewContainer
+                 换父级过来，换父级会重建子 HWND，双栏切换是低频操作可接受），
+                 右列放独立的副窗格。不嵌套进 ViewContainer，是为了让"还原
+                 单栏"也只是同一种换父级操作。 -->
+            <Grid x:Name="SplitPaneHost" Grid.Column="0" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="SplitLeftColumn" Width="*" MinWidth="240"/>
+                    <ColumnDefinition Width="5"/>
+                    <ColumnDefinition x:Name="SplitRightColumn" Width="*" MinWidth="240"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- 主窗格 host 在双栏时的容器；由 MainWindow 按模式移动 host。 -->
+                <Grid x:Name="SplitLeftPane" Grid.Column="0"/>
+
+                <GridSplitter x:Name="SplitPaneSplitter" Grid.Column="1"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              Background="Transparent" ShowsPreview="True"
+                              ResizeBehavior="PreviousAndNext" ResizeDirection="Columns"
+                              DragCompleted="SplitPaneSplitter_DragCompleted"/>
+
+                <!-- 副窗格：独立的精简导航栏 + shell 视图宿主。导航栏不复用
+                     主地址栏（152KB code-behind 耦合太深），只保留后退/前进/
+                     上一级/刷新与可点击编辑的路径显示；不接 Ctrl+L。 -->
+                <DockPanel Grid.Column="2" LastChildFill="True">
+                    <Border DockPanel.Dock="Top" Height="36" Padding="4,0"
+                            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1">
+                        <DockPanel LastChildFill="True">
+                            <Button x:Name="SecondaryBackButton" DockPanel.Dock="Left"
+                                    Style="{StaticResource FileTabs.CommandButton}"
+                                    Click="SecondaryBack_Click" ToolTip="后退">
+                                <ui:SymbolIcon Symbol="ArrowLeft24" FontSize="16"/>
+                            </Button>
+                            <Button x:Name="SecondaryForwardButton" DockPanel.Dock="Left"
+                                    Style="{StaticResource FileTabs.CommandButton}"
+                                    Click="SecondaryForward_Click" ToolTip="前进">
+                                <ui:SymbolIcon Symbol="ArrowRight24" FontSize="16"/>
+                            </Button>
+                            <Button x:Name="SecondaryUpButton" DockPanel.Dock="Left"
+                                    Style="{StaticResource FileTabs.CommandButton}"
+                                    Click="SecondaryUp_Click" ToolTip="上一级">
+                                <ui:SymbolIcon Symbol="ArrowUp24" FontSize="16"/>
+                            </Button>
+                            <Button x:Name="SecondaryRefreshButton" DockPanel.Dock="Right"
+                                    Style="{StaticResource FileTabs.CommandButton}"
+                                    Click="SecondaryRefresh_Click" ToolTip="刷新">
+                                <ui:SymbolIcon Symbol="ArrowClockwise20" FontSize="16"/>
+                            </Button>
+                            <Grid Margin="4,4,0,4">
+                                <!-- 只读路径显示，单击进入编辑（Enter 提交 /
+                                     Escape 取消）。窄栏不做面包屑，也不弹
+                                     自动补全——那是主地址栏的能力。 -->
+                                <TextBlock x:Name="SecondaryPathText"
+                                           VerticalAlignment="Center" Margin="8,0"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                           MouseLeftButtonUp="SecondaryPathText_Click"
+                                           ToolTip="点击编辑路径"/>
+                                <ui:TextBox x:Name="SecondaryPathBox"
+                                            VerticalAlignment="Stretch"
+                                            Visibility="Collapsed"
+                                            SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
+                                            SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                                            SelectionOpacity="1"
+                                            KeyDown="SecondaryPathBox_KeyDown"
+                                            LostFocus="SecondaryPathBox_LostFocus"/>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                    <!-- 副窗格 host 的容器，由 MainWindow 塞入 WindowsFormsHost。 -->
+                    <Grid x:Name="SplitRightPane"/>
+                </DockPanel>
+            </Grid>
 
             <!-- Covers the empty body until the lazy tab's shell view has
                  navigated. The host stays hidden meanwhile: a visible

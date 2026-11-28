@@ -106,6 +106,20 @@ public sealed class AppSettings
     /// <summary>Terminal used by the "open in terminal" action.</summary>
     public string Terminal { get; set; } = nameof(TerminalKind.WindowsTerminal);
 
+    // ---------- 双栏视图 ----------
+
+    /// <summary>双栏视图开关：true 时启动即恢复副窗格。</summary>
+    public bool ShowSecondPane { get; set; }
+
+    /// <summary>副窗格上次浏览的目录；启动恢复用，不进标签会话。</summary>
+    public string SecondPanePath { get; set; } = BrowserTab.ThisPc;
+
+    /// <summary>
+    /// 副窗格占内容区的宽度比例。两侧都要保住可交互的最小宽度，所以存盘
+    /// 前必须经过 DualPaneLogic.ClampWidthRatio 夹取（0.2~0.8）。
+    /// </summary>
+    public double SecondPaneWidthRatio { get; set; } = 0.5;
+
     /// <summary>
     /// Last normal window placement. NaN until the user has moved or resized
     /// the window, so the first run keeps the XAML default centered position.
@@ -121,6 +135,39 @@ public sealed class AppSettings
         var settings = AppStorage.LoadSettings();
         return settings ?? new AppSettings();
     }
+}
+
+/// <summary>
+/// 双栏视图的纯判定逻辑。抽成静态函数是为了让宽度夹取与焦点窗格选择
+/// 能脱离 WPF 窗口直接做单元测试（MainWindow 在测试进程里无法实例化）。
+/// </summary>
+public static class DualPaneLogic
+{
+    public const double MinPaneWidthRatio = 0.2;
+    public const double MaxPaneWidthRatio = 0.8;
+    public const double DefaultPaneWidthRatio = 0.5;
+
+    /// <summary>
+    /// 副窗格宽度比例夹取：非法值（NaN/无穷）回退默认值，越界值夹到上下限。
+    /// splitter 拖动落点与启动恢复共用这一条规则，保证 settings.json 里
+    /// 永远不会写入两侧窄到不可用的比例。
+    /// </summary>
+    public static double ClampWidthRatio(double value)
+    {
+        if (!double.IsFinite(value)) return DefaultPaneWidthRatio;
+        if (value < MinPaneWidthRatio) return MinPaneWidthRatio;
+        if (value > MaxPaneWidthRatio) return MaxPaneWidthRatio;
+        return value;
+    }
+
+    /// <summary>
+    /// 焦点窗格判定：副窗格的 shell 视图持有键盘焦点（WM_SETFOCUS 信号）
+    /// 时文件操作作用于副窗格，否则仍锚定当前激活标签。副窗格不存在或
+    /// 未持焦点时永远返回主窗格，与单栏行为完全一致。
+    /// </summary>
+    public static BrowserTab? ResolveFocusedTab(
+        bool secondaryHasFocus, BrowserTab? active, BrowserTab? secondary)
+        => secondaryHasFocus && secondary is { } pane ? pane : active;
 }
 
 public enum TerminalKind
