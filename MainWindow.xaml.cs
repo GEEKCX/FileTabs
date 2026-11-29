@@ -1442,7 +1442,8 @@ public partial class MainWindow : FluentWindow
             _lastBreadcrumbPlan = null;
             return;
         }
-        // BreadcrumbBar 的 Padding 已给 AddressTail 预留 56px，再留 4px 余量。
+        // BreadcrumbBar 的 Padding 已给 AddressTail 预留 70px（AddressBox 的
+        // Padding.Right=72 与其总宽一致），再留 4px 余量。
         var available = BreadcrumbBar.ActualWidth
                         - BreadcrumbBar.Padding.Left - BreadcrumbBar.Padding.Right - 4;
         if (available <= 0 || segments.Count < 3)
