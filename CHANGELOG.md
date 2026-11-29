@@ -7,6 +7,21 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.4.3] - 2026-11-29
+
+界面细节调整：工具栏图标统一为 Lucide 矢量图标，地址栏布局微调。
+
+### Changed
+
+- 全项目工具栏、标签页与扩展中心图标统一替换为 Lucide 矢量图标（`MahApps.Metro.IconPacks.Lucide`）。
+  图标由几何数据渲染，不再依赖字体码位，避免个别符号在部分 Windows 字体集里显示为方块。
+- 地址栏末端「复制路径」与「刷新」图标放大，按钮点击区域同步增大。
+- 双栏视图图标改用 Lucide `Columns2`，保留与其余工具栏图标一致的线性风格。
+
+### Removed
+
+- 移除地址栏右侧的行内项目计数（「N 个项目」）；状态栏的选择计数不受影响。
+
 ## [1.4.2] - 2026-11-29
 
 性能与可访问性改进：冷启动提速 22.5%、缓存失效统一、双栏刷新按焦点分发、图标按钮补可访问名。
