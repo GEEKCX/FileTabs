@@ -56,6 +56,28 @@ public sealed class ShellFileOperationsTests : IDisposable
     }
 
     [Fact]
+    public void RenameDropsCachedListingAndFolderSize()
+    {
+        // 回归：改名以前只有主窗口的 RunShellOperation 会清缓存，扩展中心的
+        // 批量重命名绕过去了，地址栏补全最长 5s 还给出旧文件名。
+        var folder = Path.Combine(_root, "cache-drop");
+        Directory.CreateDirectory(folder);
+        var source = Path.Combine(folder, "before.txt");
+        File.WriteAllText(source, "x");
+
+        // 让两个缓存都装上该目录的条目。
+        DirectoryListingCache.GetOrScan(folder, () => new DirectoryListingScan(
+            new[] { new DirectoryListingEntry(source, "before.txt", IsFolder: false) },
+            Complete: true));
+        Assert.NotNull(DirectoryListingCache.TryGet(folder));
+
+        RunSta(() => ShellFileOperations.Rename(source, "after.txt"));
+
+        Assert.Null(DirectoryListingCache.TryGet(folder));
+        Assert.Null(FolderSizeCache.TryGet(folder));
+    }
+
+    [Fact]
     public void IsCutDropEffectMatchesOnlyMove()
     {
         Assert.False(ShellFileOperations.IsCutDropEffect(0)); // DROPEFFECT_NONE

@@ -22,6 +22,18 @@ public static class ShellFileOperations
     private static readonly Guid FileOperationClsid =
         new("3AD05575-8857-4850-9277-11B85BDB8E09");
 
+    /// <summary>
+    /// 写操作成功后统一失效两个读取缓存。以前这一步只在 MainWindow 的
+    /// RunShellOperation 里做，扩展中心（批量重命名 / 目录清理）直接调本类，
+    /// 于是改名或删除后地址栏补全还有 5 秒的旧名单、状态栏大小有 30 秒的
+    /// 旧数字。放到操作本体上，新增调用点就不会再漏。
+    /// </summary>
+    private static void InvalidateReadCaches()
+    {
+        FolderSizeCache.Invalidate(null);
+        DirectoryListingCache.Invalidate(null);
+    }
+
     public static void Copy(IReadOnlyList<string> sources, string destinationFolder)
         => Run(sources, destinationFolder, delete: false, move: false);
 
@@ -73,6 +85,7 @@ public static class ShellFileOperations
                 ThrowIfFailed(operation.PerformOperations());
                 ThrowIfFailed(operation.GetAnyOperationsAborted(out var aborted));
                 if (aborted) throw new OperationCanceledException();
+                InvalidateReadCaches();
             }
             finally
             {
@@ -127,6 +140,7 @@ public static class ShellFileOperations
                 // A dismissed overwrite prompt is a normal outcome, not a
                 // crash: the caller must not claim success.
                 if (aborted) throw new OperationCanceledException();
+                InvalidateReadCaches();
             }
             finally
             {
