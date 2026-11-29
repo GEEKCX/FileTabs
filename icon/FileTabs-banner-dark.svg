@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" fill="none">
+  <defs>
+    <linearGradient id="bd-tab3" x1="80" y1="24" x2="112" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="bd-tab2" x1="48" y1="20" x2="84" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="bd-front" x1="14" y1="17" x2="114" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="48%" stop-color="#0078D4"/>
+      <stop offset="100%" stop-color="#0B4A96"/>
+    </linearGradient>
+    <linearGradient id="bd-mica" x1="64" y1="17" x2="64" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.36"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bd-word-accent" x1="276" y1="44" x2="430" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <filter id="bd-shadow" x="6" y="14" width="116" height="106" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#020617" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <g transform="translate(16, 16)">
+    <path d="M78 34C78 28.4772 82.4772 24 88 24H101C107.075 24 112 28.9249 112 35V56H78V34Z" fill="url(#bd-tab3)"/>
+    <path d="M46 30C46 24.4772 50.4772 20 56 20H74C79.5228 20 84 24.4772 84 30V56H46V30Z" fill="url(#bd-tab2)"/>
+    <g filter="url(#bd-shadow)">
+      <path d="M14 27C14 21.4772 18.4772 17 24 17H44C49.5228 17 54 21.4772 54 27V35C54 38.3137 56.6863 41 60 41H102C108.627 41 114 46.3726 114 53V98C114 104.627 108.627 110 102 110H26C19.3726 110 14 104.627 14 98V27Z" fill="url(#bd-front)"/>
+    </g>
+    <path d="M14 27C14 21.4772 18.4772 17 24 17H44C49.5228 17 54 21.4772 54 27V35C54 38.3137 56.6863 41 60 41H102C108.627 41 114 46.3726 114 53V98C114 104.627 108.627 110 102 110H26C19.3726 110 14 104.627 14 98V27Z" fill="url(#bd-mica)"/>
+    <rect x="23" y="26.5" width="22" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.94"/>
+    <rect x="28" y="63" width="44" height="6.5" rx="3.25" fill="#FFFFFF" fill-opacity="0.92"/>
+    <rect x="28" y="76.5" width="68" height="5.5" rx="2.75" fill="#FFFFFF" fill-opacity="0.48"/>
+    <rect x="28" y="89" width="52" height="5.5" rx="2.75" fill="#FFFFFF" fill-opacity="0.32"/>
+  </g>
+
+  <text x="164" y="89" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="58" font-weight="700" letter-spacing="-1.6" fill="#F8FAFC">File<tspan fill="url(#bd-word-accent)">Tabs</tspan></text>
+  <text x="166" y="121" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18.5" font-weight="500" letter-spacing="0.2" fill="#94A3B8">Native Multi-Tab File Manager for Windows</text>
+</svg>
