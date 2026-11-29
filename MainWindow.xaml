@@ -156,6 +156,12 @@
                             <!-- 标签和 + 同组摆放，+ 紧跟最后一块标签；右侧 * 列留白，
                                  既不会把窗口按钮挤出窗口，也给标题栏拖动留出区域。 -->
                             <StackPanel Grid.Column="0" Orientation="Horizontal">
+                            <!-- 标签多到放不下时可横向滚动：无滚动条（Hidden），
+                                 激活/新建标签时由代码 BringIntoView 滚进可视区。
+                                 Focusable=False 避免抢走标签的键盘焦点链。 -->
+                            <ScrollViewer Focusable="False"
+                                          HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollBarVisibility="Disabled">
                             <ItemsControl x:Name="TabStrip" ClipToBounds="True">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -310,6 +316,7 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                            </ScrollViewer>
                             <Button x:Name="NewTabButton" Width="28" Height="30" Padding="0"
                                     Style="{StaticResource Fluent.IconButton}"
                                     Margin="2,6,0,0" VerticalAlignment="Bottom"
@@ -440,11 +447,11 @@
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- 双栏开关放在右侧固定列：左侧按钮组过长时 StackPanel 不折叠，
                              放末尾会被裁掉；贴着「更多操作」才保证任何窗口宽度都可见。 -->
-                        <Button x:Name="SecondPaneButton" Style="{StaticResource FileTabs.CommandButton}"
-                                Click="SecondPaneButton_Click" ToolTip="双栏视图"
+                        <ToggleButton x:Name="SecondPaneButton" Style="{StaticResource FileTabs.CommandToggle}"
+                                      Click="SecondPaneButton_Click" ToolTip="双栏视图"
                             AutomationProperties.Name="双栏视图">
                             <iconPacks:PackIconLucide Kind="Columns2" Width="14" Height="14"/>
-                        </Button>
+                        </ToggleButton>
                         <Button x:Name="ToolbarMenuButton" Style="{StaticResource FileTabs.CommandButton}"
                                 Click="ToolbarMenuButton_Click"
                                 ToolTip="更多操作"
@@ -686,11 +693,12 @@
                                 <DataTemplate DataType="{x:Type local:BreadcrumbSegment}">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="›"
-                                                   Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
-                                                   VerticalAlignment="Center" Margin="0,0,2,0"
-                                                   Cursor="Hand"
+                                                   Style="{StaticResource FileTabs.BreadcrumbSeparator}"
+                                                   Foreground="{DynamicResource FileTabs.BreadcrumbSeparatorBrush}"
+                                                   Margin="6,0,6,0"
                                                    MouseLeftButtonDown="BreadcrumbChevron_Click"
-                                                   ToolTip="查看同级文件夹"/>
+                                                   ToolTip="查看同级文件夹"
+                                                   FontSize="13"/>
                                         <Border Style="{StaticResource FileTabs.BreadcrumbSegment}"
                                                 MouseLeftButtonDown="BreadcrumbPart_Click">
                                             <TextBlock Text="{Binding Label}"
@@ -705,10 +713,11 @@
                                 <DataTemplate DataType="{x:Type local:BreadcrumbEllipsis}">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="›"
-                                                   Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
-                                                   VerticalAlignment="Center" Margin="0,0,2,0"
-                                                   Cursor="Hand"
-                                                   MouseLeftButtonDown="BreadcrumbChevron_Click"/>
+                                                   Style="{StaticResource FileTabs.BreadcrumbSeparator}"
+                                                   Foreground="{DynamicResource FileTabs.BreadcrumbSeparatorBrush}"
+                                                   Margin="6,0,6,0"
+                                                   MouseLeftButtonDown="BreadcrumbChevron_Click"
+                                                   FontSize="13"/>
                                         <Border Style="{StaticResource FileTabs.BreadcrumbSegment}"
                                                 MouseLeftButtonDown="BreadcrumbEllipsis_Click"
                                                 ToolTip="显示被折叠的层级">
@@ -799,8 +808,9 @@
                                 </StackPanel>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding IsFolder}" Value="False">
-                                        <Setter TargetName="BookmarkIcon" Property="Fill" Value="#E9EDF2"/>
-                                        <Setter TargetName="BookmarkIcon" Property="Stroke" Value="#97A6B6"/>
+                                        <!-- 文件类书签用主题色描边图标，写死字面量在浅色书签栏上看不见。 -->
+                                        <Setter TargetName="BookmarkIcon" Property="Fill" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                                        <Setter TargetName="BookmarkIcon" Property="Stroke" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
                                         <Setter TargetName="BookmarkIcon" Property="StrokeThickness" Value="1"/>
                                     </DataTrigger>
                                 </DataTemplate.Triggers>
@@ -813,22 +823,24 @@
 
         <!-- Selection summary: the shell already draws its own bottom bar for
              the item count, but it cannot show total bytes for a selection.
-             This row appears only while something is selected, so the two do
-             not stack into a duplicate "N items" strip. -->
+             The bar itself is a constant 26px placeholder so the file list
+             never jumps when the selection changes; only the content fades
+             (Opacity + IsHitTestVisible), which does not trigger relayout. -->
         <Border x:Name="StatusBar" DockPanel.Dock="Bottom" Height="26"
                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                BorderThickness="0,1,0,0"
-                Visibility="Collapsed">
-            <DockPanel Margin="12,0" LastChildFill="True">
-                <TextBlock x:Name="StatusHintText" DockPanel.Dock="Right"
-                           Margin="12,0,0,0"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                <TextBlock x:Name="StatusText" VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-            </DockPanel>
+                BorderThickness="0,1,0,0">
+            <Grid x:Name="StatusBarContent" Opacity="0" IsHitTestVisible="False">
+                <DockPanel Margin="12,0" LastChildFill="True">
+                    <TextBlock x:Name="StatusHintText" DockPanel.Dock="Right"
+                               Margin="12,0,0,0"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                </DockPanel>
+            </Grid>
         </Border>
 
         <!-- Body: shell view on the left, Everything results panel on the right. -->

@@ -26,6 +26,8 @@
         <SolidColorBrush x:Key="FileTabs.FieldHoverBrush" Color="#F7FAFC"/>
         <SolidColorBrush x:Key="FileTabs.ChromeTextBrush" Color="#1F2329"/>
         <SolidColorBrush x:Key="FileTabs.ChromeMutedTextBrush" Color="#5F6670"/>
+        <!-- 面包屑 › 分隔符：比路径文字略淡；运行时由 ThemeManager 按深浅主题覆盖此值。 -->
+        <SolidColorBrush x:Key="FileTabs.BreadcrumbSeparatorBrush" Color="#6E7784"/>
         <SolidColorBrush x:Key="FileTabs.ScrollThumbBrush" Color="#A9B8C8"/>
         <SolidColorBrush x:Key="FileTabs.SettingsCardBrush" Color="#F7F9FB"/>
         <SolidColorBrush x:Key="FileTabs.SettingsCardBorderBrush" Color="#E3E9EF"/>
@@ -64,6 +66,9 @@
                                 <Setter TargetName="bg" Property="BorderBrush"
                                         Value="{DynamicResource AccentFillColorDefaultBrush}"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -76,6 +81,48 @@
             <Setter Property="Height" Value="30"/>
             <Setter Property="Margin" Value="0,0,2,0"/>
             <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+        </Style>
+
+        <!-- 双栏开关等可切换工具按钮：IsChecked 时底色跟主题的强调色走，
+             让"当前处于双栏模式"一眼可见，而不是靠正文布局去猜。 -->
+        <Style x:Key="FileTabs.CommandToggle" TargetType="ToggleButton"
+               BasedOn="{StaticResource {x:Type ToggleButton}}">
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Margin" Value="0,0,2,0"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="bg" Background="Transparent" CornerRadius="4"
+                                BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.ChromeHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.ChromePressedBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="bg" Property="BorderBrush"
+                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <!-- 工具栏分组线：宽度和间距固定，避免不同按钮组看起来像随机换行。 -->
@@ -131,6 +178,18 @@
             <Setter Property="Padding" Value="3,1"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 面包屑 › 分隔符：可点击弹出同级菜单，悬停底色与路径段保持一致，
+             否则用户会把它当成纯装饰。 -->
+        <Style x:Key="FileTabs.BreadcrumbSeparator" TargetType="TextBlock">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
@@ -298,6 +357,9 @@
                                 <Setter TargetName="bg" Property="BorderBrush"
                                         Value="{DynamicResource AccentFillColorTertiaryBrush}"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -326,6 +388,9 @@
                                 <Setter TargetName="bg" Property="Background"
                                         Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -349,6 +414,9 @@
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="bg" Property="Background"
                                         Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

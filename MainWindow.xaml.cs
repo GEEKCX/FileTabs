@@ -915,6 +915,33 @@ public partial class MainWindow : FluentWindow
         {
             HideTabLoadingOverlay();
         }
+        // 激活的标签若在标签条可视区外（标签多、窗口窄），把它滚进来。
+        // 布局先刷新再取容器，否则 ItemContainerGenerator 还没生成对应项。
+        Dispatcher.BeginInvoke(
+            DispatcherPriority.Loaded,
+            new Action(() => BringTabIntoView(tab)));
+    }
+
+    /// <summary>
+    /// 滚动标签条让指定标签进入可视区。TabStrip 在 ScrollViewer 内，
+    /// 容器 BringIntoView 会驱动外层 ScrollViewer 水平滚动（无滚动条，
+    /// Hidden 只是不显示条，滚动能力仍在）。
+    /// </summary>
+    private void BringTabIntoView(BrowserTab tab)
+    {
+        if (tab is null) return;
+        var index = _tabs.IndexOf(tab);
+        if (index < 0) return;
+        try
+        {
+            if (TabStrip.ItemContainerGenerator.ContainerFromIndex(index)
+                is not FrameworkElement container) return;
+            container.BringIntoView();
+        }
+        catch (Exception)
+        {
+            // 生成器在布局中途可能抛出；滚动失败不影响激活本身。
+        }
     }
 
     /// <summary>
@@ -984,6 +1011,8 @@ public partial class MainWindow : FluentWindow
     {
         if (show == _secondPaneVisible) return;
         _secondPaneVisible = show;
+        // 同步开关选中态；启动路径在 XAML 连接前可能调用，判空。
+        if (SecondPaneButton is { } btn) btn.IsChecked = show;
         if (show)
         {
             ApplySecondPaneWidth(AppSettings.Current.SecondPaneWidthRatio);
@@ -1454,8 +1483,8 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        // 每项渲染宽度 = 段间 › + Margin(0,0,2,0) + 标签 + 段 Border 左右 Padding。
-        var chevronWidth = MeasureBreadcrumbTextWidth("›") + 2;
+        // 每项渲染宽度 = 段间 › + Margin(6,0,6,0) + 标签 + 段 Border 左右 Padding。
+        var chevronWidth = MeasureBreadcrumbTextWidth("›", 13) + 12;
         var widths = new double[segments.Count];
         for (var i = 0; i < segments.Count; i++)
         {
@@ -1471,7 +1500,7 @@ public partial class MainWindow : FluentWindow
         BreadcrumbItems.ItemsSource = BreadcrumbCollapse.BuildDisplayItems(segments, plan);
     }
 
-    private double MeasureBreadcrumbTextWidth(string text)
+    private double MeasureBreadcrumbTextWidth(string text, double? fontSize = null)
     {
         if (string.IsNullOrEmpty(text)) return 0;
         var typeface = new Typeface(
@@ -1484,7 +1513,7 @@ public partial class MainWindow : FluentWindow
             CultureInfo.CurrentCulture,
             System.Windows.FlowDirection.LeftToRight,
             typeface,
-            BreadcrumbItems.FontSize,
+            fontSize ?? BreadcrumbItems.FontSize,
             System.Windows.Media.Brushes.Black, // 宽度测量与颜色无关，占位画刷即可
             VisualTreeHelper.GetDpi(this).PixelsPerDip);
         return formatted.Width;
@@ -1678,6 +1707,7 @@ public partial class MainWindow : FluentWindow
         {
             PlacementTarget = target,
             Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            FontSize = 11, // 子项继承，正常项/加粗项/禁用提示项统一 11px
         };
         if (listing.Failed)
         {
@@ -3131,7 +3161,8 @@ public partial class MainWindow : FluentWindow
             // Items.Count enumerates every item in the folder; only this
             // all-folders branch needs it.
             var totalCount = browser.Items.Count;
-            StatusBar.Visibility = Visibility.Visible;
+            StatusBarContent.Opacity = 1;
+            StatusBarContent.IsHitTestVisible = true;
             StatusText.Text = $"已选择 {selectedCount} 个项目";
             StatusHintText.Text = $"{totalCount} 个项目 · 含 {selectedCount} 个文件夹";
             BeginFolderSizeSummary(selectedFolderPaths);
@@ -3148,7 +3179,10 @@ public partial class MainWindow : FluentWindow
 
     private void HideStatusBar()
     {
-        StatusBar.Visibility = Visibility.Collapsed;
+        // 状态栏是常驻占位（高度固定），显隐只切内容的 Opacity，
+        // 不触发布局重排——否则文件列表会因选中状态跳动 26px。
+        StatusBarContent.Opacity = 0;
+        StatusBarContent.IsHitTestVisible = false;
         StatusText.Text = string.Empty;
         StatusHintText.Text = string.Empty;
     }
@@ -3739,6 +3773,8 @@ public partial class MainWindow : FluentWindow
             return;
         }
         CloseAddressSuggestions();
+        // 失焦时退出编辑态，恢复面包屑（否则 › 只有导航/切标签才会回来）。
+        ShowBreadcrumb(shouldEdit: false);
     }
 
     private void AddressBox_TextChanged(

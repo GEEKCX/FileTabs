@@ -64,10 +64,10 @@ public static class ThemeManager
         var chrome = dark
             ? new ChromePalette("#26313C", "#334252", "#3E4F61", "#26313C", "#34424F",
                 "#222C36", "#303D4A", "#465567", "#1D252E", "#1D252E", "#E8EDF2", "#A9B4BF",
-                "#2D3843", "#3B4856")
+                "#8A96A3", "#2D3843", "#3B4856", ScrollThumb: "#5A6A7A")
             : new ChromePalette("#DFE8F1", "#D0DCE9", "#C2D0DF", "#DFE8F1", "#FFFFFF",
                 "#EAF0F6", "#D9E4EF", "#C4D2E0", "#FFFFFF", "#F7FAFC", "#1F2329", "#5F6670",
-                "#F7F9FB", "#E3E9EF");
+                "#6E7784", "#F7F9FB", "#E3E9EF", ScrollThumb: "#A9B8C8");
         // 360 的标题区是一整块浅蓝灰，标签间隙与背景同色。
         SetBrush("FileTabs.ChromeFillBrush", chrome.Chrome);
         SetBrush("FileTabs.TitleFillBrush", chrome.Chrome);
@@ -82,15 +82,18 @@ public static class ThemeManager
         SetBrush("FileTabs.FieldHoverBrush", chrome.FieldHover);
         SetBrush("FileTabs.ChromeTextBrush", chrome.Text);
         SetBrush("FileTabs.ChromeMutedTextBrush", chrome.MutedText);
+        SetBrush("FileTabs.BreadcrumbSeparatorBrush", chrome.BreadcrumbSeparator);
         SetBrush("FileTabs.SettingsCardBrush", chrome.SettingsCard);
         SetBrush("FileTabs.SettingsCardBorderBrush", chrome.SettingsCardBorder);
+        SetBrush("FileTabs.ScrollThumbBrush", chrome.ScrollThumb);
         ThemeApplied?.Invoke();
     }
 
     private sealed record ChromePalette(
         string Chrome, string Hover, string Pressed, string TabInactive, string TabActive,
         string Bookmark, string BookmarkHover, string Divider, string Field, string FieldHover,
-        string Text, string MutedText, string SettingsCard, string SettingsCardBorder);
+        string Text, string MutedText, string BreadcrumbSeparator, string SettingsCard, string SettingsCardBorder,
+        string ScrollThumb);
 
     private static void SetBrush(string key, string color)
     {
