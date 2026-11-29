@@ -33,6 +33,8 @@
     <!-- dahall fork: wraps IExplorerBrowser as a Windows Forms control -->
     <PackageReference Include="WindowsAPICodePack-Shell" Version="1.1.1" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
+    <PackageReference Include="MahApps.Metro.IconPacks.Core" Version="6.2.1" />
+    <PackageReference Include="MahApps.Metro.IconPacks.Lucide" Version="6.2.1" />
   </ItemGroup>
 
 </Project>

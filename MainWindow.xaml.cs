@@ -71,23 +71,6 @@ public static class TabDropLogic
     }
 }
 
-/// <summary>
-/// 行内项目计数的纯判定逻辑（节流），与窗口解耦、可单测。
-/// 读取本身必须在 UI 线程（见 UpdateItemCount 处的线程模型说明）。
-/// </summary>
-public static class ItemCountRefreshPolicy
-{
-    /// <summary>选择/内容变化风暴的节流窗口：期间不重复枚举整层。</summary>
-    public static readonly TimeSpan ThrottleInterval = TimeSpan.FromSeconds(2);
-
-    /// <summary>
-    /// 非 force 请求距上次读取不足一个节流窗口时跳过；force（导航/切标签）
-    /// 永远不跳，保证显示的路径和计数一致。
-    /// </summary>
-    public static bool ShouldSkip(bool force, DateTime lastReadAtUtc, DateTime nowUtc)
-        => !force && nowUtc - lastReadAtUtc < ThrottleInterval;
-}
-
 public partial class MainWindow : FluentWindow
 {
     private readonly ExplorerCaptureService _captureService = new();
@@ -149,17 +132,6 @@ public partial class MainWindow : FluentWindow
     // 面包屑原始段列表（折叠不破坏它）；折叠计划缓存避免 resize 每 tick 重建。
     private List<BreadcrumbSegment> _breadcrumbSegments = new();
     private BreadcrumbCollapsePlan? _lastBreadcrumbPlan;
-    // 行内项目计数：Items.Count 是 STA COM（ExplorerBrowser 的 IShellItemArray），
-    // 只能在 UI 线程读——后台线程读 RCW 会抛 InvalidComObjectException 直接崩溃
-    // （2026-11-28 P0）。卡顿风险由 Background 优先级延迟 + 2 秒节流规避。
-    private bool _itemCountUpdateQueued;
-    // 排队中的请求是否含 force：force 到达时升级排队级别，防止它被更早排队的
-    // 非 force 请求吞掉、随后又被节流跳过（导航完成后的计数必须新鲜）。
-    private bool _itemCountQueuedForce;
-    private bool _itemCountHasValue;
-    private DateTime _lastItemCountReadAt;
-    // 导航刚完成时 Items.Count 暂时为 0 的重试次数，超过就接受隐藏。
-    private int _itemCountRetryCount;
     private DateTime _addressEditEnteredAt;
     private bool _addressOpenedByBreadcrumbClick;
     private string _addressDisplayText = string.Empty;
@@ -299,10 +271,6 @@ public partial class MainWindow : FluentWindow
         SearchBox.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SearchPanel.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SearchToggleButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
-        // Arke 的 count 档位：行宽不够时行内计数先让路给按钮。
-        ItemCountText.Visibility = collapsed || !_itemCountHasValue
-            ? Visibility.Collapsed
-            : Visibility.Visible;
     }
 
     // Sizes of the pieces WPF-UI puts to the right of the TitleBar Header.
@@ -698,11 +666,6 @@ public partial class MainWindow : FluentWindow
                 // only once the shell has content to paint.
                 if (tab.Host is { } host) host.Visibility = Visibility.Visible;
                 SyncNavigationBar();
-                // 激活标签时的 force 刷新发生在 HasCompletedNavigation=false
-                // （同步导航栏时计数被隐藏），启动后首个 tab 的行内计数要等
-                // 导航真正完成；这里显式再排一次（与 SyncNavigationBar 内部的
-                // 排队合并，无额外开销），保证启动后计数即显示。
-                QueueItemCountUpdate(force: true);
                 HideTabLoadingOverlay(tab);
                 RecordRecentLocation(tab.CurrentLocation);
             }
@@ -1304,8 +1267,6 @@ public partial class MainWindow : FluentWindow
         UpdatePasteButton();
         UpdateRenameButton();
         UpdateFileCommandButtons();
-        // 显示的路径变了（导航完成或切标签）：行内计数立即跟随焦点窗格刷新。
-        QueueItemCountUpdate(force: true);
     }
 
     /// <summary>
@@ -3200,106 +3161,7 @@ public partial class MainWindow : FluentWindow
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
             _statusBarUpdateQueued = false;
-            // 全文件夹分支反正要枚举 Items.Count；把返回的总数直接喂给行内
-            // 计数，同一次 UI 线程读取，选择风暴不会重复枚举整层。
-            var totalCount = UpdateStatusBar();
-            UpdateItemCount(force: false, knownCount: totalCount);
-        }));
-    }
-
-    // ---------- 行内项目计数 ----------
-
-    // Items.Count 走 ExplorerBrowser 的 IShellItemArray，是 STA COM 对象，只能在
-    // UI 线程读。曾按"shell 操作放后台"的规则放进 Task.Run，但 MTA 线程池线程
-    // 访问 RCW 会抛 InvalidComObjectException（catch 没接住 → 应用崩溃，
-    // crash.log 2026-11-28 已证实）。该 API 不是纯 I/O，架构规则对它不适用：
-    // UI 线程读取是安全的（UpdateStatusBar 同口径读取从未崩溃），导航期间的
-    // 卡顿风险由 QueueItemCountUpdate 的 Background 优先级延迟 + 节流规避。
-    private void UpdateItemCount(bool force, int? knownCount = null)
-    {
-        if (_isClosing) return;
-        if (FocusedTab is not { HasCompletedNavigation: true } tab || tab.Browser is not { } browser)
-        {
-            HideItemCount();
-            return;
-        }
-        var parsing = tab.CurrentPath;
-        if (!BreadcrumbCollapse.IsFileSystemPath(parsing))
-        {
-            // shell 位置（此电脑/回收站等）没有廉价总数：隐藏计数而不是猜。
-            HideItemCount();
-            return;
-        }
-        if (ItemCountRefreshPolicy.ShouldSkip(force, _lastItemCountReadAt, DateTime.UtcNow))
-        {
-            return; // 选择/内容变化风暴：2 秒内不重复枚举整层
-        }
-        _lastItemCountReadAt = DateTime.UtcNow;
-        try
-        {
-            // knownCount：状态栏同拍已枚举过 Items.Count 时直接复用，省一次枚举。
-            ApplyItemCount(knownCount ?? browser.Items.Count);
-            // 导航刚完成时 shell view 的 Items.Count 可能暂时为 0（列表还没
-            // 填充），此时 FormatItemCountText 返回 null 会隐藏计数且没有后续
-            // 事件重试。延迟再探一次；仍为 0 就接受隐藏，交给下一次导航刷新。
-            if (!_itemCountHasValue && _itemCountRetryCount < 2)
-            {
-                _itemCountRetryCount++;
-                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-                {
-                    if (!_isClosing) UpdateItemCount(force: true);
-                }));
-                return;
-            }
-        }
-        catch (Exception)
-        {
-            // 计数是 UI 装饰功能，绝不能把它搞成崩溃：shell view 正在导航、
-            // RCW 已分离（InvalidComObjectException）等任何异常都只吞掉本次
-            // 刷新，由下一个导航/选择事件重试。旧 catch 只接四种类型、漏了
-            // InvalidComObjectException，是这次 P0 崩溃的直接放大器。
-        }
-        _itemCountRetryCount = 0;
-    }
-
-    private void ApplyItemCount(int count)
-    {
-        var text = BreadcrumbCollapse.FormatItemCountText(count);
-        _itemCountHasValue = text is not null;
-        ItemCountText.Text = text ?? string.Empty;
-        ItemCountText.Visibility = _itemCountHasValue && ActualWidth > MinWidth + 20
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-    }
-
-    private void HideItemCount()
-    {
-        _itemCountHasValue = false;
-        ItemCountText.Text = string.Empty;
-        ItemCountText.Visibility = Visibility.Collapsed;
-    }
-
-    /// <summary>
-    /// 行内计数刷新入口。统一走 Background 优先级延迟（空闲低谷执行，导航
-    /// 完成那一拍不插队）；force 只绕过 2 秒节流，不插队。隐藏项数量不可得
-    /// （shell view 不暴露，任何取法都要每次导航全盘枚举，任务卡明确不做），
-    /// 文案只有「N 个项目」。
-    /// </summary>
-    private void QueueItemCountUpdate(bool force)
-    {
-        if (_itemCountUpdateQueued)
-        {
-            _itemCountQueuedForce |= force;
-            return;
-        }
-        _itemCountUpdateQueued = true;
-        _itemCountQueuedForce = force;
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-        {
-            _itemCountUpdateQueued = false;
-            var queuedForce = _itemCountQueuedForce;
-            _itemCountQueuedForce = false;
-            UpdateItemCount(queuedForce);
+            UpdateStatusBar();
         }));
     }
 

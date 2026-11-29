@@ -157,18 +157,7 @@ public static class BreadcrumbCollapse
     }
 
     /// <summary>
-    /// 行内计数文案：N ≤ 0 时不显示（返回 null，UI 隐藏文本）。
-    /// 隐藏项数量来自 shell view 自身的枚举层，FileTabs 没有廉价 API 可拿，
-    /// 文案只含总数。
-    /// </summary>
-    public static string? FormatItemCountText(int count)
-    {
-        if (count <= 0) return null;
-        return $"{count} 个项目";
-    }
-
-    /// <summary>
-    /// 盘符路径或 UNC 才做计数/同级枚举；shell 虚拟位置（::{...}）与
+    /// 盘符路径或 UNC 才做同级枚举；shell 虚拟位置（::{...}）与
     /// search-ms: 等一律不算文件系统路径。
     /// </summary>
     public static bool IsFileSystemPath(string? path)

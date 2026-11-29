@@ -172,23 +172,6 @@ public sealed class BreadcrumbCollapseTests
         Assert.Equal("11713", ellipsis.HiddenSegments[1].Label);
     }
 
-    // ---------- 行内计数文案 ----------
-
-    [Fact]
-    public void FormatItemCountTextShowsCount()
-    {
-        Assert.Equal("12 个项目", BreadcrumbCollapse.FormatItemCountText(12));
-        Assert.Equal("1 个项目", BreadcrumbCollapse.FormatItemCountText(1));
-    }
-
-    [Fact]
-    public void FormatItemCountTextReturnsNullForEmptyOrInvalid()
-    {
-        // N=0（空文件夹）或计数不可得：null 让 UI 隐藏文本。
-        Assert.Null(BreadcrumbCollapse.FormatItemCountText(0));
-        Assert.Null(BreadcrumbCollapse.FormatItemCountText(-1));
-    }
-
     // ---------- 同级菜单父目录 ----------
 
     [Fact]
