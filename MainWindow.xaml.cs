@@ -271,6 +271,8 @@ public partial class MainWindow : FluentWindow
         SearchBox.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SearchPanel.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SearchToggleButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
+        // 窗口变窄时收缩/折叠已打开的搜索结果列，避免把双栏窗格挤出可视区。
+        UpdateSearchColumnWidth();
     }
 
     // Sizes of the pieces WPF-UI puts to the right of the TitleBar Header.
@@ -290,6 +292,13 @@ public partial class MainWindow : FluentWindow
     private const double TitleBarDragZoneWidth = 96;
     private const double TabMinWidth = 64;
     private const double TabMaxWidth = 240;
+    // 搜索结果面板理想宽度。窄窗口放不下时按 (可用宽 - 双栏最小需求) 收缩，
+    // 下限 220：再窄列表就不可读了，此时双栏也得让位（见 UpdateSearchColumnWidth）。
+    private const double DesiredSearchPanelWidth = 300;
+    private const double MinSearchPanelWidth = 220;
+    // 双栏左右两列各自 MinWidth=240 + 中缝 5；搜索面板开着时窗口必须给
+    // 主体留出这个宽度，否则右窗格被挤到不可用。
+    private const double DualPaneMinBodyWidth = 240 * 2 + 5;
 
     public static readonly DependencyProperty TabWidthProperty = DependencyProperty.Register(
         nameof(TabWidth), typeof(double), typeof(MainWindow),
@@ -1042,6 +1051,8 @@ public partial class MainWindow : FluentWindow
         }
         AppSettings.Current.ShowSecondPane = show;
         AppStorage.SaveSettings(AppSettings.Current);
+        // 双栏的最小宽度需求变了：已打开的搜索面板按新宽度收缩或折叠。
+        UpdateSearchColumnWidth();
         // 状态栏跟随焦点窗格；副窗格刚销毁时焦点标记已复位，立即同步一次。
         QueueStatusBarUpdate();
     }
@@ -4157,12 +4168,29 @@ public partial class MainWindow : FluentWindow
             _pendingSearchQuery = query;
             _pendingSearchSort = sort;
             _searchVersion++;
+            var version = _searchVersion;
             if (!_searchSignaled)
             {
                 _searchSignaled = true;
                 _searchWake.Release();
             }
             _searchWorker ??= Task.Run(SearchWorkerLoopAsync);
+            // 立即给「搜索中」反馈：面板打开 + 计数文字变化，否则从输入到
+            // 结果返回（最长 2s+）屏幕完全静止，看起来像没收到输入或卡死。
+            // 结果/超时分支会用最新 version 的内容覆盖；旧请求被 version
+            // 检查挡在各自的 UI 回写处，不会回写这里的状态。
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                lock (_searchGate)
+                {
+                    if (version != _searchVersion) return;
+                }
+                if (!string.Equals(ComposeSearchQuery(SearchBox.Text.Trim()), query,
+                        StringComparison.Ordinal)) return;
+                SearchResultCount.Text = "搜索中…";
+                SearchResults.ItemsSource = null;
+                OpenSearchPanel();
+            });
         }
     }
 
@@ -4547,10 +4575,38 @@ public partial class MainWindow : FluentWindow
         SearchPanelSplitter.Visibility = Visibility.Visible;
         // The panel lives in its own column; giving the panel a Width while the
         // column stays 0 leaves it clipped to nothing, so size the column.
-        SearchResultsColumn.Width = new GridLength(300);
+        UpdateSearchColumnWidth();
         // Deliberately keep focus in the search box: moving it to the list here
         // would swallow the next keystrokes while the user is still typing.
         // The Down key already hands focus to the list on demand.
+    }
+
+    /// <summary>
+    /// 按当前窗口宽度计算搜索面板列宽：理想 300；窄窗口收缩到 220 下限；
+    /// 连 220 都放不下（窗口宽 - 双栏最小需求 &lt; 220）时把列压到 0 并折叠
+    /// 面板——此时优先保住双栏的两个窗格，用户关掉双栏再搜索即可恢复。
+    /// 窗口尺寸变化时（SizeChanged）也走这里重算。
+    /// </summary>
+    private void UpdateSearchColumnWidth()
+    {
+        if (SearchResultsPanel.Visibility != Visibility.Visible) return;
+        var available = BodyGrid.ActualWidth;
+        if (available <= 0) return;
+        var bodyNeed = _secondPaneVisible ? DualPaneMinBodyWidth : 0;
+        var room = available - bodyNeed;
+        if (room < MinSearchPanelWidth)
+        {
+            // 宽度不够：搜索面板让位折叠。下次 OpenSearchPanel（重新搜索/
+            // 重新打开）会按新宽度再算。
+            SearchResultsPanel.Visibility = Visibility.Collapsed;
+            SearchPanelSplitter.Visibility = Visibility.Collapsed;
+            SearchResultsColumn.Width = new GridLength(0);
+            return;
+        }
+        var width = Math.Min(DesiredSearchPanelWidth, room);
+        SearchResultsPanel.Visibility = Visibility.Visible;
+        SearchPanelSplitter.Visibility = Visibility.Visible;
+        SearchResultsColumn.Width = new GridLength(width);
     }
 
     private void CloseSearchPanel()
