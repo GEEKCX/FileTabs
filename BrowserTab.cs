@@ -141,6 +141,55 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private bool _historyNavigationPending;
     private NavigationLogDirection _pendingHistoryDirection;
 
+    // 冷启动时 ShellObject.FromParsingName 实测要 431ms（::{
+    // 20D04FE0-3AEA-1069-A2D8-08002B30309D}）。原来它要等 Materialize
+    // （277ms 建 ExplorerBrowser）之后才发起，两段全额串行计入"看到文件
+    // 内容"的时间。让解析在视图物化之前先跑，两者重叠，关键路径只剩较慢
+    // 的那一段。
+    private Task<ShellObject?>? _prewarmedParse;
+    private string? _prewarmedParsePath;
+
+    /// <summary>
+    /// 提前在后台解析首导航目标，与视图物化并行。同一路径重复调用是空操作；
+    /// 目标变了（物化期间用户改了地址）会让旧结果作废，由下一次解析接管。
+    /// </summary>
+    public void PrewarmNavigation(string? path = null)
+    {
+        var target = path ?? _currentPath;
+        if (string.IsNullOrWhiteSpace(target)) return;
+        if (_prewarmedParse is not null &&
+            string.Equals(_prewarmedParsePath, target, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        _prewarmedParsePath = target;
+        _prewarmedParse = ParseShellLocationAsync(target);
+    }
+
+    // 解析失败返回 null 而不是抛出：调用方本来就有 This PC 兜底，而没人
+    // await 的故障 Task 会变成 UnobservedTaskException 拖到进程退出才报。
+    private static Task<ShellObject?> ParseShellLocationAsync(string path)
+        => Task.Run<ShellObject?>(() =>
+        {
+            try
+            {
+                return ShellObject.FromParsingName(path);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        });
+
+    // 只清掉同一个目标的预热：解析期间用户换了地址时，新目标的预热不能被
+    // 旧导航的收尾顺手抹掉。
+    private void ClearPrewarm(string path)
+    {
+        if (!string.Equals(_prewarmedParsePath, path, StringComparison.OrdinalIgnoreCase)) return;
+        _prewarmedParse = null;
+        _prewarmedParsePath = null;
+    }
+
     public string Title
     {
         get => _title;
@@ -370,17 +419,31 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private async Task ResolveAndNavigateAsync(
         ExplorerBrowser browser, string target, int generation)
     {
-        StartupTiming.Mark($"nav-parse-begin {target}");
-        ShellObject? location = null;
+        // 命中预热就省掉整段等待；没预热（直接点开后台标签等路径）就现解析。
+        var parse = _prewarmedParse;
+        if (parse is null ||
+            !string.Equals(_prewarmedParsePath, target, StringComparison.OrdinalIgnoreCase))
+        {
+            StartupTiming.Mark($"nav-parse-begin {target}");
+            parse = ParseShellLocationAsync(target);
+        }
+        else
+        {
+            StartupTiming.Mark($"nav-parse-reuse {target}");
+        }
+
+        ShellObject? location;
         try
         {
-            location = await Task.Run(() => ShellObject.FromParsingName(target));
+            location = await parse;
             StartupTiming.Mark($"nav-parse-end {target}");
         }
         catch (Exception)
         {
             StartupTiming.Mark($"nav-parse-failed {target}");
+            location = null;
         }
+        ClearPrewarm(target);
 
         if (location is null)
         {
@@ -509,6 +572,10 @@ public sealed class BrowserTab : INotifyPropertyChanged
         _navigationGeneration++;
         _isNavigating = false;
         _historyNavigationPending = false;
+        // 预热 Task 可能还握着 COM 对象；丢弃引用，别让它跟死的视图纠缠，
+        // 已在跑的那次解析自己会收尾。
+        _prewarmedParse = null;
+        _prewarmedParsePath = null;
         ReleaseShellSubclasses();
         Host?.Dispose();
         Host = null;

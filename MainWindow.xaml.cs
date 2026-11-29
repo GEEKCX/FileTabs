@@ -933,6 +933,10 @@ public partial class MainWindow : FluentWindow
             ShowTabLoadingOverlay(tab);
             if (!tab.IsMaterialized)
             {
+                // 解析（实测 431ms）和建视图（277ms）互不依赖，让解析立刻
+                // 在后台起跑，别排在物化之后再串一遍。物化完成后的
+                // StartInitialNavigation 会直接复用这次预热的结果。
+                tab.PrewarmNavigation();
                 Dispatcher.BeginInvoke(
                     DispatcherPriority.Background,
                     new Action(() => EnsureTabMaterialized(tab)));
@@ -2567,11 +2571,8 @@ public partial class MainWindow : FluentWindow
         try
         {
             operation();
-            // Copy/move/delete/rename change folder contents; drop cached
-            // sizes and listings so the status bar and address autocomplete
-            // recompute instead of showing stale data until the TTL lapses.
-            FolderSizeCache.Invalidate(null);
-            DirectoryListingCache.Invalidate(null);
+            // 缓存失效已下沉到 ShellFileOperations 本体（写操作成功后统一做），
+            // 这里不再重复调用——扩展中心那些直接调本类的路径也能覆盖到。
         }
         catch (OperationCanceledException)
         {
@@ -3914,6 +3915,16 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        // 无修饰键的 F5：工具栏 ToolTip 承诺了"刷新 (F5)"，但焦点落在 WPF
+        // 控件（书签栏、工具栏按钮）上时既进不了下面的纯 Ctrl 分支，也到不了
+        // shell 视图，按键直接落空。带修饰键的 F5 不接管，留给系统。
+        if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            RefreshFocused();
+            e.Handled = true;
+            return;
+        }
+
         if (Keyboard.Modifiers != ModifierKeys.Control) return;
         if (HandleWindowShortcut(e.Key, shift))
         {
@@ -4005,10 +4016,10 @@ public partial class MainWindow : FluentWindow
                 return true;
             case Key.F5:
             case Key.R:
-                if (_active is { } activeTab && activeTab.CurrentLocation is { } location)
-                {
-                    RefreshTab(activeTab, location);
-                }
+                // 刷新作用于焦点窗格：双栏下副窗格持焦点时 Ctrl+R/F5 必须刷
+                // 副窗格。以前写死 _active，用户按了刷新却看到另一半重载。
+                // 单栏时 FocusedTab 恒等于 _active，语义不变。
+                RefreshFocused();
                 return true;
             default:
                 return false;
