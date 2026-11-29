@@ -7,6 +7,27 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.4.2] - 2026-11-29
+
+性能与可访问性改进：冷启动提速 22.5%、缓存失效统一、双栏刷新按焦点分发、图标按钮补可访问名。
+
+### Added
+
+- 工具栏 26 个纯图标按钮补齐 `AutomationProperties.Name`（值与 ToolTip 同文案），读屏与语音控制不再报空名；
+  UI Automation 实测有名称按钮从 4/29 提升到 26/29（剩余 3 个是 WPF-UI 自带标题栏按钮）。
+
+### Changed
+
+- 首导航的 shell 解析提前到标签激活时起跑，与 ExplorerBrowser 物化并行，不再串行追加在关键路径上。
+  5 次冷启动采样中位数 `navigation-complete` 1510.5 → 1170.5 ms（−340 ms，−22.5%）。
+
+### Fixed
+
+- 扩展中心的批量重命名与目录清理不再留下过期缓存：缓存失效从 `RunShellOperation` 下沉到
+  `ShellFileOperations` 本体，直接调用该类的路径也会在写操作成功后清空目录列表与文件夹大小缓存。
+- 双栏视图下，焦点在副窗格时 Ctrl+R / F5 现在刷新副窗格，而不是固定刷主窗格。
+- 焦点落在 WPF 工具栏或书签栏时 F5 不再落空（工具栏 ToolTip 一直承诺「刷新 (F5)」）。
+
 ## [1.4.1] - 2026-11-28
 
 稳定性修复与地址栏细节：行内项目计数、面包屑折叠与同级目录跳转，外加双栏开关可见性修复。
@@ -59,6 +80,3 @@ Everything 结果面板的类型/范围过滤，加上两个界面正确性修�
 - 控制面板页面（所有 CPL，含"电源选项"）不再被 Explorer 窗口捕获功能吞掉，路径解析后立即用 SW_SHOW 归还窗口。
 - 缓存淘汰在并发 `Invalidate(null)` 时的竞态（可能抛 `Sequence contains no elements`），改为基于 `TryRemove` 的并发安全实现。
 
-## [Unreleased]
-
-<!-- 新改动追加到这里，按 Added / Changed / Fixed 分类。 -->
