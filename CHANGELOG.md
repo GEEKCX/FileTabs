@@ -7,6 +7,23 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.5.2] - 2026-11-30
+
+交互与双栏一致性修复：解决地址栏按钮被遮挡、刷新未走原生 `IShellView.Refresh()`、窄窗口搜索无效及 6 处双栏副窗格遗漏/焦点错位问题。
+
+### Fixed
+
+- **地址栏右侧按钮不再被面包屑遮挡**：将 `AddressTail`（复制路径 / 刷新）移至 `BreadcrumbBar` 与 `AddressBox` 之上并显式设置 `Panel.ZIndex="2"`，修复点击两个按钮时被透明 `BreadcrumbBar` 拦截并误弹地址栏下拉建议的问题。
+- **真正走原生 `IShellView.Refresh()` 刷新**：`ShellViewQuery.TryRefreshView` 通过 `IExplorerBrowser.GetCurrentView(IID_IShellView)` 直接调用 `IShellView.Refresh()`，并同步失效当前路径的目录列表与文件夹大小缓存；强制重新枚举文件列表的同时保留滚动位置、不污染导航历史。主/副刷新按钮、F5 / Ctrl+R 与新建文件夹后刷新均走此链路。
+- **窄窗口搜索按钮与 `Ctrl+F` 恢复可用**：点击 `SearchToggleButton` 或按 `Ctrl+F` 时先展开被折叠的搜索栏再聚焦选中，失焦且为空时自动恢复折叠。
+- **双栏焦点与设置全同步**：
+  - 「新建文件夹」改为作用于当前焦点窗格（`FocusedTab`），建完后原生刷新并归还焦点。
+  - 副窗格重命名提交后改为刷新焦点窗格并归还焦点。
+  - `ForwardKeyToShellView` 改按 `FocusedTab` 转发 `Ctrl+C/X/V/A/Z/Y`，不再写死主窗格。
+  - 左右栏焦点切换时同步更新新建/粘贴/文件操作按钮可用态。
+  - 副窗格路径栏外包透明 `Border`，点击路径右侧或上下空白区域也可顺滑进入编辑；副窗格后退/前进/上一级/刷新按钮点完归还焦点。
+  - 切换深浅主题（含设置弹窗保存）以及侧栏/命令栏/详细信息/预览窗格时，统一作用于所有标签页与副窗格（`AllTabs()`）。
+
 ## [1.5.1] - 2026-11-30
 
 全面性能优化：消除大目录与全选 COM 物化卡顿、剥离 7.87 MB 图标程序集并压低冷启动耗时、全链路异步导航与零对象目录扫描。
