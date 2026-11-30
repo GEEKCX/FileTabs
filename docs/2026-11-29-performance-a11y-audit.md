@@ -142,3 +142,13 @@ UI Automation 实测（同一进程、同一时刻枚举所有 Button 后代）�
 为排除自身改动影响，用 `git stash` 暂存全部改动、在原版代码上**同一时段**复测：
 原版同样为 `fs_meta_stat_5k` 888.8 ms、`dir_enum_10k` 7.2 ms —— **与本轮改动无关，是机器负载整体上升**
 （造数据的 `setup_ms` 同步翻倍，而 `BenchCommand.cs` 未被修改）。故 bench 只用于验证「未引入额外回归」，不用于跨时段比较绝对值。
+
+## 后续闭环（2026-11-30 / v1.5.1）
+
+上表「未修复项」中的性能条目已在 v1.5.1 全部闭环，并额外解决了一批深层瓶颈：
+
+- **#1 `NavigateTo` 同步 `FromParsingName`**：已改为 `BrowserTab.NavigateToAsync`（及 `RenavigateCurrentLocation` 异步化），带 `_navigationGeneration` 竞态保护与 3 个单元测试覆盖。
+- **#4 文件夹大小轮询超时**：`FolderSizeCache` 改为 `FileSystemEnumerable<long>` + 2 并发限流 + `GetOrComputeAsync(CancellationToken)`，状态栏直接 `await` 并取消旧任务，去掉 150 ms 轮询。
+- **#5 托盘图标启动同步提取**：前台启动已后移至 `DispatcherPriority.ApplicationIdle`；同时将历史记录读取与注册表迁移移到后台。
+- **新增根治项**：新增 `ShellViewQuery` 绕开 `ExplorerBrowser.Items` / `SelectedItems` 的全量 `ShellObject` 物化；内联 29 个 Lucide 图标移除 7.87 MB `MahApps.Metro.IconPacks.Lucide`；为 `AppStorage` 启用 JSON Source Generator；`ShellSubclassProc` 补齐 `WM_NCDESTROY` 句柄清理；`ExplorerCaptureService` 加 `WINEVENT_SKIPOWNPROCESS` 与 `stackalloc`。
+- **单文件 R2R 复测中位数**（3 次独立隔离 profile）：`first-render` **687.4 ms**，`navigation-complete` **1045.4 ms**（相比原始基线 1510.5 ms 累计减少 **465 ms / −30.8%**）；测试 **126 passed**。

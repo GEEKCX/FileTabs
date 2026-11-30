@@ -12,3 +12,6 @@ installer/
 buildtmp/
 *.png
 .alma-snapshots
+.deja/
+verify-droppoint/
+downloads/
