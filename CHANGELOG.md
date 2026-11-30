@@ -7,6 +7,22 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.5.1] - 2026-11-30
+
+全面性能优化：消除大目录与全选 COM 物化卡顿、剥离 7.87 MB 图标程序集并压低冷启动耗时、全链路异步导航与零对象目录扫描。
+
+### Changed
+
+- **轻量 Shell 视图查询（`ShellViewQuery`）**：直接通过 `IFolderView` / `IShellItemArray` / `IShellItem` 执行 O(1) 计数与早停遍历，替换热路径中 `ExplorerBrowser.Items` / `SelectedItems` 的全量 `ShellObject` 物化；选择状态变更由连续 3 次 COM 查询合并为单次快照，`System32`（5,066 项）下 `Ctrl+A` 全选从约 1 秒降至亚毫秒级。
+- **冷启动大幅瘦身**：内联 29 个实际使用的 Lucide 矢量路径为零视觉子树自绘控件 `LucideIcon`，移除 7.87 MB 的 `MahApps.Metro.IconPacks.Lucide` / `Core` 依赖；浅色启动跳过重复主题字典覆盖；将托盘图标初始化、DropPoint 启动、注册表维护及历史记录读取移出首帧关键路径；为 `AppStorage` 启用 `System.Text.Json` Source Generator。单文件 R2R 冷启动中位数 `first-render` 降至 **687.4 ms**、`navigation-complete` 降至 **1045.4 ms**（较原始基线缩短 30.8%）。
+- **全链路异步导航**：`BrowserTab.NavigateToAsync` 与 `RenavigateCurrentLocation` 移至后台线程解析 `ShellObject.FromParsingName`，配合代际号 `_navigationGeneration` 防止后发先至竞态，访问离线 UNC / 慢网络盘不再冻结 UI；向上按钮直接复用已有 `Parent` 对象；面包屑与历史面板新增 Shell 名称缓存。
+- **后台扫盘与缓存优化**：`FolderSizeCache` 改用 `FileSystemEnumerable<long>` 零 `FileInfo` 分配枚举，增加 2 并发限流与可取消支持，状态栏改用 `await` 替代 150 ms 轮询；`FolderSizeCache` 与 `DirectoryListingCache` 改为 O(N) 线性淘汰；地址栏补全增加盘符缓存并改用 `FileSystemEnumerable` 扫描。
+
+### Fixed
+
+- **Shell 子类化句柄清理**：`BrowserTab.ShellSubclassProc` 拦截 `WM_NCDESTROY` 即时调用 `RemoveWindowSubclass` 并移除静态映射，消除长会话导航累积死 HWND 与句柄复用错路由风险。
+- **Explorer 窗口捕获钩子降噪**：`ExplorerCaptureService` 增加 `WINEVENT_SKIPOWNPROCESS` 跳过自身进程事件，并以 `stackalloc` 消除高频回调中的 `StringBuilder` 堆分配。
+
 ## [1.5.0] - 2026-11-29
 
 视觉设计审计修复：9 项视觉缺陷 + 2 项搜索面板行为改进，全部来自 46 条候选缺陷的对抗验证审核。
