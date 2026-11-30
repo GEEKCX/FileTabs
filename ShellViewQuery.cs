@@ -35,6 +35,7 @@ internal static class ShellViewQuery
     private const uint SigdnFileSysPath = 0x80058000;
 
     private static Guid IidFolderView = new("cde725b0-ccc9-4519-917e-325d72fab4ce");
+    private static Guid IidShellView = new("000214e3-0000-0000-c000-000000000046");
     private static Guid IidShellItemArray = new("b63ea76d-1f85-456f-a19c-48159efa858b");
 
     private static readonly FieldInfo? ExplorerBrowserControlField =
@@ -279,6 +280,34 @@ internal static class ShellViewQuery
         return false;
     }
 
+    /// <summary>
+    /// 调用原生 <c>IShellView.Refresh()</c> 强制重新枚举当前文件夹内容，
+    /// 等价于 Windows 资源管理器 F5，同时保留滚动位置、不污染导航历史。
+    /// </summary>
+    public static bool TryRefreshView(ExplorerBrowser browser)
+    {
+        if (browser.IsDisposed) return false;
+        if (ExplorerBrowserControlField?.GetValue(browser) is not INativeExplorerBrowser native)
+        {
+            return false;
+        }
+        var iid = IidShellView;
+        var hr = native.GetCurrentView(ref iid, out var ppv);
+        if (hr != 0 || ppv == IntPtr.Zero) return false;
+
+        INativeShellView? view = null;
+        try
+        {
+            view = (INativeShellView)Marshal.GetObjectForIUnknown(ppv);
+            return view.Refresh() == 0;
+        }
+        finally
+        {
+            Marshal.Release(ppv);
+            if (view is not null) Marshal.ReleaseComObject(view);
+        }
+    }
+
     private static INativeFolderView? GetFolderView(ExplorerBrowser browser)
     {
         if (browser.IsDisposed) return null;
@@ -333,6 +362,21 @@ internal static class ShellViewQuery
         void Item(int iItemIndex, out IntPtr ppidl);
         [PreserveSig] int ItemCount(uint uFlags, out int pcItems);
         [PreserveSig] int Items(uint uFlags, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+    }
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("000214E3-0000-0000-C000-000000000046")]
+    private interface INativeShellView
+    {
+        // IOleWindow
+        [PreserveSig] int GetWindow(out IntPtr phwnd);
+        [PreserveSig] int ContextSensitiveHelp(int fEnterMode);
+        // IShellView
+        [PreserveSig] int TranslateAccelerator(IntPtr pmsg);
+        [PreserveSig] int EnableModeless(int fEnable);
+        [PreserveSig] int UIActivate(uint uState);
+        [PreserveSig] int Refresh();
     }
 
     [ComImport]

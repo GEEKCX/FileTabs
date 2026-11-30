@@ -553,7 +553,8 @@
                                 SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
                                 SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
                                 SelectionOpacity="1"
-                                TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown">
+                                TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown"
+                                LostKeyboardFocus="SearchBox_LostKeyboardFocus">
                         <ui:TextBox.Icon>
                             <!-- ui:TextBox.Icon 只接受 WPF-UI 的 IconElement，
                                  PackIconLucide 不是它的类型，故此处保留 SymbolIcon。 -->
@@ -642,27 +643,6 @@
                             BorderBrush="{DynamicResource FileTabs.DividerBrush}"
                             BorderThickness="1" CornerRadius="4">
                     <Grid>
-                    <!-- 地址栏末尾的刷新与复制路径；两者都盖在面包屑之上，
-                         不会挤占路径可显示的长度。 -->
-                    <Border x:Name="AddressTail" HorizontalAlignment="Right"
-                            Margin="0,0,2,0" Padding="4,0,2,0"
-                            VerticalAlignment="Stretch"
-                            Background="{DynamicResource FileTabs.FieldFillBrush}">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="CopyPathButton" Width="30" Height="30" Padding="1" Margin="0,0,2,0"
-                                    Style="{StaticResource FileTabs.IconButtonBase}"
-                                    Click="CopyAddress_Click" ToolTip="复制当前路径"
-                            AutomationProperties.Name="复制当前路径">
-                                <local:LucideIcon Kind="Copy" Width="12" Height="12"/>
-                            </Button>
-                            <Button x:Name="RefreshButton" Width="32" Height="32" Padding="0"
-                                    Style="{StaticResource FileTabs.IconButtonBase}"
-                                    Click="Refresh_Click" ToolTip="刷新 (F5)"
-                            AutomationProperties.Name="刷新 (F5)">
-                                <local:LucideIcon Kind="RefreshCw" Width="14" Height="14"/>
-                            </Button>
-                        </StackPanel>
-                    </Border>
                     <TextBox x:Name="AddressBox" Style="{StaticResource FileTabs.AddressBox}"
                              Visibility="Collapsed"
                              Padding="8,0,72,0"
@@ -741,6 +721,29 @@
                                 </DataTemplate>
                             </ItemsControl.Resources>
                         </ItemsControl>
+                    </Border>
+                    <!-- 地址栏末尾的刷新与复制路径：必须位于 AddressBox / BreadcrumbBar 之上
+                         （XAML 末尾 + 显式 ZIndex），否则 Transparent 的 BreadcrumbBar 会拦截
+                         点击并误触发地址栏编辑与下拉建议。 -->
+                    <Border x:Name="AddressTail" HorizontalAlignment="Right"
+                            Panel.ZIndex="2"
+                            Margin="0,0,2,0" Padding="4,0,2,0"
+                            VerticalAlignment="Stretch"
+                            Background="{DynamicResource FileTabs.FieldFillBrush}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="CopyPathButton" Width="30" Height="30" Padding="1" Margin="0,0,2,0"
+                                    Style="{StaticResource FileTabs.IconButtonBase}"
+                                    Click="CopyAddress_Click" ToolTip="复制当前路径"
+                                    AutomationProperties.Name="复制当前路径">
+                                <local:LucideIcon Kind="Copy" Width="12" Height="12"/>
+                            </Button>
+                            <Button x:Name="RefreshButton" Width="32" Height="32" Padding="0"
+                                    Style="{StaticResource FileTabs.IconButtonBase}"
+                                    Click="Refresh_Click" ToolTip="刷新 (F5)"
+                                    AutomationProperties.Name="刷新 (F5)">
+                                <local:LucideIcon Kind="RefreshCw" Width="14" Height="14"/>
+                            </Button>
+                        </StackPanel>
                     </Border>
                     </Grid>
                     </Border>
@@ -913,15 +916,18 @@
                                 <local:LucideIcon Kind="RefreshCw" Width="12" Height="12"/>
                             </Button>
                             <Grid Margin="4,4,0,4">
-                                <!-- 只读路径显示，单击进入编辑（Enter 提交 /
-                                     Escape 取消）。窄栏不做面包屑，也不弹
-                                     自动补全——那是主地址栏的能力。 -->
-                                <TextBlock x:Name="SecondaryPathText"
-                                           VerticalAlignment="Center" Margin="8,0"
-                                           TextTrimming="CharacterEllipsis"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                           MouseLeftButtonUp="SecondaryPathText_Click"
-                                           ToolTip="点击编辑路径"/>
+                                <!-- 只读路径显示：外包透明 Border 铺满整条窄栏，避免路径较短时
+                                     点击右侧或上下空白区域无法进入编辑（Enter 提交 / Escape 取消）。 -->
+                                <Border x:Name="SecondaryPathArea"
+                                        Background="Transparent"
+                                        Cursor="IBeam"
+                                        MouseLeftButtonUp="SecondaryPathText_Click"
+                                        ToolTip="点击编辑路径">
+                                    <TextBlock x:Name="SecondaryPathText"
+                                               VerticalAlignment="Center" Margin="8,0"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                </Border>
                                 <ui:TextBox x:Name="SecondaryPathBox"
                                             VerticalAlignment="Stretch"
                                             Visibility="Collapsed"

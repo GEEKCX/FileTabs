@@ -269,12 +269,32 @@ public partial class MainWindow : FluentWindow
 
     private void UpdateSearchLayout()
     {
-        var collapsed = ActualWidth <= MinWidth + 20;
+        var collapsed = ActualWidth <= MinWidth + 20
+            && !SearchBox.IsKeyboardFocusWithin
+            && string.IsNullOrEmpty(SearchBox.Text);
         SearchBox.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SearchPanel.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SearchToggleButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
         // 窗口变窄时收缩/折叠已打开的搜索结果列，避免把双栏窗格挤出可视区。
         UpdateSearchColumnWidth();
+    }
+
+    private void FocusSearchBox()
+    {
+        // 窄窗口下搜索框被折叠；先展开再聚焦，否则对 Collapsed 元素 Focus 是空操作。
+        if (SearchPanel.Visibility != Visibility.Visible || SearchBox.Visibility != Visibility.Visible)
+        {
+            SearchPanel.Visibility = Visibility.Visible;
+            SearchBox.Visibility = Visibility.Visible;
+            SearchToggleButton.Visibility = Visibility.Collapsed;
+        }
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+    }
+
+    private void SearchBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        UpdateSearchLayout();
     }
 
     // Sizes of the pieces WPF-UI puts to the right of the TitleBar Header.
@@ -496,11 +516,24 @@ public partial class MainWindow : FluentWindow
         return IntPtr.Zero;
     }
 
-    private static bool RefreshTab(BrowserTab tab, ShellObject location)
+    private static bool RefreshTab(BrowserTab tab, ShellObject? location = null)
     {
         if (tab.Browser is not { } browser) return false;
-        browser.Navigate(location);
-        return true;
+        var currentPath = tab.CurrentPath;
+        if (!string.IsNullOrWhiteSpace(currentPath))
+        {
+            DirectoryListingCache.Invalidate(currentPath);
+            FolderSizeCache.Invalidate(currentPath);
+        }
+        // 优先走原生 IShellView.Refresh()：真正强制重新枚举文件列表，
+        // 保留滚动位置且不污染导航历史；视图尚未建好时再回退 Navigate。
+        if (ShellViewQuery.TryRefreshView(browser)) return true;
+        if (location is not null)
+        {
+            browser.Navigate(location);
+            return true;
+        }
+        return false;
     }
 
     private void Startup()
@@ -647,6 +680,12 @@ public partial class MainWindow : FluentWindow
             }, TaskScheduler.Default);
     }
 
+    private IEnumerable<BrowserTab> AllTabs()
+    {
+        foreach (var tab in _tabs) yield return tab;
+        if (_secondary is not null) yield return _secondary;
+    }
+
     private void ApplyAppearanceSettings()
     {
         BookmarkBar.Visibility = AppSettings.Current.ShowBookmarkBar
@@ -678,7 +717,7 @@ public partial class MainWindow : FluentWindow
         StartupTiming.Mark("theme-apply-begin");
         ThemeManager.Apply(parsedTheme);
         StartupTiming.Mark("theme-apply-end");
-        foreach (var tab in _tabs)
+        foreach (var tab in AllTabs())
         {
             tab.ApplyShellTheme();
             // Pane visibility is only applied by the checkbox handlers, so a
@@ -1209,14 +1248,21 @@ public partial class MainWindow : FluentWindow
     {
         if (!_secondaryHasFocus) return;
         _secondaryHasFocus = false;
-        QueueStatusBarUpdate();
+        OnFocusedPaneChanged();
     }
 
     private void OnSecondaryShellFocusEntered()
     {
         if (_secondaryHasFocus) return;
         _secondaryHasFocus = true;
-        QueueStatusBarUpdate();
+        OnFocusedPaneChanged();
+    }
+
+    private void OnFocusedPaneChanged()
+    {
+        NewFolderButton.IsEnabled = CanModifyFocusedFolder();
+        UpdatePasteButton();
+        SyncSelectionButtonsAndStatusBar();
     }
 
     private void SyncSecondaryNavigationBar()
@@ -1229,13 +1275,25 @@ public partial class MainWindow : FluentWindow
             tab.Browser is not null && (log?.CanNavigateBackward ?? false);
         SecondaryForwardButton.IsEnabled =
             tab.Browser is not null && (log?.CanNavigateForward ?? false);
+        if (_secondaryHasFocus)
+        {
+            NewFolderButton.IsEnabled = CanModifyFocusedFolder();
+            UpdatePasteButton();
+            SyncSelectionButtons();
+        }
     }
 
     private void SecondaryBack_Click(object sender, RoutedEventArgs e)
-        => _secondary?.NavigateHistory(NavigationLogDirection.Backward);
+    {
+        _secondary?.NavigateHistory(NavigationLogDirection.Backward);
+        _secondary?.FocusShellView();
+    }
 
     private void SecondaryForward_Click(object sender, RoutedEventArgs e)
-        => _secondary?.NavigateHistory(NavigationLogDirection.Forward);
+    {
+        _secondary?.NavigateHistory(NavigationLogDirection.Forward);
+        _secondary?.FocusShellView();
+    }
 
     private void SecondaryUp_Click(object sender, RoutedEventArgs e)
     {
@@ -1243,17 +1301,19 @@ public partial class MainWindow : FluentWindow
         {
             _secondary.NavigateToObject(parent);
         }
+        _secondary?.FocusShellView();
     }
 
     private void SecondaryRefresh_Click(object sender, RoutedEventArgs e)
     {
-        if (_secondary is { } tab && tab.CurrentLocation is { } location)
+        if (_secondary is { } tab)
         {
-            RefreshTab(tab, location);
+            RefreshTab(tab, tab.CurrentLocation);
+            tab.FocusShellView();
         }
     }
 
-    // 窄栏不做面包屑：TextBlock 单击进入编辑，Enter 提交 / Escape 取消，
+    // 窄栏不做面包屑：整条路径栏单击进入编辑，Enter 提交 / Escape 取消，
     // 不弹自动补全（主地址栏的能力，副窗格不接 Ctrl+L）。
     private void SecondaryPathText_Click(object sender, MouseButtonEventArgs e)
         => BeginSecondaryPathEdit();
@@ -1263,7 +1323,7 @@ public partial class MainWindow : FluentWindow
         if (_secondary is null) return;
         // 编辑框里放原始 parsing name（含 shell GUID），提交时原样导航。
         SecondaryPathBox.Text = _secondary.CurrentPath;
-        SecondaryPathText.Visibility = Visibility.Collapsed;
+        SecondaryPathArea.Visibility = Visibility.Collapsed;
         SecondaryPathBox.Visibility = Visibility.Visible;
         SecondaryPathBox.Focus();
         SecondaryPathBox.SelectAll();
@@ -1272,7 +1332,7 @@ public partial class MainWindow : FluentWindow
     private void EndSecondaryPathEdit()
     {
         SecondaryPathBox.Visibility = Visibility.Collapsed;
-        SecondaryPathText.Visibility = Visibility.Visible;
+        SecondaryPathArea.Visibility = Visibility.Visible;
     }
 
     private void SecondaryPathBox_KeyDown(object sender, KeyEventArgs e)
@@ -1332,7 +1392,7 @@ public partial class MainWindow : FluentWindow
         ForwardButton.IsEnabled =
             tab?.Browser is not null &&
             (log?.CanNavigateForward ?? false);
-        NewFolderButton.IsEnabled = CanModifyCurrentFolder();
+        NewFolderButton.IsEnabled = CanModifyFocusedFolder();
         UpdatePasteButton();
         SyncSelectionButtons();
     }
@@ -2250,7 +2310,7 @@ public partial class MainWindow : FluentWindow
             {
                 RunShellOperation(() => ShellFileOperations.Rename(shellPath, name),
                     "重命名失败");
-                RefreshActive();
+                RefreshFocused();
             }
         }
         else if (_renameTarget is { } b && name.Length > 0)
@@ -2261,9 +2321,11 @@ public partial class MainWindow : FluentWindow
             var index = _bookmarks.IndexOf(b);
             _bookmarks[index] = b;
         }
+        var wasShellRename = _shellRenameTarget is not null;
         RenamePopup.IsOpen = false;
         _renameTarget = null;
         _shellRenameTarget = null;
+        if (wasShellRename) FocusFocusedShellView();
     }
 
     // ---------- command handlers ----------
@@ -2295,7 +2357,7 @@ public partial class MainWindow : FluentWindow
         return path;
     }
 
-    private bool CanModifyCurrentFolder() => CurrentFolderPath() is not null;
+    private bool CanModifyFocusedFolder() => FocusedFolderPath() is not null;
 
     // 重名探测是同步 IO：网络盘或离线 UNC 上每次 Exists 都可能等网络超时，
     // 所以放进后台线程。守卫保证连点时只有一个探测在跑，不会并发建重名目录。
@@ -2303,8 +2365,9 @@ public partial class MainWindow : FluentWindow
 
     private async void NewFolderButton_Click(object sender, RoutedEventArgs e)
     {
-        var folder = CurrentFolderPath();
-        if (folder is null || _newFolderInProgress) return;
+        var targetTab = FocusedTab;
+        var folder = FolderPathOf(targetTab);
+        if (targetTab is null || folder is null || _newFolderInProgress) return;
         _newFolderInProgress = true;
         NewFolderButton.IsEnabled = false;
         try
@@ -2313,9 +2376,9 @@ public partial class MainWindow : FluentWindow
             // The folder now exists; autocomplete must not keep serving the
             // listing it cached a moment before the creation.
             DirectoryListingCache.Invalidate(folder);
-            if (!_isClosing && _active is { } activeTab)
+            if (!_isClosing)
             {
-                await activeTab.NavigateToAsync(folder);
+                RefreshTab(targetTab, targetTab.CurrentLocation);
             }
         }
         catch (InvalidOperationException ex)
@@ -2331,8 +2394,8 @@ public partial class MainWindow : FluentWindow
         finally
         {
             _newFolderInProgress = false;
-            NewFolderButton.IsEnabled = CanModifyCurrentFolder();
-            FocusActiveShellView();
+            NewFolderButton.IsEnabled = CanModifyFocusedFolder();
+            FocusFocusedShellView();
         }
     }
 
@@ -2572,18 +2635,18 @@ public partial class MainWindow : FluentWindow
 
     private void RefreshActive()
     {
-        if (_active is { } tab && tab.CurrentLocation is { } location)
+        if (_active is { } tab)
         {
-            RefreshTab(tab, location);
+            RefreshTab(tab, tab.CurrentLocation);
         }
     }
 
     /// <summary>焦点窗格版的刷新：粘贴/删除等按焦点分发的操作完成后刷它。</summary>
     private void RefreshFocused()
     {
-        if (FocusedTab is { } tab && tab.CurrentLocation is { } location)
+        if (FocusedTab is { } tab)
         {
-            RefreshTab(tab, location);
+            RefreshTab(tab, tab.CurrentLocation);
         }
     }
 
@@ -2920,14 +2983,22 @@ public partial class MainWindow : FluentWindow
 
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
+        var theme = AppSettings.Current.Theme;
         var nativeCommandBar = AppSettings.Current.ShowNativeCommandBar;
         var previewPane = AppSettings.Current.ShowPreviewPane;
         var window = new SettingsWindow { Owner = this };
         window.ShowDialog();
         ApplyCaptureExplorerSetting();
+        if (!string.Equals(AppSettings.Current.Theme, theme, StringComparison.Ordinal))
+        {
+            foreach (var tab in AllTabs())
+            {
+                tab.ApplyShellTheme();
+            }
+        }
         if (AppSettings.Current.ShowNativeCommandBar != nativeCommandBar)
         {
-            foreach (var tab in _tabs)
+            foreach (var tab in AllTabs())
             {
                 tab.ApplyNativeCommandBarVisibility(AppSettings.Current.ShowNativeCommandBar);
             }
@@ -2943,7 +3014,7 @@ public partial class MainWindow : FluentWindow
             {
                 _isApplyingAppearanceSettings = false;
             }
-            foreach (var tab in _tabs)
+            foreach (var tab in AllTabs())
             {
                 tab.ApplyPreviewPaneVisibility(AppSettings.Current.ShowPreviewPane);
             }
@@ -3025,7 +3096,7 @@ public partial class MainWindow : FluentWindow
         var visible = ShowNativeSidebarMenuItem.IsChecked;
         AppSettings.Current.ShowNativeSidebar = visible;
         AppStorage.SaveSettings(AppSettings.Current);
-        foreach (var tab in _tabs) tab.ApplyNativeSidebarVisibility(visible);
+        foreach (var tab in AllTabs()) tab.ApplyNativeSidebarVisibility(visible);
     }
 
     private void ShowNativeCommandBar_Changed(object sender, RoutedEventArgs e)
@@ -3034,7 +3105,7 @@ public partial class MainWindow : FluentWindow
         var visible = ShowNativeCommandBarMenuItem.IsChecked;
         AppSettings.Current.ShowNativeCommandBar = visible;
         AppStorage.SaveSettings(AppSettings.Current);
-        foreach (var tab in _tabs) tab.ApplyNativeCommandBarVisibility(visible);
+        foreach (var tab in AllTabs()) tab.ApplyNativeCommandBarVisibility(visible);
     }
 
     // ---------- view mode / details pane ----------
@@ -3120,7 +3191,7 @@ public partial class MainWindow : FluentWindow
         var visible = ShowDetailsPaneMenuItem.IsChecked;
         AppSettings.Current.ShowDetailsPane = visible;
         AppStorage.SaveSettings(AppSettings.Current);
-        foreach (var tab in _tabs) tab.ApplyDetailsPaneVisibility(visible);
+        foreach (var tab in AllTabs()) tab.ApplyDetailsPaneVisibility(visible);
         UpdateStatusBar();
     }
 
@@ -3130,7 +3201,7 @@ public partial class MainWindow : FluentWindow
         var visible = ShowPreviewPaneMenuItem.IsChecked;
         AppSettings.Current.ShowPreviewPane = visible;
         AppStorage.SaveSettings(AppSettings.Current);
-        foreach (var tab in _tabs) tab.ApplyPreviewPaneVisibility(visible);
+        foreach (var tab in AllTabs()) tab.ApplyPreviewPaneVisibility(visible);
     }
 
     // ---------- status bar ----------
@@ -3735,9 +3806,9 @@ public partial class MainWindow : FluentWindow
 
     private void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        if (_active is { } tab && tab.CurrentLocation is { } location)
+        if (_active is { } tab)
         {
-            RefreshTab(tab, location);
+            RefreshTab(tab, tab.CurrentLocation);
         }
         // 工具栏刷新按钮点完后焦点在 WPF 按钮上，不归还的话视图里的
         // Ctrl+C/X/V 要再点一次文件列表才恢复。
@@ -3745,9 +3816,7 @@ public partial class MainWindow : FluentWindow
     }
 
     private void SearchToggleButton_Click(object sender, RoutedEventArgs e)
-    {
-        SearchBox.Focus();
-    }
+        => FocusSearchBox();
 
     private void Go_Click(object sender, RoutedEventArgs e) => NavigateAddressBox();
 
@@ -3891,7 +3960,7 @@ public partial class MainWindow : FluentWindow
 
     private void ForwardKeyToShellView(Key key)
     {
-        if (_active is not { } tab) return;
+        if (FocusedTab is not { } tab) return;
         // 先把焦点还给 shell 视图，再补发一次按下/抬起。WM_KEYDOWN 的
         // lParam 必须带扫描码和 down 位（位 0），否则部分 shell 窗口会
         // 忽略这条消息；抬起消息还需要"前次按下"(位 30)与"释放"(位 31)。
@@ -3940,8 +4009,7 @@ public partial class MainWindow : FluentWindow
                 ShowHistoryPage();
                 return true;
             case Key.F:
-                SearchBox.Focus();
-                SearchBox.SelectAll();
+                FocusSearchBox();
                 return true;
             case Key.L:
                 ShowBreadcrumb(shouldEdit: true);
