@@ -43,6 +43,10 @@ public static class ThemeManager
     /// </summary>
     public static event Action? ThemeApplied;
 
+    // App.xaml 预加载了 Light 主题字典与浅色 FileTabs.* 画刷；
+    // 启动时若目标本来就是浅色，直接跳过整树 DynamicResource 重算。
+    private static bool _currentDark;
+
     public static void Apply(AppTheme theme)
     {
         var dark = theme switch
@@ -51,6 +55,12 @@ public static class ThemeManager
             AppTheme.Dark => true,
             _ => IsSystemDark(),
         };
+
+        if (dark == _currentDark)
+        {
+            return;
+        }
+        _currentDark = dark;
 
         // The backdrop must stay None: WPF UI implements Mica/Acrylic by
         // extending the DWM glass frame over the whole window, and the hosted

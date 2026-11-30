@@ -144,16 +144,24 @@ public partial class App : Application
             StartupTiming.Mark("window-hidden");
         }
 
-        // 托盘常驻：静默启动和手动启动都要有，否则窗口关掉后既找不回程序
-        // 也退不出去。拖放中转只是它的一个附加功能。
-        DropPoints.EnsurePersistentTray();
-        StartupTiming.Mark("tray-ready");
-
-        if (AppSettings.Current.DropPointEnabled)
+        // 静默启动需要立刻有托盘图标以便随时唤醒；普通前台启动把托盘图标提取
+        // 与全局热键注册后移到首帧空闲，避免同步 ExtractAssociatedIcon 阻塞首帧。
+        if (IsSilentStartup(e.Args))
         {
-            DropPoints.Start(main);
+            InitializeTrayAndDropPoint(main);
         }
-        StartupTiming.Mark("droppoint-started");
+        else
+        {
+            Dispatcher.BeginInvoke(
+                DispatcherPriority.ApplicationIdle,
+                new Action(() =>
+                {
+                    if (Current?.MainWindow is MainWindow activeMain)
+                    {
+                        InitializeTrayAndDropPoint(activeMain);
+                    }
+                }));
+        }
 
         // First instance: listen for paths from later invocations.
         _pipeCts = new CancellationTokenSource();
@@ -209,10 +217,26 @@ public partial class App : Application
             args.SetObserved();
         };
 
-        MigrateLegacyAutostart();
-        // Older builds also redirected the Folder base class, which broke
-        // "show in folder" system-wide. Put those verbs back on startup.
-        NativeRedirect.RestoreBaseClassRedirect();
+        // 注册表迁移与旧版重定向恢复均为一次性维护，放后台避免阻塞首帧。
+        _ = Task.Run(() =>
+        {
+            MigrateLegacyAutostart();
+            // Older builds also redirected the Folder base class, which broke
+            // "show in folder" system-wide. Put those verbs back on startup.
+            NativeRedirect.RestoreBaseClassRedirect();
+        });
+    }
+
+    private void InitializeTrayAndDropPoint(MainWindow main)
+    {
+        DropPoints.EnsurePersistentTray();
+        StartupTiming.Mark("tray-ready");
+
+        if (AppSettings.Current.DropPointEnabled)
+        {
+            DropPoints.Start(main);
+        }
+        StartupTiming.Mark("droppoint-started");
     }
 
     /// <summary>本次启动是否要求后台静默起来。</summary>

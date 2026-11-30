@@ -2,7 +2,6 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-        xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
         xmlns:local="clr-namespace:FileTabs"
         Title="FileTabs" Height="640" Width="1000" MinHeight="320" MinWidth="520"
         ExtendsContentIntoTitleBar="True"
@@ -146,7 +145,7 @@
                                       Margin="0,0,4,0" VerticalAlignment="Center"
                                       Focusable="False" ToolTip="菜单"
                                       AutomationProperties.Name="菜单">
-                            <iconPacks:PackIconLucide Kind="Menu" Width="11" Height="11"/>
+                            <local:LucideIcon Kind="Menu" Width="11" Height="11"/>
                         </ToggleButton>
                         <Grid Grid.Column="1">
                             <Grid.ColumnDefinitions>
@@ -224,7 +223,7 @@
                                                 <Grid Width="17" Height="16" Margin="0,0,6,0"
                                                       VerticalAlignment="Center">
                                                     <Path x:Name="TabFolderIcon" Style="{StaticResource FileTabs.TabFolderIcon}"/>
-                                                    <iconPacks:PackIconLucide Kind="Folder"
+                                                    <local:LucideIcon Kind="Folder"
     Width="10" Height="10"
     x:Name="TabSymbolIcon"
     Visibility="Collapsed"
@@ -240,7 +239,7 @@
                                                         HorizontalAlignment="Right" VerticalAlignment="Center"
                                                         Visibility="Hidden"
                                                         Click="TabClose_Click">
-                                                    <iconPacks:PackIconLucide Kind="X" Width="10" Height="10"/>
+                                                    <local:LucideIcon Kind="X" Width="10" Height="10"/>
                                                 </Button>
                                             </Grid>
                                         </Border>
@@ -322,7 +321,7 @@
                                     Margin="2,6,0,0" VerticalAlignment="Bottom"
                                     Click="NewTab_Click" ToolTip="New tab (Ctrl+T)"
                             AutomationProperties.Name="New tab (Ctrl+T)">
-                                <iconPacks:PackIconLucide Kind="Plus" Width="10" Height="10"/>
+                                <local:LucideIcon Kind="Plus" Width="10" Height="10"/>
                             </Button>
                             </StackPanel>
                         </Grid>
@@ -338,7 +337,7 @@
                         Click="TabListButton_Click" ToolTip="标签页列表"
                             AutomationProperties.Name="标签页列表">
                     <StackPanel Orientation="Horizontal">
-                        <iconPacks:PackIconLucide Kind="ChevronDown" Width="11" Height="11"/>
+                        <local:LucideIcon Kind="ChevronDown" Width="11" Height="11"/>
                         <TextBlock x:Name="TabCountText" Text="0" FontSize="11" Margin="2,0,0,0"
                                    VerticalAlignment="Center"/>
                     </StackPanel>
@@ -399,49 +398,49 @@
                                           Unchecked="ShowPreviewPane_Changed"/>
                             </ContextMenu>
                         </Button.ContextMenu>
-                        <iconPacks:PackIconLucide Kind="PanelRight" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="PanelRight" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="NewFolderButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="NewFolderButton_Click" ToolTip="新建文件夹"
                             AutomationProperties.Name="新建文件夹">
-                        <iconPacks:PackIconLucide Kind="FolderPlus" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="FolderPlus" Width="14" Height="14"/>
                     </Button>
                     <Border Style="{StaticResource FileTabs.CommandSeparator}"/>
                     <Button x:Name="CutButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="CutButton_Click" ToolTip="剪切"
                             AutomationProperties.Name="剪切">
-                        <iconPacks:PackIconLucide Kind="Scissors" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Scissors" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="CopyButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="CopyButton_Click" ToolTip="复制"
                             AutomationProperties.Name="复制">
-                        <iconPacks:PackIconLucide Kind="Copy" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Copy" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="PasteButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="PasteButton_Click" ToolTip="粘贴"
                             AutomationProperties.Name="粘贴">
-                        <iconPacks:PackIconLucide Kind="ClipboardPaste" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="ClipboardPaste" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="DeleteButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="DeleteButton_Click" ToolTip="删除到回收站"
                             AutomationProperties.Name="删除到回收站">
-                        <iconPacks:PackIconLucide Kind="Trash2" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Trash2" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="RenameButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="RenameButton_Click" ToolTip="重命名"
                             AutomationProperties.Name="重命名">
-                        <iconPacks:PackIconLucide Kind="Pencil" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Pencil" Width="14" Height="14"/>
                     </Button>
                     <Border Style="{StaticResource FileTabs.CommandSeparator}"/>
                     <Button x:Name="TerminalButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="OpenTerminal_Click" ToolTip="在终端打开"
                             AutomationProperties.Name="在终端打开">
-                        <iconPacks:PackIconLucide Kind="Terminal" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Terminal" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="PropertiesButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="PropertiesButton_Click" ToolTip="属性"
                             AutomationProperties.Name="属性">
-                        <iconPacks:PackIconLucide Kind="Info" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Info" Width="14" Height="14"/>
                     </Button>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -450,7 +449,7 @@
                         <ToggleButton x:Name="SecondPaneButton" Style="{StaticResource FileTabs.CommandToggle}"
                                       Click="SecondPaneButton_Click" ToolTip="双栏视图"
                             AutomationProperties.Name="双栏视图">
-                            <iconPacks:PackIconLucide Kind="Columns2" Width="14" Height="14"/>
+                            <local:LucideIcon Kind="Columns2" Width="14" Height="14"/>
                         </ToggleButton>
                         <Button x:Name="ToolbarMenuButton" Style="{StaticResource FileTabs.CommandButton}"
                                 Click="ToolbarMenuButton_Click"
@@ -495,26 +494,26 @@
                                           Padding="10,4" MinWidth="180"/>
                             </ContextMenu>
                         </Button.ContextMenu>
-                        <iconPacks:PackIconLucide Kind="Ellipsis" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Ellipsis" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="DropPointButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="DropPointButton_Click"
                             ToolTip="DropPoint 拖放中转 (Shift+CapsLock)"
                             AutomationProperties.Name="DropPoint 拖放中转 (Shift+CapsLock)">
-                        <iconPacks:PackIconLucide Kind="Grip" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Grip" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="RecentLocationsButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="RecentLocationsButton_Click"
                             ToolTip="最近访问 (Ctrl+H)"
                             AutomationProperties.Name="最近访问 (Ctrl+H)">
-                        <iconPacks:PackIconLucide Kind="History" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="History" Width="14" Height="14"/>
                     </Button>
                     <ui:Button x:Name="ExtensionsButton" Height="30" Appearance="Transparent"
                                Margin="6,0,2,0" Padding="7,0"
                                Click="ExtensionsButton_Click" ToolTip="扩展"
                                AutomationProperties.Name="扩展">
                         <StackPanel Orientation="Horizontal">
-                            <iconPacks:PackIconLucide Kind="Blocks" Width="10" Height="10" Foreground="#3A7CB8"/>
+                            <local:LucideIcon Kind="Blocks" Width="10" Height="10" Foreground="#3A7CB8"/>
                             <TextBlock Text="扩展" Margin="3,0,0,0" FontSize="12"
                                        Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
                         </StackPanel>
@@ -528,19 +527,19 @@
                             Style="{StaticResource FileTabs.CommandButton}"
                             Click="Back_Click" ToolTip="后退"
                             AutomationProperties.Name="后退">
-                        <iconPacks:PackIconLucide Kind="ArrowLeft" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="ArrowLeft" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="ForwardButton" DockPanel.Dock="Left"
                             Style="{StaticResource FileTabs.CommandButton}"
                             Click="Forward_Click" ToolTip="前进"
                             AutomationProperties.Name="前进">
-                        <iconPacks:PackIconLucide Kind="ArrowRight" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="ArrowRight" Width="14" Height="14"/>
                     </Button>
                     <Button x:Name="UpButton" DockPanel.Dock="Left"
                             Style="{StaticResource FileTabs.CommandButton}"
                             Click="Up_Click" ToolTip="上一级"
                             AutomationProperties.Name="上一级">
-                        <iconPacks:PackIconLucide Kind="ArrowUp" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="ArrowUp" Width="14" Height="14"/>
                     </Button>
                     <Border DockPanel.Dock="Left" Style="{StaticResource FileTabs.CommandSeparator}"/>
                     <StackPanel x:Name="SearchPanel" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -568,7 +567,7 @@
                             Click="SearchToggleButton_Click"
                             ToolTip="搜索 (Ctrl+F)"
                             AutomationProperties.Name="搜索 (Ctrl+F)">
-                        <iconPacks:PackIconLucide Kind="Search" Width="11" Height="11"/>
+                        <local:LucideIcon Kind="Search" Width="11" Height="11"/>
                     </Button>
                 <Popup x:Name="RecentLocationsPopup" PlacementTarget="{Binding ElementName=RecentLocationsButton}"
                        Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
@@ -654,13 +653,13 @@
                                     Style="{StaticResource FileTabs.IconButtonBase}"
                                     Click="CopyAddress_Click" ToolTip="复制当前路径"
                             AutomationProperties.Name="复制当前路径">
-                                <iconPacks:PackIconLucide Kind="Copy" Width="12" Height="12"/>
+                                <local:LucideIcon Kind="Copy" Width="12" Height="12"/>
                             </Button>
                             <Button x:Name="RefreshButton" Width="32" Height="32" Padding="0"
                                     Style="{StaticResource FileTabs.IconButtonBase}"
                                     Click="Refresh_Click" ToolTip="刷新 (F5)"
                             AutomationProperties.Name="刷新 (F5)">
-                                <iconPacks:PackIconLucide Kind="RefreshCw" Width="14" Height="14"/>
+                                <local:LucideIcon Kind="RefreshCw" Width="14" Height="14"/>
                             </Button>
                         </StackPanel>
                     </Border>
@@ -893,25 +892,25 @@
                                     Style="{StaticResource FileTabs.CommandButton}"
                                     Click="SecondaryBack_Click" ToolTip="后退"
                             AutomationProperties.Name="后退">
-                                <iconPacks:PackIconLucide Kind="ArrowLeft" Width="12" Height="12"/>
+                                <local:LucideIcon Kind="ArrowLeft" Width="12" Height="12"/>
                             </Button>
                             <Button x:Name="SecondaryForwardButton" DockPanel.Dock="Left"
                                     Style="{StaticResource FileTabs.CommandButton}"
                                     Click="SecondaryForward_Click" ToolTip="前进"
                             AutomationProperties.Name="前进">
-                                <iconPacks:PackIconLucide Kind="ArrowRight" Width="12" Height="12"/>
+                                <local:LucideIcon Kind="ArrowRight" Width="12" Height="12"/>
                             </Button>
                             <Button x:Name="SecondaryUpButton" DockPanel.Dock="Left"
                                     Style="{StaticResource FileTabs.CommandButton}"
                                     Click="SecondaryUp_Click" ToolTip="上一级"
                             AutomationProperties.Name="上一级">
-                                <iconPacks:PackIconLucide Kind="ArrowUp" Width="12" Height="12"/>
+                                <local:LucideIcon Kind="ArrowUp" Width="12" Height="12"/>
                             </Button>
                             <Button x:Name="SecondaryRefreshButton" DockPanel.Dock="Right"
                                     Style="{StaticResource FileTabs.CommandButton}"
                                     Click="SecondaryRefresh_Click" ToolTip="刷新"
                             AutomationProperties.Name="刷新">
-                                <iconPacks:PackIconLucide Kind="RefreshCw" Width="12" Height="12"/>
+                                <local:LucideIcon Kind="RefreshCw" Width="12" Height="12"/>
                             </Button>
                             <Grid Margin="4,4,0,4">
                                 <!-- 只读路径显示，单击进入编辑（Enter 提交 /
@@ -972,7 +971,7 @@
                             <ui:Button DockPanel.Dock="Right" Width="28" Height="28" Padding="0"
                                        Appearance="Transparent" Click="HistoryPageClose_Click"
                                        ToolTip="关闭历史记录">
-                                <iconPacks:PackIconLucide Kind="X" Width="10" Height="10"/>
+                                <local:LucideIcon Kind="X" Width="10" Height="10"/>
                             </ui:Button>
                             <ui:TextBox x:Name="HistorySearchBox" DockPanel.Dock="Right"
                                         Width="240" Height="28" Margin="8,0,0,0"
@@ -1044,7 +1043,7 @@
                             <ui:Button DockPanel.Dock="Right" Width="24" Height="24" Padding="0"
                                     Appearance="Transparent"
                                     Click="SearchPanelClose_Click" ToolTip="关闭搜索结果">
-                                <iconPacks:PackIconLucide Kind="X" Width="11" Height="11"/>
+                                <local:LucideIcon Kind="X" Width="11" Height="11"/>
                             </ui:Button>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock x:Name="SearchResultCount"
@@ -1104,7 +1103,7 @@
                                         <TextBlock Text="范围：" VerticalAlignment="Center"/>
                                         <TextBlock x:Name="SearchScopeText" Text="此电脑"
                                                    VerticalAlignment="Center"/>
-                                        <iconPacks:PackIconLucide Kind="ChevronDown" Width="10" Height="10" Margin="2,0,0,0" VerticalAlignment="Center"/>
+                                        <local:LucideIcon Kind="ChevronDown" Width="10" Height="10" Margin="2,0,0,0" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>

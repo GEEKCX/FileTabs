@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.IO.Enumeration;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace FileTabs;
 
@@ -26,10 +29,13 @@ public static class FolderSizeCache
     // DirectoryListingCache uses.
     private const int Capacity = 2000;
 
+    // 限制并发递归扫盘数，避免一次框选几十个大目录打满磁盘 IOPS 与线程池。
+    private static readonly SemaphoreSlim ConcurrencyGate = new(2, 2);
+
     /// <summary>Number of folders currently being computed.</summary>
     public static int PendingCount => Pending.Count;
 
-    private static readonly ConcurrentDictionary<string, byte> Pending = new(
+    private static readonly ConcurrentDictionary<string, Task<long>> Pending = new(
         StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -53,16 +59,38 @@ public static class FolderSizeCache
     /// </summary>
     public static void BeginCompute(string folder)
     {
-        if (!CanCompute(folder)) return;
-        if (!Pending.TryAdd(folder, 0)) return; // already running
+        _ = GetOrComputeAsync(folder, CancellationToken.None);
+    }
 
-        // Copy the key: the caller's dictionary iteration may mutate.
-        ThreadPool.QueueUserWorkItem(_ =>
+    /// <summary>
+    /// 获取缓存大小或在后台计算（带并发限流与可取消支持），供 UI 直接 await，
+    /// 替代轮询。取消时不会把半成品写入缓存。
+    /// </summary>
+    public static Task<long> GetOrComputeAsync(string folder, CancellationToken cancellationToken)
+    {
+        if (TryGet(folder) is { } cached) return Task.FromResult(cached);
+        if (!CanCompute(folder)) return Task.FromResult(-1L);
+
+        var task = Pending.GetOrAdd(folder, f => ComputeInBackgroundAsync(f, cancellationToken));
+        return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
+    }
+
+    private static Task<long> ComputeInBackgroundAsync(string folder, CancellationToken cancellationToken)
+    {
+        return Task.Run(async () =>
         {
+            var acquired = false;
             try
             {
-                var size = ComputeSize(folder);
+                await ConcurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                acquired = true;
+                var size = ComputeSize(folder, cancellationToken);
                 Store(folder, size);
+                return size;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex) when (ex is IOException
                 or UnauthorizedAccessException
@@ -71,10 +99,12 @@ public static class FolderSizeCache
                 // Inaccessible subtree: cache a "known unknown" so we do not
                 // hammer the same denied folder every status refresh.
                 Store(folder, -1);
+                return -1L;
             }
             finally
             {
-                Pending.TryRemove(folder, out var _);
+                if (acquired) ConcurrencyGate.Release();
+                Pending.TryRemove(folder, out _);
             }
         });
     }
@@ -114,11 +144,20 @@ public static class FolderSizeCache
         }
         if (Cache.Count < Capacity) return;
 
-        // The TryRemove result guards against a concurrent Invalidate(null)
-        // emptying the dictionary between the Count check and the removal.
-        foreach (var pair in Cache.OrderBy(pair => pair.Value.ComputedAt))
+        // 单次 O(N) 线性扫描找最旧条目，避免 OrderBy 排序分配。
+        string? oldestKey = null;
+        var oldestAt = DateTimeOffset.MaxValue;
+        foreach (var pair in Cache)
         {
-            if (Cache.TryRemove(pair.Key, out _)) break;
+            if (pair.Value.ComputedAt < oldestAt)
+            {
+                oldestAt = pair.Value.ComputedAt;
+                oldestKey = pair.Key;
+            }
+        }
+        if (oldestKey is not null)
+        {
+            Cache.TryRemove(oldestKey, out _);
         }
     }
 
@@ -134,27 +173,32 @@ public static class FolderSizeCache
         return !folder.StartsWith(@"\\", StringComparison.Ordinal);
     }
 
-    internal static long ComputeSize(string folder)
+    internal static long ComputeSize(string folder, CancellationToken cancellationToken = default)
     {
         ThreadGuard.AssertBackground(nameof(ComputeSize));
-        // EnumerationOptions with RecurseSubdirectories skips the manual
-        // recursion stack and respects attributes we do not need to re-check.
+        // 直接用 FileSystemEnumerable<long> 在内核枚举回调中读取 entry.Length，
+        // 避免 DirectoryInfo.EnumerateFiles 为每个文件分配托管 FileInfo 对象。
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = true,
             IgnoreInaccessible = true,
             AttributesToSkip = FileAttributes.ReparsePoint, // never loop through junctions/symlinks
         };
-        long total = 0;
-        var files = false;
-        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", options))
+        var enumerable = new FileSystemEnumerable<long>(
+            folder,
+            static (ref FileSystemEntry entry) => entry.Length,
+            options)
         {
-            // Safe against files deleted between listing and stat.
-            total += file.Length;
-            files = true;
+            ShouldIncludePredicate = static (ref FileSystemEntry entry) => !entry.IsDirectory,
+        };
+
+        long total = 0;
+        var seen = 0;
+        foreach (var length in enumerable)
+        {
+            if ((++seen & 0x3FF) == 0) cancellationToken.ThrowIfCancellationRequested();
+            total += length;
         }
-        // A folder with zero enumerated files may also be genuinely empty;
-        // -1 is reserved for "could not enumerate at all" above.
-        return files || total > 0 ? total : 0;
+        return total;
     }
 }

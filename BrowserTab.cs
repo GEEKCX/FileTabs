@@ -99,6 +99,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private int? _requestedThumbnailSize;
 
     private string _currentPath;
+    private string _committedPath;
+    private string _committedTitle;
+    private string _committedTabKind;
     private bool _initialNavigationDone;
     private int _navigationGeneration;
     private string? _unavailablePath;
@@ -261,6 +264,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
             ? CheapTitleFor(initialPath)
             : initialTitle!;
         _tabKind = KindFor(initialPath);
+        _committedPath = _currentPath;
+        _committedTitle = _title;
+        _committedTabKind = _tabKind;
     }
 
     /// <summary>
@@ -316,6 +322,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
                 : e.NewLocation?.ParsingName;
             if (!string.IsNullOrWhiteSpace(title)) Title = title!;
             TabKind = KindFor(e.NewLocation?.ParsingName);
+            _committedPath = _currentPath;
+            _committedTitle = _title;
+            _committedTabKind = _tabKind;
             // Navigation rebuilds the DirectUI view; reapply without it the
             // new shell surface follows the light system theme again.
             ApplyShellTheme();
@@ -380,13 +389,14 @@ public sealed class BrowserTab : INotifyPropertyChanged
             }));
         };
         // 真正的"枚举完成"信号：大目录下只触发一次（WinSxS 实测 3417ms）。
-        // 项数只在这里读一次，避免在事件风暴里实例化整个项集合。
+        // 仅在有订阅者时用 O(1) 的 IFolderView.ItemCount 检查，避免访问
+        // browser.Items 触发全目录 ShellObject 物化（System32 实测 338ms）。
         browser.ViewEnumerationComplete += (_, _) =>
         {
-            if (_itemsPresented) return;
+            if (_itemsPresented || ItemsPresented is null) return;
             try
             {
-                if (browser.Items is { Count: > 0 })
+                if (ShellViewQuery.GetItemCount(browser) > 0)
                 {
                     _itemsPresented = true;
                     ItemsPresented?.Invoke(this, EventArgs.Empty);
@@ -486,20 +496,145 @@ public sealed class BrowserTab : INotifyPropertyChanged
         _unavailableTitle = Title;
     }
 
+    // 测试钩子：允许单元测试注入可控延迟/失败的解析与导航回调，验证代际竞态。
+    internal Func<string, Task<ShellObject?>>? ParseLocationOverride { get; set; }
+    internal Action<ShellObject>? NavigateOverride { get; set; }
+    internal bool? IsReadyForDirectNavigationOverride { get; set; }
+
     /// <summary>
     /// Sets the destination before or after materialization. Before the view
     /// exists this only updates metadata; the initial navigation consumes it.
     /// </summary>
     public void NavigateTo(string path)
     {
+        _ = NavigateToFireAndForgetAsync(path);
+    }
+
+    private async Task NavigateToFireAndForgetAsync(string path)
+    {
+        try
+        {
+            await NavigateToAsync(path);
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Async navigation failed for {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 直接导航到已解析好的 <see cref="ShellObject"/>（如 Up 按钮的 Parent），
+    /// 省去一次多余的 FromParsingName 解析。
+    /// </summary>
+    public void NavigateToObject(ShellObject location)
+    {
+        if (location is null) return;
+        var path = location.ParsingName;
         if (string.IsNullOrWhiteSpace(path)) return;
+        _currentPath = path;
+        Title = !string.IsNullOrWhiteSpace(location.Name) ? location.Name : CheapTitleFor(path);
+        TabKind = KindFor(path);
+        if (!IsMaterialized || !_initialNavigationDone || Browser is not { } browser || browser.IsDisposed)
+        {
+            return;
+        }
+        _navigationGeneration++;
+        _isNavigating = true;
+        NavigationStateChanged?.Invoke(this, EventArgs.Empty);
+        browser.Navigate(location);
+    }
+
+    /// <summary>
+    /// 在后台线程解析目标路径后回到 UI 线程导航，避免离线 UNC / 慢网络盘冻结界面。
+    /// 通过 <c>_navigationGeneration</c> 保证后发先至的旧解析不会覆盖更新的导航。
+    /// </summary>
+    public async Task NavigateToAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        var previousPath = Browser?.NavigationLog?.CurrentLocation?.ParsingName ?? _committedPath;
+        var previousTitle = Browser?.NavigationLog?.CurrentLocation?.Name is { Length: > 0 } committedName
+            ? committedName
+            : _committedTitle;
+        var previousKind = _committedTabKind;
+
         _currentPath = path;
         Title = CheapTitleFor(path);
         TabKind = KindFor(path);
-        if (!IsMaterialized || !_initialNavigationDone) return;
-        _navigationGeneration++;
+
+        var ready = IsReadyForDirectNavigationOverride ?? (IsMaterialized && _initialNavigationDone);
+        if (!ready) return;
+
+        var browser = Browser;
+        if (NavigateOverride is null && (browser is null || browser.IsDisposed)) return;
+
+        var generation = ++_navigationGeneration;
         _isNavigating = true;
-        Browser!.Navigate(ShellObject.FromParsingName(path));
+        NavigationStateChanged?.Invoke(this, EventArgs.Empty);
+
+        ShellObject? location;
+        try
+        {
+            location = ParseLocationOverride is not null
+                ? await ParseLocationOverride(path)
+                : await Task.Run(() => ShellObject.FromParsingName(path));
+        }
+        catch (Exception)
+        {
+            // 仅当仍是最新一代导航时恢复旧元数据并向上抛出错误；
+            // 若已被更新的导航取代，静默丢弃旧失败结果。
+            if (generation == _navigationGeneration)
+            {
+                _isNavigating = false;
+                _currentPath = previousPath;
+                Title = previousTitle;
+                TabKind = previousKind;
+                NavigationStateChanged?.Invoke(this, EventArgs.Empty);
+                throw;
+            }
+            return;
+        }
+
+        if (generation != _navigationGeneration ||
+            (NavigateOverride is null && (!ReferenceEquals(Browser, browser) || browser!.IsDisposed)))
+        {
+            location?.Dispose();
+            return;
+        }
+
+        if (location is null)
+        {
+            _isNavigating = false;
+            _currentPath = previousPath;
+            Title = previousTitle;
+            TabKind = previousKind;
+            NavigationStateChanged?.Invoke(this, EventArgs.Empty);
+            throw new DirectoryNotFoundException($"无法解析路径：{path}");
+        }
+
+        try
+        {
+            if (NavigateOverride is not null)
+            {
+                NavigateOverride(location);
+            }
+            else
+            {
+                browser!.Navigate(location);
+            }
+        }
+        catch (Exception)
+        {
+            if (generation == _navigationGeneration)
+            {
+                _isNavigating = false;
+                _currentPath = previousPath;
+                Title = previousTitle;
+                TabKind = previousKind;
+                NavigationStateChanged?.Invoke(this, EventArgs.Empty);
+            }
+            throw;
+        }
     }
 
     public bool NavigateHistory(NavigationLogDirection direction)
@@ -692,8 +827,46 @@ public sealed class BrowserTab : INotifyPropertyChanged
         // AlwaysNavigate, so briefly visit another location and come back.
         var escapePath = EscapeLocation(location.ParsingName);
         CaptureHistoryBeforePaneRebuild(location, escapePath);
+        var generation = ++_navigationGeneration;
         _isNavigating = true;
-        browser.Navigate(ShellObject.FromParsingName(escapePath));
+        _ = NavigateEscapeAsync(browser, escapePath, generation);
+    }
+
+    private async Task NavigateEscapeAsync(ExplorerBrowser browser, string escapePath, int generation)
+    {
+        ShellObject? escapeLocation;
+        try
+        {
+            escapeLocation = await Task.Run(() => ShellObject.FromParsingName(escapePath));
+        }
+        catch (Exception)
+        {
+            if (generation == _navigationGeneration)
+            {
+                _isNavigating = false;
+                ClearPaneRebuild();
+            }
+            return;
+        }
+
+        if (generation != _navigationGeneration || !ReferenceEquals(Browser, browser) || browser.IsDisposed)
+        {
+            escapeLocation.Dispose();
+            return;
+        }
+
+        try
+        {
+            browser.Navigate(escapeLocation);
+        }
+        catch (Exception)
+        {
+            if (generation == _navigationGeneration)
+            {
+                _isNavigating = false;
+                ClearPaneRebuild();
+            }
+        }
     }
 
     private void CaptureHistoryBeforePaneRebuild(ShellObject target, string escapePath)
@@ -823,6 +996,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         (ExplorerBrowserViewMode.Thumbnail, 256),
     };
 
+    private const uint WmNcDestroy = 0x0082;
     private const uint WmMouseWheel = 0x020A;
     private const uint WmSysKeyDown = 0x0104;
     private const uint WmKeyDown = 0x0100;
@@ -881,9 +1055,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
         var target = IntPtr.Zero;
         _ = EnumChildWindows(browser.Handle, (hwnd, _) =>
         {
-            var buffer = new char[32];
-            if (GetClassName(hwnd, buffer, buffer.Length) <= 0) return true;
-            if (new string(buffer, 0, buffer.Length).TrimEnd('\0') != ShellViewClassName) return true;
+            Span<char> buffer = stackalloc char[32];
+            var len = GetClassName(hwnd, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+            if (len <= 0 || !buffer[..len].SequenceEqual(ShellViewClassName)) return true;
             target = hwnd;
             return false; // 找到即停，不需要完整遍历
         }, IntPtr.Zero);
@@ -904,6 +1078,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
     {
         foreach (var hwnd in _shellSubclassed)
         {
+            _ = RemoveWindowSubclass(hwnd, ShellSubclassProcRef, UIntPtr.Zero);
             ShellSubclassOwners.Remove(hwnd);
         }
         _shellSubclassed.Clear();
@@ -912,6 +1087,18 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private static IntPtr ShellSubclassProc(
         IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr refData)
     {
+        if (msg == WmNcDestroy)
+        {
+            // DirectUI 每次导航都会销毁旧子窗口；即时摘除子类化并清理映射，
+            // 防止长会话累积死 HWND，也避免 Windows 复用句柄时错路由到旧标签。
+            _ = RemoveWindowSubclass(hwnd, ShellSubclassProcRef, id);
+            if (ShellSubclassOwners.Remove(hwnd, out var owner))
+            {
+                owner._shellSubclassed.Remove(hwnd);
+            }
+            return DefSubclassProc(hwnd, msg, wParam, lParam);
+        }
+
         if (!ShellSubclassOwners.TryGetValue(hwnd, out var tab))
         {
             return DefSubclassProc(hwnd, msg, wParam, lParam);
@@ -1023,6 +1210,10 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private static extern bool SetWindowSubclass(
         IntPtr hwnd, SubclassProcDelegate pfnSubclass, UIntPtr id, IntPtr refData);
 
+    [DllImport("comctl32.dll", SetLastError = true)]
+    private static extern bool RemoveWindowSubclass(
+        IntPtr hwnd, SubclassProcDelegate pfnSubclass, UIntPtr id);
+
     [DllImport("comctl32.dll")]
     private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
@@ -1031,7 +1222,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         IntPtr parent, EnumChildProcDelegate callback, IntPtr lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hwnd, char[] className, int maxCount);
+    private static extern int GetClassName(IntPtr hwnd, ref char className, int maxCount);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetFocus(IntPtr hwnd);

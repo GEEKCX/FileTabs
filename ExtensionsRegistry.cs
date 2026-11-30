@@ -1,5 +1,4 @@
 using System.Windows;
-using MahApps.Metro.IconPacks;
 
 namespace FileTabs;
 
@@ -11,7 +10,7 @@ public sealed record ExtensionFeature(
     string Id,
     string Title,
     string Description,
-    PackIconLucideKind Icon,
+    LucideIconKind Icon,
     Func<ExtensionsWindow, FrameworkElement> CreateContent);
 
 /// <summary>
@@ -55,7 +54,7 @@ public static class ExtensionsRegistry
             "folder-template",
             "目录模板",
             "把重复的文件操作保存成可复用模板。",
-            PackIconLucideKind.Folder,
+            LucideIconKind.Folder,
             owner => new FolderTemplatePage(owner)));
 
         // 注册项二：批量重命名（使用宿主传入的当前选中项）。
@@ -63,7 +62,7 @@ public static class ExtensionsRegistry
             "batch-rename",
             "批量重命名",
             "按模板批量改名，执行前预览冲突。",
-            PackIconLucideKind.Pencil,
+            LucideIconKind.Pencil,
             owner => new BatchRenamePage(owner)));
 
         // 注册项三：把当前目录导出成清单文件。
@@ -71,7 +70,7 @@ public static class ExtensionsRegistry
             "folder-inventory",
             "目录清单",
             "导出目录内容为 CSV、Markdown 或 JSON。",
-            PackIconLucideKind.Table2,
+            LucideIconKind.Table2,
             owner => new FolderInventoryPage(owner)));
 
         // 注册项四：扫描空目录、大文件和超期文件。
@@ -79,7 +78,7 @@ public static class ExtensionsRegistry
             "folder-cleanup",
             "目录清理",
             "找出空文件夹、大文件和长期未改动的文件。",
-            PackIconLucideKind.BrushCleaning,
+            LucideIconKind.BrushCleaning,
             owner => new DirectoryCleanupPage(owner)));
     }
 }

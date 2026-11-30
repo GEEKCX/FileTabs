@@ -118,12 +118,16 @@ public static class DirectoryListingCache
         Cache.TryRemove(folder, out _);
     }
 
+    private static int _storeCounter;
+
     private static void Store(string folder, IReadOnlyList<DirectoryListingEntry> entries)
     {
         if (!CanCache(folder)) return;
-        // Purge on every store, not only at capacity: expired listings would
-        // otherwise pin their entries in memory for the whole session.
-        TrimCache();
+        // 按写入计数抽样或达到容量时再清理，避免每次写入都全表遍历。
+        if (Cache.Count >= Capacity || (Interlocked.Increment(ref _storeCounter) & 0x3F) == 0)
+        {
+            TrimCache();
+        }
         Cache[folder] = new Entry(entries, DateTimeOffset.UtcNow);
     }
 
@@ -139,21 +143,20 @@ public static class DirectoryListingCache
             }
         }
 
-        // Keep one slot for the entry Store is about to add. Evict by
-        // creation time; the TryRemove result guards against a concurrent
-        // Invalidate(null) emptying the dictionary between Count and removal.
+        // 单次 O(N) 找最旧条目淘汰，避免 OrderBy 排序分配。
         while (Cache.Count >= Capacity)
         {
-            var removed = false;
-            foreach (var pair in Cache.OrderBy(pair => pair.Value.CreatedAt))
+            string? oldestKey = null;
+            var oldestAt = DateTimeOffset.MaxValue;
+            foreach (var pair in Cache)
             {
-                if (Cache.TryRemove(pair.Key, out _))
+                if (pair.Value.CreatedAt < oldestAt)
                 {
-                    removed = true;
-                    break;
+                    oldestAt = pair.Value.CreatedAt;
+                    oldestKey = pair.Key;
                 }
             }
-            if (!removed) break;
+            if (oldestKey is null || !Cache.TryRemove(oldestKey, out _)) break;
         }
     }
 

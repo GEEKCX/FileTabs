@@ -1,0 +1,131 @@
+using System.IO;
+using Microsoft.WindowsAPICodePack.Shell;
+
+namespace FileTabs.Tests;
+
+public sealed class BrowserTabNavigationTests
+{
+    [Fact]
+    public async Task NavigateToAsync_SupersedesSlowEarlierNavigation()
+    {
+        var tab = new BrowserTab(@"C:\Initial", "Initial")
+        {
+            IsReadyForDirectNavigationOverride = true,
+        };
+
+        var navigated = new List<string>();
+        var slowTcs = new TaskCompletionSource<ShellObject?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fastTcs = new TaskCompletionSource<ShellObject?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        tab.ParseLocationOverride = path => path.Contains("Slow", StringComparison.Ordinal)
+            ? slowTcs.Task
+            : fastTcs.Task;
+        tab.NavigateOverride = loc => navigated.Add(loc.ParsingName);
+
+        var slowNav = tab.NavigateToAsync(@"C:\Slow");
+        var fastNav = tab.NavigateToAsync(@"C:\Windows");
+
+        // 后发的导航先解析完成
+        using var fastShell = ShellObject.FromParsingName(@"C:\Windows");
+        fastTcs.SetResult(fastShell);
+        await fastNav;
+
+        // 先发的慢解析后来才返回，应被 generation 丢弃
+        var slowShell = ShellObject.FromParsingName(@"C:\");
+        slowTcs.SetResult(slowShell);
+        await slowNav;
+
+        Assert.Single(navigated);
+        Assert.Equal(@"C:\Windows", navigated[0], ignoreCase: true);
+        Assert.Equal(@"C:\Windows", tab.CurrentPath);
+        Assert.Equal("Windows", tab.Title);
+    }
+
+    [Fact]
+    public async Task NavigateToAsync_SupersededFailureDoesNotOverwriteNewerNavigation()
+    {
+        var tab = new BrowserTab(@"C:\Initial", "Initial")
+        {
+            IsReadyForDirectNavigationOverride = true,
+        };
+
+        var navigated = new List<string>();
+        var slowFailTcs = new TaskCompletionSource<ShellObject?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fastTcs = new TaskCompletionSource<ShellObject?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        tab.ParseLocationOverride = path => path.Contains("OfflineUnc", StringComparison.Ordinal)
+            ? slowFailTcs.Task
+            : fastTcs.Task;
+        tab.NavigateOverride = loc => navigated.Add(loc.ParsingName);
+
+        var slowNav = tab.NavigateToAsync(@"\\OfflineUnc\Share");
+        var fastNav = tab.NavigateToAsync(@"C:\Windows");
+
+        using var fastShell = ShellObject.FromParsingName(@"C:\Windows");
+        fastTcs.SetResult(fastShell);
+        await fastNav;
+
+        // 旧的离线 UNC 最终超时报错：应静默丢弃，既不抛出也不污染新路径
+        slowFailTcs.SetException(new IOException("network timeout"));
+        await slowNav;
+
+        Assert.Single(navigated);
+        Assert.Equal(@"C:\Windows", tab.CurrentPath);
+        Assert.Equal("Windows", tab.Title);
+    }
+
+    [Fact]
+    public async Task NavigateToAsync_CurrentFailureRestoresCommittedMetadataAndThrows()
+    {
+        var tab = new BrowserTab(@"C:\Initial", "Initial")
+        {
+            IsReadyForDirectNavigationOverride = true,
+            ParseLocationOverride = _ => Task.FromException<ShellObject?>(new IOException("not found")),
+            NavigateOverride = _ => { },
+        };
+
+        await Assert.ThrowsAsync<IOException>(() => tab.NavigateToAsync(@"C:\DoesNotExist"));
+
+        Assert.Equal(@"C:\Initial", tab.CurrentPath);
+        Assert.Equal("Initial", tab.Title);
+    }
+
+    [Fact]
+    public async Task FolderSizeCache_GetOrComputeAsync_ComputesAccurateSizeAndRespectsCancellation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "filetabs_size_" + Guid.NewGuid().ToString("N"));
+        var sub = Path.Combine(root, "sub");
+        Directory.CreateDirectory(sub);
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(root, "a.bin"), new byte[1234]);
+            await File.WriteAllBytesAsync(Path.Combine(sub, "b.bin"), new byte[5678]);
+            FolderSizeCache.Invalidate(root);
+
+            var size = await FolderSizeCache.GetOrComputeAsync(root, CancellationToken.None);
+            Assert.Equal(1234 + 5678, size);
+            Assert.Equal(1234 + 5678, FolderSizeCache.TryGet(root));
+
+            // 已取消的令牌不会把半成品写入缓存
+            var root2 = Path.Combine(Path.GetTempPath(), "filetabs_size_cancel_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root2);
+            try
+            {
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => FolderSizeCache.GetOrComputeAsync(root2, cts.Token));
+                Assert.Null(FolderSizeCache.TryGet(root2));
+            }
+            finally
+            {
+                Directory.Delete(root2, recursive: true);
+            }
+        }
+        finally
+        {
+            FolderSizeCache.Invalidate(root);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+}

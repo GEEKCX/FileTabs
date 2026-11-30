@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -173,6 +174,7 @@ public partial class MainWindow : FluentWindow
         Closing += (_, _) => SaveWindowPlacement();
         Closed += (_, _) => _captureService.Dispose();
         Closed += (_, _) => _isClosing = true;
+        Closed += (_, _) => CancelFolderSizeSummary();
         // 副窗格的 shell 子类化和 COM 对象不依赖窗口关闭流程，统一在这里释放。
         Closed += (_, _) => _secondary?.Dispose();
         PreviewKeyDown += OnPreviewKeyDown;
@@ -611,11 +613,38 @@ public partial class MainWindow : FluentWindow
 
     private void LoadRecentLocations()
     {
-        _recentLocations.Clear();
-        _recentLocations.AddRange(AppStorage.LoadRecentLocations()
+        // history.json 首帧不可见（仅历史面板与地址栏补全使用），放后台读取，
+        // 避免阻塞首帧标签激活与导航。
+        _ = Task.Run(() => AppStorage.LoadRecentLocations()
             .Where(item => !string.IsNullOrWhiteSpace(item.Path))
-            .OrderByDescending(item => item.VisitedAt));
-        RefreshRecentLocationsDropdown();
+            .OrderByDescending(item => item.VisitedAt)
+            .ToList())
+            .ContinueWith(task =>
+            {
+                if (task.IsFaulted || _isClosing) return;
+                var loaded = task.Result;
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                {
+                    if (_isClosing) return;
+                    // 启动期间用户可能已经导航并记录了新的位置，保留较新的记录。
+                    if (_recentLocations.Count == 0)
+                    {
+                        _recentLocations.AddRange(loaded);
+                    }
+                    else
+                    {
+                        var existing = new HashSet<string>(
+                            _recentLocations.Select(r => r.Path),
+                            StringComparer.OrdinalIgnoreCase);
+                        foreach (var item in loaded)
+                        {
+                            if (existing.Add(item.Path)) _recentLocations.Add(item);
+                        }
+                        _recentLocations.Sort((a, b) => b.VisitedAt.CompareTo(a.VisitedAt));
+                    }
+                    RefreshRecentLocationsDropdown();
+                }));
+            }, TaskScheduler.Default);
     }
 
     private void ApplyAppearanceSettings()
@@ -689,9 +718,7 @@ public partial class MainWindow : FluentWindow
         tab.SelectionStateChanged += (_, _) =>
         {
             if (!ReferenceEquals(_active, tab)) return;
-            UpdateRenameButton();
-            UpdateFileCommandButtons();
-            QueueStatusBarUpdate();
+            SyncSelectionButtonsAndStatusBar();
         };
         // Alt+Left / Alt+Right typed inside the native shell view; the WPF
         // key path cannot see those because the HwndHost owns the focus.
@@ -1088,8 +1115,7 @@ public partial class MainWindow : FluentWindow
         {
             if (_secondaryHasFocus)
             {
-                UpdateFileCommandButtons();
-                QueueStatusBarUpdate();
+                SyncSelectionButtonsAndStatusBar();
             }
         };
         try
@@ -1215,7 +1241,7 @@ public partial class MainWindow : FluentWindow
     {
         if (_secondary?.CurrentLocation?.Parent is { } parent)
         {
-            _secondary.NavigateTo(parent.ParsingName);
+            _secondary.NavigateToObject(parent);
         }
     }
 
@@ -1267,16 +1293,19 @@ public partial class MainWindow : FluentWindow
     private void SecondaryPathBox_LostFocus(object sender, RoutedEventArgs e)
         => EndSecondaryPathEdit();
 
-    private void NavigateSecondary(string path)
+    private async void NavigateSecondary(string path)
     {
         if (_secondary is not { } tab || string.IsNullOrWhiteSpace(path)) return;
         try
         {
-            tab.NavigateTo(path);
+            await tab.NavigateToAsync(path);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Navigate failed");
+            if (!_isClosing)
+            {
+                MessageBox.Show(this, ex.Message, "Navigate failed");
+            }
         }
     }
 
@@ -1305,8 +1334,53 @@ public partial class MainWindow : FluentWindow
             (log?.CanNavigateForward ?? false);
         NewFolderButton.IsEnabled = CanModifyCurrentFolder();
         UpdatePasteButton();
-        UpdateRenameButton();
-        UpdateFileCommandButtons();
+        SyncSelectionButtons();
+    }
+
+    private ShellSelectionSnapshot CaptureFocusedSelectionSnapshot()
+    {
+        if (FocusedTab is not { } tab || tab.Browser is not { } browser)
+        {
+            return ShellSelectionSnapshot.Empty;
+        }
+        try
+        {
+            return ShellViewQuery.GetSelectionSnapshot(browser);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            return ShellSelectionSnapshot.Empty;
+        }
+    }
+
+    private void SyncSelectionButtons()
+    {
+        var snapshot = CaptureFocusedSelectionSnapshot();
+        ApplySelectionButtons(snapshot);
+    }
+
+    private void SyncSelectionButtonsAndStatusBar()
+    {
+        var snapshot = CaptureFocusedSelectionSnapshot();
+        ApplySelectionButtons(snapshot);
+        ApplyStatusBarSnapshot(snapshot);
+    }
+
+    private void ApplySelectionButtons(ShellSelectionSnapshot snapshot)
+    {
+        var hasCompleted = FocusedTab is { HasCompletedNavigation: true };
+        RenameButton.IsEnabled = hasCompleted && snapshot.CanRenameSingleItem;
+        var hasSelection = snapshot.HasAnyFileSystemItem;
+        CutButton.IsEnabled = hasSelection;
+        CopyButton.IsEnabled = hasSelection;
+        DeleteButton.IsEnabled = hasSelection;
+        var focusedFolder = FocusedFolderPath();
+        // 属性按钮在没有选中项时要保留可用：PropertiesButton_Click 里有一条
+        // "无选中项则显示当前文件夹属性" 的兜底分支，只按选中项禁用会把它
+        // 从工具栏彻底切断。
+        PropertiesButton.IsEnabled = hasSelection || focusedFolder is not null;
+        // 终端按钮只取决于当前目录能否解析，与选中项无关。
+        TerminalButton.IsEnabled = focusedFolder is not null;
     }
 
     /// <summary>
@@ -1315,30 +1389,8 @@ public partial class MainWindow : FluentWindow
     /// </summary>
     private void UpdateRenameButton()
     {
-        if (FocusedTab is { HasCompletedNavigation: true } tab
-            && tab.Browser is { } browser)
-        {
-            try
-            {
-                var count = 0;
-                foreach (var item in browser.SelectedItems)
-                {
-                    if (item is ShellObject shellItem
-                        && Path.IsPathRooted(shellItem.ParsingName))
-                    {
-                        count++;
-                        if (count > 1) break;
-                    }
-                }
-                RenameButton.IsEnabled = count == 1;
-                return;
-            }
-            catch (COMException)
-            {
-                // The shell view is between item collections mid-navigation.
-            }
-        }
-        RenameButton.IsEnabled = false;
+        var snapshot = CaptureFocusedSelectionSnapshot();
+        RenameButton.IsEnabled = FocusedTab is { HasCompletedNavigation: true } && snapshot.CanRenameSingleItem;
     }
 
     private void UpdateBreadcrumbs(string parsingPath, string? shellName = null)
@@ -1408,17 +1460,9 @@ public partial class MainWindow : FluentWindow
             {
                 label = shellName!;
             }
-            else
+            else if (ResolveCachedShellName(parsingPath) is { Length: > 0 } resolvedName)
             {
-                try
-                {
-                    var shell = ShellObject.FromParsingName(parsingPath);
-                    if (!string.IsNullOrWhiteSpace(shell.Name)) label = shell.Name;
-                }
-                catch (Exception)
-                {
-                    // Keep the generic fallback name.
-                }
+                label = resolvedName;
             }
             result.Add(new BreadcrumbSegment(parsingPath, label, 0, displayText.Length));
             return result;
@@ -1821,24 +1865,29 @@ public partial class MainWindow : FluentWindow
 
     private void EditAddress_Click(object sender, RoutedEventArgs e) => ShowBreadcrumb(shouldEdit: true);
 
-    private void NavigateActive(string path)
+    private async void NavigateActive(string path)
     {
         if (_active is not { } tab) return;
         CloseAddressSuggestions();
         try
         {
-            tab.NavigateTo(path);
             if (!tab.IsMaterialized)
             {
+                tab.NavigateTo(path);
                 ShowTabLoadingOverlay(tab);
-                Dispatcher.BeginInvoke(
+                _ = Dispatcher.BeginInvoke(
                     DispatcherPriority.Background,
                     new Action(() => EnsureTabMaterialized(tab)));
+                return;
             }
+            await tab.NavigateToAsync(path);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Navigate failed");
+            if (!_isClosing)
+            {
+                MessageBox.Show(this, ex.Message, "Navigate failed");
+            }
         }
     }
 
@@ -2264,9 +2313,9 @@ public partial class MainWindow : FluentWindow
             // The folder now exists; autocomplete must not keep serving the
             // listing it cached a moment before the creation.
             DirectoryListingCache.Invalidate(folder);
-            if (!_isClosing)
+            if (!_isClosing && _active is { } activeTab)
             {
-                _active?.Browser?.Navigate(ShellObject.FromParsingName(folder));
+                await activeTab.NavigateToAsync(folder);
             }
         }
         catch (InvalidOperationException ex)
@@ -2317,11 +2366,16 @@ public partial class MainWindow : FluentWindow
     {
         if (FocusedTab is not { } tab || tab.Browser is not { } browser) return;
         var paths = new System.Collections.Specialized.StringCollection();
-        foreach (var item in browser.SelectedItems)
+        try
         {
-            if (item is not ShellObject shellItem) continue;
-            var path = shellItem.ParsingName;
-            if (!string.IsNullOrWhiteSpace(path) && Path.IsPathRooted(path)) paths.Add(path);
+            foreach (var path in ShellViewQuery.GetSelectedFileSystemPaths(browser))
+            {
+                paths.Add(path);
+            }
+        }
+        catch (COMException)
+        {
+            return;
         }
         if (paths.Count == 0) return;
 
@@ -2492,64 +2546,28 @@ public partial class MainWindow : FluentWindow
     /// NOTES.md 2026-10-31 的 Selection 性能修复）。
     /// </summary>
     private bool HasAnySelectedShellPath()
-    {
-        if (FocusedTab is not { } tab || tab.Browser is not { } browser) return false;
-        try
-        {
-            foreach (var item in browser.SelectedItems)
-            {
-                if (item is ShellObject shellItem
-                    && Path.IsPathRooted(shellItem.ParsingName))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-        catch (COMException)
-        {
-            // The shell view is between item collections during navigation.
-            return false;
-        }
-    }
+        => CaptureFocusedSelectionSnapshot().HasAnyFileSystemItem;
 
     /// <summary>
     /// 剪切/复制/删除/属性按钮的统一禁用态：没有选中项时点了也只会静默
     /// 无反应，不如直接禁用给用户可见反馈。刷新走导航同步和选择变化的
-    /// 合并回调；导航中途 SelectedItems 会抛 COMException，内部已处理。
+    /// 合并回调；导航中途 COM 查询可能抛 COMException，内部已处理。
     /// 选中项按焦点窗格判定（FocusedTab），双栏下文件操作跟着焦点走。
     /// </summary>
-    private void UpdateFileCommandButtons()
-    {
-        var hasSelection = HasAnySelectedShellPath();
-        CutButton.IsEnabled = hasSelection;
-        CopyButton.IsEnabled = hasSelection;
-        DeleteButton.IsEnabled = hasSelection;
-        // 属性按钮在没有选中项时要保留可用：PropertiesButton_Click 里有一条
-        // \"无选中项则显示当前文件夹属性\" 的兜底分支，只按选中项禁用会把它
-        // 从工具栏彻底切断。
-        PropertiesButton.IsEnabled = hasSelection || FocusedFolderPath() is not null;
-        // 终端按钮只取决于当前目录能否解析，与选中项无关。
-        TerminalButton.IsEnabled = FocusedFolderPath() is not null;
-    }
+    private void UpdateFileCommandButtons() => SyncSelectionButtons();
 
     private List<string> SelectedShellPaths()
     {
-        var result = new List<string>();
-        if (FocusedTab is not { } tab || tab.Browser is not { } browser) return result;
+        if (FocusedTab is not { } tab || tab.Browser is not { } browser) return new List<string>();
         try
         {
-            foreach (var item in browser.SelectedItems)
-            {
-                if (item is not ShellObject shellItem) continue;
-                if (Path.IsPathRooted(shellItem.ParsingName)) result.Add(shellItem.ParsingName);
-            }
+            return ShellViewQuery.GetSelectedFileSystemPaths(browser);
         }
         catch (COMException)
         {
             // The shell view is between item collections during navigation.
+            return new List<string>();
         }
-        return result;
     }
 
     private void RefreshActive()
@@ -2796,10 +2814,10 @@ public partial class MainWindow : FluentWindow
         try
         {
             if (tab.Browser is { } browser
-                && browser.SelectedItems.Count == 1
-                && browser.SelectedItems[0] is ShellObject item)
+                && ShellViewQuery.TryGetSingleSelectedParsingName(browser, out var singleParsing)
+                && !string.IsNullOrWhiteSpace(singleParsing))
             {
-                ShowShellProperties(item.ParsingName);
+                ShowShellProperties(singleParsing);
             }
             else if (FocusedFolderPath() is { } folder)
             {
@@ -2969,16 +2987,7 @@ public partial class MainWindow : FluentWindow
         {
             try
             {
-                var selected = browser.SelectedItems;
-                for (var i = 0; i < selected.Count; i++)
-                {
-                    if (selected[i] is ShellObject item &&
-                        !string.IsNullOrWhiteSpace(item.ParsingName) &&
-                        Path.IsPathRooted(item.ParsingName))
-                    {
-                        selectedPaths.Add(item.ParsingName);
-                    }
-                }
+                selectedPaths.AddRange(ShellViewQuery.GetSelectedFileSystemPaths(browser));
             }
             catch (Exception ex) when (ex is InvalidOperationException or COMException)
             {
@@ -3133,63 +3142,30 @@ public partial class MainWindow : FluentWindow
     /// for the inline item counter without a second enumeration.
     /// </summary>
     private int? UpdateStatusBar()
+        => ApplyStatusBarSnapshot(CaptureFocusedSelectionSnapshot());
+
+    private int? ApplyStatusBarSnapshot(ShellSelectionSnapshot snapshot)
     {
         // 状态栏跟随焦点窗格：双栏下选中摘要显示的是焦点所在那一栏的选中项。
-        if (FocusedTab is not { } tab || tab.Browser is not { } browser)
+        if (snapshot.SelectedCount == 0 || !snapshot.AllFolders)
         {
             HideStatusBar();
             return null;
         }
-        try
+        StatusBarContent.Opacity = 1;
+        StatusBarContent.IsHitTestVisible = true;
+        StatusText.Text = $"已选择 {snapshot.SelectedCount} 个项目";
+        StatusHintText.Text = $"{snapshot.TotalItemCount} 个项目 · 含 {snapshot.SelectedCount} 个文件夹";
+        if (snapshot.SelectedFolderPaths is { Count: > 0 } paths)
         {
-            var selected = browser.SelectedItems;
-            var selectedCount = selected.Count;
-            // The shell status bar already covers the common cases: total item
-            // count, item size and "N selected". Keep FileTabs' bar only when
-            // the selection is entirely folders; that child count is the one
-            // aggregate the native view does not show. Stop at the first
-            // non-folder so Ctrl+A never reads Size (a Shell COM call per
-            // item) or enumerates the folder just to hide the bar again.
-            if (selectedCount == 0)
-            {
-                HideStatusBar();
-                return null;
-            }
-            var selectedFolderPaths = new List<string>();
-            for (var i = 0; i < selectedCount; i++)
-            {
-                if (selected[i] is not ShellFolder folder)
-                {
-                    HideStatusBar();
-                    return null;
-                }
-                var parsing = folder.ParsingName;
-                if (!string.IsNullOrWhiteSpace(parsing) && Path.IsPathRooted(parsing))
-                {
-                    selectedFolderPaths.Add(parsing);
-                }
-            }
-            // Items.Count enumerates every item in the folder; only this
-            // all-folders branch needs it.
-            var totalCount = browser.Items.Count;
-            StatusBarContent.Opacity = 1;
-            StatusBarContent.IsHitTestVisible = true;
-            StatusText.Text = $"已选择 {selectedCount} 个项目";
-            StatusHintText.Text = $"{totalCount} 个项目 · 含 {selectedCount} 个文件夹";
-            BeginFolderSizeSummary(selectedFolderPaths);
-            return totalCount;
+            BeginFolderSizeSummary(paths);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or COMException)
-        {
-            // The shell view is mid-navigation and its item collections are
-            // not readable yet; the next navigation event refreshes the bar.
-            HideStatusBar();
-            return null;
-        }
+        return snapshot.TotalItemCount;
     }
 
     private void HideStatusBar()
     {
+        CancelFolderSizeSummary();
         // 状态栏是常驻占位（高度固定），显隐只切内容的 Opacity，
         // 不触发布局重排——否则文件列表会因选中状态跳动 26px。
         StatusBarContent.Opacity = 0;
@@ -3222,60 +3198,111 @@ public partial class MainWindow : FluentWindow
     // Guard so a completed computation re-enters UpdateStatusBar exactly once
     // per selection change; the token changes whenever the selection does.
     private string _folderSizeRequestKey = string.Empty;
+    private CancellationTokenSource? _folderSizeCts;
+
+    private void CancelFolderSizeSummary()
+    {
+        _folderSizeRequestKey = string.Empty;
+        if (_folderSizeCts is { } cts)
+        {
+            _folderSizeCts = null;
+            cts.Cancel();
+            cts.Dispose();
+        }
+    }
 
     /// <summary>
     /// Show the recursive size of the selected folders in the status bar.
-    /// Cached sizes appear immediately; unknown ones kick off background
-    /// computation and refresh the bar when done. Selection is captured in a
-    /// key so a slow folder cannot overwrite a newer selection's text.
+    /// Cached sizes appear immediately; unknown ones kick off cancellable
+    /// background computation and refresh the bar when done.
     /// </summary>
     private void BeginFolderSizeSummary(List<string> folderPaths)
     {
         if (folderPaths.Count == 0) return;
         var key = string.Join("|", folderPaths);
+        if (_folderSizeRequestKey == key && _folderSizeCts is not null) return;
+
+        CancelFolderSizeSummary();
         _folderSizeRequestKey = key;
 
-        long? total = 0;
-        var pending = false;
+        long total = 0;
+        var anyAccessible = false;
+        List<string>? missing = null;
         foreach (var folder in folderPaths)
         {
             var size = FolderSizeCache.TryGet(folder);
             if (size is null)
             {
-                pending = true;
-                FolderSizeCache.BeginCompute(folder);
-                total = null;
+                missing ??= new List<string>();
+                missing.Add(folder);
             }
-            else if (total is { } acc && size >= 0)
+            else if (size >= 0)
             {
-                total = acc + size;
+                total += size.Value;
+                anyAccessible = true;
             }
         }
 
-        if (total is { } known && known > 0)
+        if (missing is null)
         {
-            StatusText.Text = $"已选择 {folderPaths.Count} 个文件夹 · {FormatByteSize((ulong)known)}";
-        }
-        else if (pending)
-        {
-            StatusText.Text = $"已选择 {folderPaths.Count} 个文件夹 · 计算大小中…";
-            Dispatcher.BeginInvoke(new Action(async () =>
+            if (anyAccessible)
             {
-                // Poll briefly until every folder in this request is cached;
-                // each completion also triggers a direct refresh below.
-                for (var i = 0; i < 100; i++)
+                StatusText.Text = $"已选择 {folderPaths.Count} 个文件夹 · {FormatByteSize((ulong)total)}";
+            }
+            return;
+        }
+
+        StatusText.Text = $"已选择 {folderPaths.Count} 个文件夹 · 计算大小中…";
+        var cts = new CancellationTokenSource();
+        _folderSizeCts = cts;
+        var token = cts.Token;
+
+        _ = ComputeFolderSizesAndRefreshAsync(folderPaths, missing, key, cts, token);
+    }
+
+    private async Task ComputeFolderSizesAndRefreshAsync(
+        List<string> allFolders,
+        List<string> missingFolders,
+        string key,
+        CancellationTokenSource cts,
+        CancellationToken token)
+    {
+        try
+        {
+            var tasks = new Task<long>[missingFolders.Count];
+            for (var i = 0; i < missingFolders.Count; i++)
+            {
+                tasks[i] = FolderSizeCache.GetOrComputeAsync(missingFolders[i], token);
+            }
+            await Task.WhenAll(tasks);
+
+            if (token.IsCancellationRequested || _isClosing || _folderSizeRequestKey != key) return;
+
+            long total = 0;
+            var anyAccessible = false;
+            foreach (var folder in allFolders)
+            {
+                if (FolderSizeCache.TryGet(folder) is { } size && size >= 0)
                 {
-                    await Task.Delay(150);
-                    if (_folderSizeRequestKey != key) return; // selection moved on
-                    if (_isClosing) return;
-                    var allDone = folderPaths.All(f => FolderSizeCache.TryGet(f) is not null);
-                    if (allDone)
-                    {
-                        UpdateStatusBar();
-                        return;
-                    }
+                    total += size;
+                    anyAccessible = true;
                 }
-            }), DispatcherPriority.Background);
+            }
+            StatusText.Text = anyAccessible
+                ? $"已选择 {allFolders.Count} 个文件夹 · {FormatByteSize((ulong)total)}"
+                : $"已选择 {allFolders.Count} 个文件夹";
+        }
+        catch (OperationCanceledException)
+        {
+            // 选中项已切换或窗口关闭。
+        }
+        finally
+        {
+            if (ReferenceEquals(_folderSizeCts, cts))
+            {
+                _folderSizeCts = null;
+            }
+            cts.Dispose();
         }
     }
 
@@ -3700,7 +3727,8 @@ public partial class MainWindow : FluentWindow
     {
         if (_active?.CurrentLocation?.Parent is { } parent)
         {
-            NavigateActive(parent.ParsingName);
+            CloseAddressSuggestions();
+            _active.NavigateToObject(parent);
         }
         FocusActiveShellView();
     }
@@ -4556,15 +4584,29 @@ public partial class MainWindow : FluentWindow
         private static string? TryShellName(string path)
         {
             if (path.Length >= 2 && char.IsLetter(path[0]) && path[1] == ':') return null;
+            return ResolveCachedShellName(path);
+        }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> ShellNameCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static string? ResolveCachedShellName(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (ShellFallbackNames.TryGetValue(path, out var known)) return known;
+        return ShellNameCache.GetOrAdd(path, static p =>
+        {
             try
             {
-                return ShellObject.FromParsingName(path).Name;
+                using var shell = ShellObject.FromParsingName(p);
+                return string.IsNullOrWhiteSpace(shell.Name) ? null : shell.Name;
             }
             catch (Exception)
             {
                 return null;
             }
-        }
+        });
     }
 
     private EverythingClient.SortMode _searchSort = EverythingClient.SortMode.ModifiedDescending;
@@ -4739,6 +4781,44 @@ public partial class MainWindow : FluentWindow
         }
     }
 
+    private static readonly object DriveRootsGate = new();
+    private static string[] _cachedDriveRoots = Array.Empty<string>();
+    private static long _cachedDriveRootsTick;
+
+    private static string[] GetReadyDriveRoots()
+    {
+        var now = Environment.TickCount64;
+        lock (DriveRootsGate)
+        {
+            if (_cachedDriveRoots.Length > 0 && now - _cachedDriveRootsTick < 10_000)
+            {
+                return _cachedDriveRoots;
+            }
+        }
+
+        var roots = new List<string>();
+        try
+        {
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                if (!drive.IsReady) continue;
+                roots.Add(drive.RootDirectory.FullName);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Drive enumeration is optional; keep the rest of the list.
+        }
+
+        var snapshot = roots.ToArray();
+        lock (DriveRootsGate)
+        {
+            _cachedDriveRoots = snapshot;
+            _cachedDriveRootsTick = now;
+        }
+        return snapshot;
+    }
+
     private static List<AddressSuggestion> BuildAddressSuggestions(
         string rawQuery,
         IReadOnlyList<string> recentPaths,
@@ -4777,20 +4857,11 @@ public partial class MainWindow : FluentWindow
             current = parent;
         }
 
-        try
+        foreach (var root in GetReadyDriveRoots())
         {
-            foreach (var drive in DriveInfo.GetDrives())
-            {
-                if (results.Count >= MaxAddressSuggestions) break;
-                if (!drive.IsReady) continue;
-                var root = drive.RootDirectory.FullName;
-                if (!IsAddressPathMatch(root, expandedQuery)) continue;
-                AddSuggestion(results, root);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Drive enumeration is optional; keep the rest of the list.
+            if (results.Count >= MaxAddressSuggestions) break;
+            if (!IsAddressPathMatch(root, expandedQuery)) continue;
+            AddSuggestion(results, root);
         }
 
         if (expandedQuery.Length > 0)
@@ -4910,7 +4981,15 @@ public partial class MainWindow : FluentWindow
         {
             var stopwatch = Stopwatch.StartNew();
             var scanned = 0;
-            foreach (var info in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+            // 直接用 FileSystemEnumerable 避免每项分配 FileInfo / DirectoryInfo 对象。
+            var enumerable = new FileSystemEnumerable<DirectoryListingEntry>(
+                directory,
+                static (ref FileSystemEntry entry) => new DirectoryListingEntry(
+                    entry.ToFullPath(),
+                    entry.FileName.ToString(),
+                    entry.IsDirectory));
+
+            foreach (var item in enumerable)
             {
                 token.ThrowIfCancellationRequested();
                 if (scanned >= MaxAddressDirectoryScan)
@@ -4925,8 +5004,7 @@ public partial class MainWindow : FluentWindow
                     truncated = true;
                     break;
                 }
-                entries.Add(new DirectoryListingEntry(
-                    info.FullName, info.Name, info is DirectoryInfo));
+                entries.Add(item);
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException

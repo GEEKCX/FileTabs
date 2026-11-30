@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Encodings.Web;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Text.Json;
 
 namespace FileTabs;
@@ -189,6 +190,23 @@ public enum TerminalKind
 /// falls back to that copy if the primary is missing or corrupt.
 /// Failures are logged to app.log instead of interrupting the caller.
 /// </summary>
+[JsonSourceGenerationOptions(
+    NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals)]
+[JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(SessionData))]
+[JsonSerializable(typeof(List<Bookmark>))]
+[JsonSerializable(typeof(IEnumerable<Bookmark>))]
+[JsonSerializable(typeof(List<Workspace>))]
+[JsonSerializable(typeof(IEnumerable<Workspace>))]
+[JsonSerializable(typeof(List<FolderTemplate>))]
+[JsonSerializable(typeof(IEnumerable<FolderTemplate>))]
+[JsonSerializable(typeof(RenameHistory))]
+[JsonSerializable(typeof(List<RecentLocation>))]
+[JsonSerializable(typeof(IEnumerable<RecentLocation>))]
+internal sealed partial class AppStorageJsonContext : JsonSerializerContext
+{
+}
+
 public static class AppStorage
 {
     // FILETABS_DATA_DIR lets automated checks run against a scratch profile
@@ -199,12 +217,16 @@ public static class AppStorage
             : Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FileTabs");
 
+    private static readonly IJsonTypeInfoResolver SharedResolver =
+        JsonTypeInfoResolver.Combine(AppStorageJsonContext.Default, new DefaultJsonTypeInfoResolver());
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         // WindowLeft/Top use NaN as the "no saved placement yet" sentinel.
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        TypeInfoResolver = SharedResolver,
     };
 
     // Same shape as JsonOptions without indentation, for files that are
@@ -214,6 +236,7 @@ public static class AppStorage
         WriteIndented = false,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        TypeInfoResolver = SharedResolver,
     };
 
     // UTF-8 without BOM keeps the file compact and diff-friendly.

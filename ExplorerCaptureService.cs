@@ -12,7 +12,8 @@ namespace FileTabs;
 public sealed class ExplorerCaptureService : IDisposable
 {
     private const uint EVENT_OBJECT_SHOW = 0x8002;
-    private const uint WINEVENT_OUTOFCONTEXT = 0;
+    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     private const int OBJID_WINDOW = 0;
     private const string ExplorerWindowClass = "CabinetWClass";
 
@@ -50,7 +51,7 @@ public sealed class ExplorerCaptureService : IDisposable
                 IntPtr.Zero,
                 _winEventProcKeepAlive,
                 idProcess: 0, idThread: 0,
-                dwFlags: WINEVENT_OUTOFCONTEXT);
+                dwFlags: WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
         AppStorage.Log($"{nameof(ExplorerCaptureService)} started, hook={_hook}");
     }
@@ -188,9 +189,9 @@ public sealed class ExplorerCaptureService : IDisposable
     {
         // Top-level windows only; Explorer's children are DirectUIHWND etc.
         if (GetParent(hwnd) != IntPtr.Zero) return false;
-        var sb = new System.Text.StringBuilder(32);
-        _ = GetClassName(hwnd, sb, sb.Capacity);
-        return sb.ToString().Equals(ExplorerWindowClass, StringComparison.OrdinalIgnoreCase);
+        Span<char> buffer = stackalloc char[32];
+        var len = GetClassName(hwnd, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+        return len > 0 && buffer[..len].Equals(ExplorerWindowClass, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -330,7 +331,7 @@ public sealed class ExplorerCaptureService : IDisposable
     private static extern bool UnhookWinEvent(IntPtr hook);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int maxCount);
+    private static extern int GetClassName(IntPtr hwnd, ref char name, int maxCount);
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
