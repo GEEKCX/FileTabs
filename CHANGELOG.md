@@ -7,7 +7,7 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
-## [1.6.0] - 2026-12-02
+## [1.5.3] - 2026-12-02
 
 可配置快捷键：设置页新增「快捷键」区块，全部窗口级快捷键可重新绑定；方向键默认行为调整为与资源管理器一致。
 
