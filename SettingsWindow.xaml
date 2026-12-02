@@ -14,6 +14,44 @@
         FontFamily="{x:Static SystemFonts.MessageFontFamily}"
         FontSize="{x:Static SystemFonts.MessageFontSize}">
     <Window.Resources>
+        <!-- 快捷键捕获按钮：按下即开始监听，Esc 取消，Backspace 清空绑定。 -->
+        <Style x:Key="ShortcutCaptureButton" TargetType="Button">
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="MinWidth" Value="120"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background"
+                                        Value="{DynamicResource ControlFillColorSecondaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="border" Property="BorderBrush"
+                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- 设置页也使用和主窗口一致的 4/8px 节奏，避免每个区块靠猜间距。 -->
         <Style x:Key="SettingsSection" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource FileTabs.SettingsCardBrush}"/>
@@ -242,6 +280,43 @@
 
                 <Border Style="{StaticResource SettingsSection}">
                     <StackPanel>
+                        <TextBlock Text="快捷键" Style="{StaticResource SettingsSectionTitle}"/>
+                        <TextBlock Text="点击按键单元格后直接按下新组合；Esc 取消，Backspace 清除。可选按键：字母 A-Z、F5、左右方向键，需搭配 Ctrl / Alt / Shift。"
+                                   Style="{StaticResource SettingsHint}" Margin="0,6,0,0"/>
+                        <ItemsControl x:Name="ShortcutList" Margin="0,12,0,0"
+                                      AlternationCount="2">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid MinHeight="34">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="160"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding DisplayName}"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                        <Button Grid.Column="1" Style="{StaticResource ShortcutCaptureButton}"
+                                                Content="{Binding Display}"
+                                                Tag="{Binding Action}"
+                                                PreviewKeyDown="ShortcutCapture_PreviewKeyDown"
+                                                GotFocus="ShortcutCapture_GotFocus"
+                                                LostFocus="ShortcutCapture_LostFocus"
+                                                ToolTip="点击后按下新组合键"/>
+                                        <Button Grid.Column="2" Content="重置" Height="28" Padding="10,0"
+                                                Margin="8,0,0,0" Click="ShortcutReset_Click"
+                                                Tag="{Binding Action}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="ShortcutHintText" Style="{StaticResource SettingsHint}"
+                                   Margin="0,8,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingsSection}">
+                    <StackPanel>
                         <TextBlock Text="搜索与拖放" Style="{StaticResource SettingsSectionTitle}"/>
                         <CheckBox x:Name="SearchSortByNameCheckBox"
                                   Content="Everything 搜索结果按文件名排序"
@@ -277,10 +352,16 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <Image Source="pack://application:,,,/icon/FileTabs.ico"
-                               Width="40" Height="40"
+                        <Image Width="40" Height="40"
                                RenderOptions.BitmapScalingMode="HighQuality"
-                               VerticalAlignment="Top" Margin="0,2,14,0"/>
+                               VerticalAlignment="Top" Margin="0,2,14,0">
+                            <Image.Source>
+                                <!-- 直接引用 ICO 时 WPF 会解码 32px 帧再放大，40px
+                                     下明显发虚；PNG 按 80px 解码可覆盖 200% 缩放。 -->
+                                <BitmapImage UriSource="pack://application:,,,/icon/FileTabs-icon-256.png"
+                                             DecodePixelWidth="80"/>
+                            </Image.Source>
+                        </Image>
                         <StackPanel Grid.Column="1">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="FileTabs"

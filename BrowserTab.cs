@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Forms.Integration;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.WindowsAPICodePack.Controls;
 using Microsoft.WindowsAPICodePack.Controls.WindowsForms;
@@ -78,11 +79,10 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public event EventHandler? ItemsPresented;
 
     /// <summary>
-    /// Alt+Left / Alt+Right typed while the native shell view owns the focus.
-    /// The argument is -1 for the previous tab and +1 for the next one; the
-    /// window turns it into an actual tab switch.
+    /// Alt/Ctrl+方向键在原生 shell 视图里有焦点时上报。参数依次是虚拟键码与
+    /// 修饰键位掩码，窗口按可配置映射决定是前进后退还是切换标签。
     /// </summary>
-    public event Action<int>? TabSwitchRequested;
+    public event Action<int, ModifierKeys>? ShortcutRequested;
 
     /// <summary>
     /// A Ctrl shortcut typed while the native shell view owns the focus. The
@@ -1119,14 +1119,31 @@ public sealed class BrowserTab : INotifyPropertyChanged
             return IntPtr.Zero;
         }
 
-        // Alt+Left / Alt+Right arrive as system keys; bit 29 of lParam tells
-        // apart the Alt-held variant from plain arrow keys.
+        // Alt+方向键在 shell 视图里是系统键；bit 29 区分按住 Alt 的变体。
+        // 上报原始虚拟键与修饰键，由窗口按可配置映射决定是前进后退还是切标签。
         if (msg == WmSysKeyDown && (lParam.ToInt64() & (1L << 29)) != 0)
         {
             var vk = wParam.ToInt64();
             if (vk is VkLeft or VkRight)
             {
-                tab.TabSwitchRequested?.Invoke(vk == VkLeft ? -1 : 1);
+                var modifiers = ModifierKeys.Alt;
+                if ((GetKeyState(VkControl) & 0x8000) != 0) modifiers |= ModifierKeys.Control;
+                if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
+                tab.ShortcutRequested?.Invoke((int)vk, modifiers);
+                return IntPtr.Zero;
+            }
+        }
+
+        // Ctrl + 方向键到达 shell 视图时是普通 WM_KEYDOWN（不是系统键）。
+        // 同样转发给窗口，让默认 Ctrl+Left/Right 切标签生效。
+        if (msg == WmKeyDown && (GetKeyState(VkControl) & 0x8000) != 0)
+        {
+            var vk = wParam.ToInt64();
+            if (vk is VkLeft or VkRight)
+            {
+                var modifiers = ModifierKeys.Control;
+                if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
+                tab.ShortcutRequested?.Invoke((int)vk, modifiers);
                 return IntPtr.Zero;
             }
         }

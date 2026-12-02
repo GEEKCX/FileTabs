@@ -74,6 +74,13 @@ public static class TabDropLogic
 
 public partial class MainWindow : FluentWindow
 {
+    /// <summary>窗口级快捷键映射；设置页修改 AppSettings 后由 RefreshShortcuts 同步。</summary>
+    private Dictionary<ShortcutAction, ShortcutBinding> _shortcuts =
+        AppSettings.Current.GetShortcutBindings();
+
+    /// <summary>设置页确定后调用，立即让新绑定生效。</summary>
+    internal void RefreshShortcuts()
+        => _shortcuts = AppSettings.Current.GetShortcutBindings();
     private readonly ExplorerCaptureService _captureService = new();
     private readonly ObservableCollection<BrowserTab> _tabs = new();
     private readonly ObservableCollection<Bookmark> _bookmarks = new();
@@ -510,9 +517,14 @@ public partial class MainWindow : FluentWindow
         // GetKeyState, not Keyboard.Modifiers: this runs before WPF's input
         // system has processed the key, so the WPF state can still be stale.
         var control = (GetKeyState(VkControlKey) & 0x8000) != 0;
-        if (!control) return IntPtr.Zero;
+        var alt = (GetKeyState(VkAltKey) & 0x8000) != 0;
+        if (!control && !alt) return IntPtr.Zero;
         var shift = (GetKeyState(VkShiftKey) & 0x8000) != 0;
-        if (HandleWindowShortcut(ToKey((int)wParam), shift)) handled = true;
+        var modifiers = ModifierKeys.None;
+        if (control) modifiers |= ModifierKeys.Control;
+        if (alt) modifiers |= ModifierKeys.Alt;
+        if (shift) modifiers |= ModifierKeys.Shift;
+        if (DispatchShortcut(modifiers, ToKey((int)wParam), shift)) handled = true;
         return IntPtr.Zero;
     }
 
@@ -759,9 +771,8 @@ public partial class MainWindow : FluentWindow
             if (!ReferenceEquals(_active, tab)) return;
             SyncSelectionButtonsAndStatusBar();
         };
-        // Alt+Left / Alt+Right typed inside the native shell view; the WPF
-        // key path cannot see those because the HwndHost owns the focus.
-        tab.TabSwitchRequested += CycleTabBy;
+        // Alt/Ctrl + 方向键在原生 shell 视图里按可配置映射分发。
+        tab.ShortcutRequested += HandleShellDirectionShortcut;
         // Ctrl shortcuts have the same problem, one step worse: the shell also
         // binds most of the same chords, so BrowserTab reports and swallows.
         tab.ShellShortcutRequested += HandleShellShortcut;
@@ -1141,12 +1152,9 @@ public partial class MainWindow : FluentWindow
             SaveSecondPanePath();
         };
         tab.ShellFocusEntered += (_, _) => OnSecondaryShellFocusEntered();
-        // Alt+Left/Right 作用于副窗格自己的历史，绝不接 CycleTabBy——
-        // 那是切标签，副窗格不在标签体系里。
-        tab.TabSwitchRequested += direction =>
-            _secondary?.NavigateHistory(direction > 0
-                ? NavigationLogDirection.Forward
-                : NavigationLogDirection.Backward);
+        // Alt/Ctrl + 方向键作用于副窗格自己的历史或焦点窗格，由统一映射分发；
+        // 绝不能走 CycleTabBy——副窗格不在标签体系里。
+        tab.ShortcutRequested += HandleShellDirectionShortcut;
         // Ctrl+T/W/F/L… 是窗口级动作，与主窗格共用同一入口。
         tab.ShellShortcutRequested += HandleShellShortcut;
         // 副窗格的选中变化同样要刷状态栏与文件按钮（焦点在副窗格时）。
@@ -3898,42 +3906,82 @@ public partial class MainWindow : FluentWindow
         QueueAddressSuggestions();
     }
 
+    /// <summary>
+    /// 解析一次组合键并调用对应动作。WPF 按键路径、native shell 子类、
+    /// 顶层窗口钩子三处共用这一入口，保证设置页改完后所有焦点位置一致。
+    /// </summary>
+    private bool DispatchShortcut(ModifierKeys modifiers, Key key, bool shift)
+    {
+        var action = ShortcutDescriber.Resolve(_shortcuts, modifiers, key);
+        if (action is null) return false;
+        return action switch
+        {
+            ShortcutAction.NewTab => AddTabAndClaim(AppSettings.Current.NewTabPath),
+            ShortcutAction.CloseTab when _active is not null => CloseTabAndClaim(_active),
+            ShortcutAction.ReopenClosedTab => Claim(ReopenClosedTab),
+            ShortcutAction.History => Claim(ShowHistoryPage),
+            ShortcutAction.Search => Claim(FocusSearchBox),
+            ShortcutAction.AddressBar => Claim(() => ShowBreadcrumb(shouldEdit: true)),
+            ShortcutAction.SaveWorkspace => Claim(() =>
+                SaveWorkspace_Click(this, new RoutedEventArgs())),
+            ShortcutAction.OpenWorkspace => Claim(() =>
+                OpenWorkspace_Click(this, new RoutedEventArgs())),
+            ShortcutAction.Refresh => Claim(RefreshFocused),
+            ShortcutAction.Back => Claim(() => NavigateFocusedHistory(NavigationLogDirection.Backward)),
+            ShortcutAction.Forward => Claim(() => NavigateFocusedHistory(NavigationLogDirection.Forward)),
+            ShortcutAction.PreviousTab => Claim(() => CycleTabBy(-1)),
+            ShortcutAction.NextTab => Claim(() => CycleTabBy(1)),
+            _ => false,
+        };
+
+        bool Claim(Action run) { run(); return true; }
+        bool AddTabAndClaim(string path) { AddTab(path); return true; }
+        bool CloseTabAndClaim(BrowserTab tab) { CloseTab(tab); return true; }
+    }
+
+    private void NavigateFocusedHistory(NavigationLogDirection direction)
+    {
+        var tab = FocusedTab;
+        if (tab is null) return;
+        tab.NavigateHistory(direction);
+        tab.FocusShellView();
+    }
+
+    private bool DispatchShortcut(Key key, bool shift)
+        => DispatchShortcut(shift ? ModifierKeys.Shift : ModifierKeys.Control, key, shift);
+
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        // Alt+Left / Alt+Right hop between tabs. With focus on a WPF control
-        // the key lands here; inside the shell view the BrowserTab subclass
-        // hook reports it through TabSwitchRequested instead.
-        if (Keyboard.Modifiers == ModifierKeys.Alt)
+        // Alt / Ctrl + 方向键由统一映射处理；原生 shell 视图里同样组合会走
+        // BrowserTab 的子类钩子并转发到 DispatchShortcut。
+        var modifiers = e.KeyboardDevice.Modifiers;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.Left or Key.Right
+            && (modifiers.HasFlag(ModifierKeys.Alt) || modifiers.HasFlag(ModifierKeys.Control)))
         {
-            var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key is Key.Left or Key.Right)
+            if (DispatchShortcut(modifiers, key,
+                modifiers.HasFlag(ModifierKeys.Shift)))
             {
-                CycleTabBy(key == Key.Left ? -1 : 1);
                 e.Handled = true;
                 return;
             }
         }
 
-        var shift = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-        if (e.Key == Key.T && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && shift)
-        {
-            ReopenClosedTab();
-            e.Handled = true;
-            return;
-        }
-
-        // 无修饰键的 F5：工具栏 ToolTip 承诺了"刷新 (F5)"，但焦点落在 WPF
-        // 控件（书签栏、工具栏按钮）上时既进不了下面的纯 Ctrl 分支，也到不了
-        // shell 视图，按键直接落空。带修饰键的 F5 不接管，留给系统。
-        if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
+        // 无修饰键的 F5 单独保留：工具栏 ToolTip 承诺了"刷新 (F5)"，但焦点
+        // 落在 WPF 控件上时既进不了 Ctrl 分支，也到不了 shell 视图。只有
+        // 用户没把 Refresh 改绑走时才由这里接住。
+        if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None
+            && ShortcutDescriber.Resolve(_shortcuts, ModifierKeys.Control, Key.F5)
+                == ShortcutAction.Refresh)
         {
             RefreshFocused();
             e.Handled = true;
             return;
         }
 
-        if (Keyboard.Modifiers != ModifierKeys.Control) return;
-        if (HandleWindowShortcut(e.Key, shift))
+        var shift = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
+        if (Keyboard.Modifiers == ModifierKeys.Control
+            && DispatchShortcut(e.Key, shift))
         {
             e.Handled = true;
             return;
@@ -3986,51 +4034,9 @@ public partial class MainWindow : FluentWindow
     [DllImport("user32.dll")]
     private static extern int MapVirtualKey(int virtualKey, int mapType);
 
-    /// <summary>
-    /// The Ctrl shortcuts the window owns. Both the WPF key path and the
-    /// native shell view's subclass route here: with focus inside the shell
-    /// view WM_KEYDOWN never reaches this window, so BrowserTab reports the
-    /// virtual key instead of the WPF Key. Returns whether the key was used.
-    /// </summary>
-    private bool HandleWindowShortcut(Key key, bool shift)
-    {
-        switch (key)
-        {
-            case Key.T when shift:
-                ReopenClosedTab();
-                return true;
-            case Key.T:
-                AddTab(AppSettings.Current.NewTabPath);
-                return true;
-            case Key.W when _active is { } tab:
-                CloseTab(tab);
-                return true;
-            case Key.H:
-                ShowHistoryPage();
-                return true;
-            case Key.F:
-                FocusSearchBox();
-                return true;
-            case Key.L:
-                ShowBreadcrumb(shouldEdit: true);
-                return true;
-            case Key.S:
-                SaveWorkspace_Click(this, new RoutedEventArgs());
-                return true;
-            case Key.O:
-                OpenWorkspace_Click(this, new RoutedEventArgs());
-                return true;
-            case Key.F5:
-            case Key.R:
-                // 刷新作用于焦点窗格：双栏下副窗格持焦点时 Ctrl+R/F5 必须刷
-                // 副窗格。以前写死 _active，用户按了刷新却看到另一半重载。
-                // 单栏时 FocusedTab 恒等于 _active，语义不变。
-                RefreshFocused();
-                return true;
-            default:
-                return false;
-        }
-    }
+    private void HandleShellDirectionShortcut(int virtualKey, ModifierKeys modifiers)
+        => DispatchShortcut(modifiers, ToKey(virtualKey),
+            modifiers.HasFlag(ModifierKeys.Shift));
 
     /// <summary>
     /// Entry point for shortcuts typed inside the native shell view. Only the
@@ -4038,7 +4044,7 @@ public partial class MainWindow : FluentWindow
     /// filtering is needed.
     /// </summary>
     private void HandleShellShortcut(int virtualKey, bool shift)
-        => HandleWindowShortcut(ToKey(virtualKey), shift);
+        => DispatchShortcut(ToKey(virtualKey), shift);
 
     /// <summary>
     /// Maps the virtual keys the shortcuts use onto WPF's Key enum. Only the
@@ -4048,12 +4054,15 @@ public partial class MainWindow : FluentWindow
     private static Key ToKey(int virtualKey) => virtualKey switch
     {
         VkF5 => Key.F5,
+        0x25 => Key.Left,
+        0x27 => Key.Right,
         >= 'A' and <= 'Z' => (Key)((int)Key.A + (virtualKey - 'A')),
         _ => Key.None,
     };
 
     private const int VkF5 = 0x74;
     private const int VkControlKey = 0x11;
+    private const int VkAltKey = 0x12;
     private const int VkShiftKey = 0x10;
 
     [DllImport("user32.dll")]

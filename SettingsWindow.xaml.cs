@@ -1,12 +1,14 @@
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 using Microsoft.WindowsAPICodePack.Shell;
 // WinForms (UseWindowsForms) and WPF both define MessageBox/Application; WPF wins here.
 using MessageBox = System.Windows.MessageBox;
 using Application = System.Windows.Application;
 using Screen = System.Windows.Forms.Screen;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 
 namespace FileTabs;
 
@@ -22,10 +24,15 @@ public partial class SettingsWindow : Window
     /// --silent，等于用户没要求就改了自启行为。
     /// </summary>
     private readonly bool _startWithWindowsOnOpen;
+    private readonly Dictionary<ShortcutAction, ShortcutBinding> _shortcuts;
+    private readonly List<ShortcutRow> _shortcutRows = new();
+    private ShortcutRow? _capturingRow;
 
     public SettingsWindow()
     {
         InitializeComponent();
+        _shortcuts = AppSettings.Current.GetShortcutBindings();
+        RefreshShortcutRows();
         Loaded += (_, _) => FitToWorkArea();
         ThemeCombo.SelectedIndex = AppSettings.Current.Theme switch
         {
@@ -93,6 +100,150 @@ public partial class SettingsWindow : Window
         var maxTop = Math.Max(minTop, bottomRight.Y - ActualHeight - 12);
         Left = Math.Clamp(Left, minLeft, maxLeft);
         Top = Math.Clamp(Top, minTop, maxTop);
+    }
+
+    // ---------- 快捷键设置 ----------
+
+    private void RefreshShortcutRows()
+    {
+        _shortcutRows.Clear();
+        foreach (var action in ShortcutDescriber.DisplayOrder)
+        {
+            _shortcutRows.Add(new ShortcutRow
+            {
+                Action = action,
+                DisplayName = ShortcutDescriber.DisplayName(action),
+                Binding = _shortcuts[action].Clone(),
+            });
+        }
+        ShortcutList.ItemsSource = null;
+        ShortcutList.ItemsSource = _shortcutRows;
+    }
+
+    private void RefreshShortcutRow(ShortcutRow row)
+    {
+        var index = _shortcutRows.IndexOf(row);
+        if (index < 0) return;
+        var binding = _shortcuts[row.Action].Clone();
+        _shortcutRows[index] = new ShortcutRow
+        {
+            Action = row.Action,
+            DisplayName = row.DisplayName,
+            Binding = binding,
+        };
+        ShortcutList.ItemsSource = null;
+        ShortcutList.ItemsSource = _shortcutRows;
+    }
+
+    private void ShowShortcutHint(string message, bool warning = false)
+    {
+        ShortcutHintText.Text = message;
+        ShortcutHintText.Foreground = warning
+            ? System.Windows.Media.Brushes.OrangeRed
+            : System.Windows.Media.Brushes.Gray;
+        ShortcutHintText.Visibility = Visibility.Visible;
+    }
+
+    private void ShortcutCapture_GotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button) return;
+        _capturingRow = _shortcutRows.FirstOrDefault(
+            row => row.Action.Equals(button.Tag));
+        if (_capturingRow is null) return;
+        button.Content = "请按键…";
+        ShowShortcutHint($"正在为“{_capturingRow.DisplayName}”设置快捷键。Esc 取消，Backspace 清除。");
+    }
+
+    private void ShortcutCapture_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_capturingRow is null) return;
+        _capturingRow = null;
+        RefreshShortcutRows();
+        ShortcutHintText.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShortcutCapture_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_capturingRow is null) return;
+
+        var modifiers = e.KeyboardDevice.Modifiers;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (key == Key.Escape)
+        {
+            _capturingRow = null;
+            RefreshShortcutRows();
+            ShortcutHintText.Visibility = Visibility.Collapsed;
+            e.Handled = true;
+            return;
+        }
+
+        if (key == Key.Back)
+        {
+            _shortcuts[_capturingRow.Action] = new ShortcutBinding(ModifierKeys.None, Key.None);
+            var row = _capturingRow;
+            _capturingRow = null;
+            RefreshShortcutRow(row);
+            ShortcutHintText.Visibility = Visibility.Collapsed;
+            e.Handled = true;
+            return;
+        }
+
+        // 单独的方向键需要留给文件列表；只按修饰键不算一次绑定。
+        if (modifiers == ModifierKeys.None || key == Key.None)
+        {
+            ShowShortcutHint("请搭配 Ctrl / Alt / Shift 使用，不能只按一个普通键。", warning: true);
+            e.Handled = true;
+            return;
+        }
+
+        // 只接受能穿透两条按键路径的键：字母 A-Z、F5、左右方向键。
+        // 其他键在原生 shell 视图里会被自己消费，绑定了也不会触发。
+        var supported = key is >= Key.A and <= Key.Z
+            || key is Key.F5 or Key.Left or Key.Right;
+        if (!supported)
+        {
+            ShowShortcutHint("此键在文件列表里不可用，请选择字母 A-Z、F5 或左右方向键。",
+                warning: true);
+            e.Handled = true;
+            return;
+        }
+
+        var conflict = ShortcutDescriber.FindConflict(
+            _shortcuts, _capturingRow.Action, modifiers, key);
+        if (conflict is not null)
+        {
+            ShowShortcutHint(
+                $"该组合已被“{ShortcutDescriber.DisplayName(conflict.Value)}”占用，请换一个。",
+                warning: true);
+            e.Handled = true;
+            return;
+        }
+
+        _shortcuts[_capturingRow.Action] = new ShortcutBinding(modifiers, key);
+        var target = _capturingRow;
+        _capturingRow = null;
+        RefreshShortcutRow(target);
+        ShortcutHintText.Visibility = Visibility.Collapsed;
+        e.Handled = true;
+    }
+
+    private void ShortcutReset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button
+            || button.Tag is not ShortcutAction action) return;
+        RevertFocusedShortcutCapture();
+        _shortcuts[action] = ShortcutDescriber.Defaults[action].Clone();
+        RefreshShortcutRows();
+        ShowShortcutHint(
+            $"“{ShortcutDescriber.DisplayName(action)}”已恢复默认：{ShortcutDescriber.Format(_shortcuts[action])}。");
+    }
+
+    private void RevertFocusedShortcutCapture()
+    {
+        if (_capturingRow is null) return;
+        _capturingRow = null;
+        RefreshShortcutRows();
     }
 
     private void Browse_Click(object sender, RoutedEventArgs e)
@@ -226,6 +377,7 @@ public partial class SettingsWindow : Window
             NativeRedirect.Uninstall();
         }
         AppSettings.Current.RedirectFolders = wantRedirect;
+        AppSettings.Current.SetShortcutBindings(_shortcuts);
         var theme = ThemeCombo.SelectedIndex switch
         {
             0 => AppTheme.Light,
@@ -235,6 +387,7 @@ public partial class SettingsWindow : Window
         AppSettings.Current.Theme = theme.ToString();
         ThemeManager.Apply(theme);
         AppStorage.SaveSettings(AppSettings.Current);
+        (Owner as MainWindow)?.RefreshShortcuts();
         (System.Windows.Application.Current as App)?.DropPoints.ApplySettings();
         DialogResult = true;
         Close();

@@ -45,12 +45,16 @@ Windows 多标签文件管理器——直接承载 **Windows 原生 Explorer 视
 | `Ctrl+T` | 新标签 |
 | `Ctrl+W` | 关闭当前标签 |
 | `Ctrl+Shift+T` | 重开最近关闭的标签 |
+| `Ctrl+Left` / `Ctrl+Right` | 切换到左侧 / 右侧标签页 |
+| `Alt+Left` / `Alt+Right` | 当前标签页后退 / 前进 |
 | `Ctrl+F` | 聚焦 Everything 搜索 |
 | `Ctrl+L` | 编辑地址栏 |
 | `Ctrl+S` | 保存当前标签组为工作区 |
 | `Ctrl+O` | 打开 / 切换工作区 |
 | `Shift+CapsLock` | 唤起拖放中转托盘点（可在设置关闭） |
 | `F5` / `Ctrl+R` | 刷新 |
+
+上表为默认值，全部可在「设置 → 快捷键」中重新绑定。设置页点击对应组合键后直接按下新按键，Esc 取消、Backspace 清除绑定；可选按键为字母 A-Z、F5 和左右方向键，需搭配 Ctrl / Alt / Shift。修改后确定即生效，无需重启。
 
 ## 依赖
 

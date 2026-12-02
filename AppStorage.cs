@@ -107,6 +107,41 @@ public sealed class AppSettings
     /// <summary>Terminal used by the "open in terminal" action.</summary>
     public string Terminal { get; set; } = nameof(TerminalKind.WindowsTerminal);
 
+    /// <summary>
+    /// 可重新绑定的窗口级快捷键。字典键为 ShortcutAction 的字符串形式：
+    /// System.Text.Json 对 Dictionary&lt;enum, T&gt; 的键序列化为枚举名，
+    /// 用字符串键可避免枚举项重命名时旧 settings.json 整体反序列化失败。
+    /// </summary>
+    public Dictionary<string, ShortcutBinding> Shortcuts { get; set; } =
+        ShortcutDescriber.Defaults.ToDictionary(
+            pair => pair.Key.ToString(),
+            pair => pair.Value.Clone());
+
+    /// <summary>返回按键动作映射，缺失项自动回退默认值。</summary>
+    public Dictionary<ShortcutAction, ShortcutBinding> GetShortcutBindings()
+    {
+        Dictionary<ShortcutAction, ShortcutBinding>? parsed = null;
+        if (Shortcuts is not null)
+        {
+            parsed = new Dictionary<ShortcutAction, ShortcutBinding>();
+            foreach (var (name, binding) in Shortcuts)
+            {
+                if (Enum.TryParse<ShortcutAction>(name, ignoreCase: true, out var action))
+                {
+                    parsed[action] = binding;
+                }
+            }
+        }
+        return ShortcutDescriber.Normalize(parsed);
+    }
+
+    public void SetShortcutBindings(IDictionary<ShortcutAction, ShortcutBinding> bindings)
+    {
+        Shortcuts = bindings.ToDictionary(
+            pair => pair.Key.ToString(),
+            pair => pair.Value.Clone());
+    }
+
     // ---------- 双栏视图 ----------
 
     /// <summary>双栏视图开关：true 时启动即恢复副窗格。</summary>

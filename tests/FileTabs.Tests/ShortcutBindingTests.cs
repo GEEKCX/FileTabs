@@ -1,0 +1,116 @@
+using System.Windows.Input;
+using FileTabs;
+
+namespace FileTabs.Tests;
+
+public class ShortcutBindingTests
+{
+    private static void AssertBinding(ShortcutBinding actual, ModifierKeys modifiers, Key key)
+    {
+        Assert.Equal(modifiers, actual.Modifiers);
+        Assert.Equal(key, actual.WpfKey);
+    }
+
+    [Fact]
+    public void Defaults_UseExpectedArrowBindings()
+    {
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.Back], ModifierKeys.Alt, Key.Left);
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.Forward], ModifierKeys.Alt, Key.Right);
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.PreviousTab], ModifierKeys.Control, Key.Left);
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.NextTab], ModifierKeys.Control, Key.Right);
+    }
+
+    [Fact]
+    public void Format_ProducesReadableText()
+    {
+        Assert.Equal("Ctrl+Shift+T",
+            ShortcutDescriber.Format(new ShortcutBinding(
+                ModifierKeys.Control | ModifierKeys.Shift, Key.T)));
+        Assert.Equal("Alt+Left",
+            ShortcutDescriber.Format(new ShortcutBinding(ModifierKeys.Alt, Key.Left)));
+        Assert.Equal("未设置", ShortcutDescriber.Format(new ShortcutBinding()));
+    }
+
+    [Fact]
+    public void Resolve_FindsActionByModifiersAndKey()
+    {
+        var bindings = ShortcutDescriber.Normalize(null);
+        Assert.Equal(ShortcutAction.Back,
+            ShortcutDescriber.Resolve(bindings, ModifierKeys.Alt, Key.Left));
+        Assert.Equal(ShortcutAction.NextTab,
+            ShortcutDescriber.Resolve(bindings, ModifierKeys.Control, Key.Right));
+        Assert.Equal(ShortcutAction.ReopenClosedTab,
+            ShortcutDescriber.Resolve(bindings, ModifierKeys.Control | ModifierKeys.Shift, Key.T));
+    }
+
+    [Fact]
+    public void Resolve_IgnoresBareKeys()
+    {
+        var bindings = ShortcutDescriber.Normalize(null);
+        Assert.Null(ShortcutDescriber.Resolve(bindings, ModifierKeys.None, Key.Left));
+        Assert.Null(ShortcutDescriber.Resolve(bindings, ModifierKeys.None, Key.T));
+    }
+
+    [Fact]
+    public void FindConflict_DetectsDuplicateBinding()
+    {
+        var bindings = ShortcutDescriber.Normalize(null);
+        Assert.Equal(ShortcutAction.Back,
+            ShortcutDescriber.FindConflict(bindings, ShortcutAction.PreviousTab,
+                ModifierKeys.Alt, Key.Left));
+        Assert.Null(ShortcutDescriber.FindConflict(bindings, ShortcutAction.NewTab,
+            ModifierKeys.Control | ModifierKeys.Alt, Key.T));
+    }
+
+    [Fact]
+    public void Normalize_FillsMissingAndInvalidBindings()
+    {
+        var stored = new Dictionary<ShortcutAction, ShortcutBinding>
+        {
+            [ShortcutAction.NewTab] = new(ModifierKeys.Control, Key.N),
+            [ShortcutAction.Back] = new ShortcutBinding(),
+        };
+        var normalized = ShortcutDescriber.Normalize(stored);
+        Assert.Equal(Key.N, normalized[ShortcutAction.NewTab].WpfKey);
+        Assert.Equal(Key.Left, normalized[ShortcutAction.Back].WpfKey);
+        Assert.Equal(ModifierKeys.Alt, normalized[ShortcutAction.Back].Modifiers);
+        Assert.Equal(ShortcutDescriber.Defaults.Count, normalized.Count);
+    }
+
+    [Fact]
+    public void ShortcutBinding_RoundTripsKeyName()
+    {
+        var binding = new ShortcutBinding(ModifierKeys.Control, Key.F5);
+        var copy = binding.Clone();
+        Assert.Equal(Key.F5, copy.WpfKey);
+        Assert.Equal("F5", copy.Key);
+        Assert.Equal(ModifierKeys.Control, copy.Modifiers);
+    }
+
+    [Fact]
+    public void AppSettings_RebindsAndFallsBackToDefaults()
+    {
+        var settings = new AppSettings();
+        var bindings = settings.GetShortcutBindings();
+        Assert.Equal(Key.Left, bindings[ShortcutAction.Back].WpfKey);
+
+        bindings[ShortcutAction.Back] = new ShortcutBinding(ModifierKeys.Control, Key.B);
+        settings.SetShortcutBindings(bindings);
+        Assert.Equal(Key.B, settings.GetShortcutBindings()[ShortcutAction.Back].WpfKey);
+
+        settings.Shortcuts!.Remove(ShortcutAction.Back.ToString());
+        Assert.Equal(Key.Left, settings.GetShortcutBindings()[ShortcutAction.Back].WpfKey);
+    }
+
+    [Fact]
+    public void ShortcutRow_DisplayFollowsCurrentBinding()
+    {
+        var row = new ShortcutRow
+        {
+            Action = ShortcutAction.NextTab,
+            DisplayName = ShortcutDescriber.DisplayName(ShortcutAction.NextTab),
+            Binding = new ShortcutBinding(ModifierKeys.Control, Key.Right),
+        };
+        Assert.Equal("Ctrl+Right", row.Display);
+    }
+}
