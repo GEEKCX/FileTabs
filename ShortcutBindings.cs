@@ -28,6 +28,9 @@ public enum ShortcutAction
     Forward,
     PreviousTab,
     NextTab,
+    CopyToOtherPane,
+    MoveToOtherPane,
+    QuickLook,
 }
 
 /// <summary>可序列化的组合键：修饰键位掩码 + WPF Key 名。无 WPF 依赖的部分由 ShortcutDescriber 处理。</summary>
@@ -78,6 +81,9 @@ public static class ShortcutDescriber
             [ShortcutAction.Forward] = new(ModifierKeys.Alt, Key.Right),
             [ShortcutAction.PreviousTab] = new(ModifierKeys.Control, Key.Left),
             [ShortcutAction.NextTab] = new(ModifierKeys.Control, Key.Right),
+            [ShortcutAction.CopyToOtherPane] = new(ModifierKeys.Control | ModifierKeys.Shift, Key.C),
+            [ShortcutAction.MoveToOtherPane] = new(ModifierKeys.Control | ModifierKeys.Shift, Key.M),
+            [ShortcutAction.QuickLook] = new(ModifierKeys.Control, Key.Q),
         };
 
     /// <summary>展示顺序，设置页按此排列。</summary>
@@ -90,6 +96,9 @@ public static class ShortcutDescriber
         ShortcutAction.NextTab,
         ShortcutAction.Back,
         ShortcutAction.Forward,
+        ShortcutAction.CopyToOtherPane,
+        ShortcutAction.MoveToOtherPane,
+        ShortcutAction.QuickLook,
         ShortcutAction.History,
         ShortcutAction.Search,
         ShortcutAction.AddressBar,
@@ -114,6 +123,9 @@ public static class ShortcutDescriber
         ShortcutAction.Forward => "当前标签页前进",
         ShortcutAction.PreviousTab => "切换到左侧标签页",
         ShortcutAction.NextTab => "切换到右侧标签页",
+        ShortcutAction.CopyToOtherPane => "复制选中项到另一窗格",
+        ShortcutAction.MoveToOtherPane => "移动选中项到另一窗格",
+        ShortcutAction.QuickLook => "快速预览选中项",
         _ => action.ToString(),
     };
 

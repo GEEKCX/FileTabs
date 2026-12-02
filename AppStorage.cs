@@ -45,6 +45,17 @@ public sealed class RecentLocation
     public DateTime VisitedAt { get; set; }
 }
 
+/// <summary>
+/// 按文件夹记住的视图选择。Tag 与视图菜单的 MenuItem.Tag 同一套字符串
+/// （Details / List / LargeIcon…），避免把 shell 枚举写进 settings.json。
+/// </summary>
+public sealed class FolderViewEntry
+{
+    public string Path { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public DateTime UpdatedAt { get; set; }
+}
+
 /// <summary>一次批量重命名中成功执行的一项，用于撤销。</summary>
 public sealed class RenameHistoryItem
 {
@@ -87,6 +98,12 @@ public sealed class AppSettings
     public bool ShowPreviewPane { get; set; }
 
     public bool ShowDetailsPane { get; set; } = true;
+
+    /// <summary>
+    /// 按文件夹记住的视图模式，最多 500 条（新的在前）。没有记录的文件夹
+    /// 交回 shell 自己的文件夹模板，不强行套用上一次的选择。
+    /// </summary>
+    public List<FolderViewEntry> FolderViews { get; set; } = new();
 
     /// <summary>Turn on the Explorer takeover (phase 1: window hook only).</summary>
     public bool CaptureExplorer { get; set; }

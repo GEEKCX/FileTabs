@@ -21,6 +21,17 @@ public class ShortcutBindingTests
     }
 
     [Fact]
+    public void Defaults_IncludeDualPaneAndQuickLook()
+    {
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.CopyToOtherPane],
+            ModifierKeys.Control | ModifierKeys.Shift, Key.C);
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.MoveToOtherPane],
+            ModifierKeys.Control | ModifierKeys.Shift, Key.M);
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.QuickLook],
+            ModifierKeys.Control, Key.Q);
+    }
+
+    [Fact]
     public void Format_ProducesReadableText()
     {
         Assert.Equal("Ctrl+Shift+T",

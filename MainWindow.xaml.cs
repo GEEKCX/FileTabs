@@ -747,6 +747,7 @@ public partial class MainWindow : FluentWindow
     private BrowserTab CreateTab(string path, string? title = null)
     {
         var tab = new BrowserTab(path, title);
+        tab.SetShortcutResolver(IsShellWindowShortcut);
         tab.NavigationCompleted += (_, _) =>
         {
             if (ReferenceEquals(_active, tab))
@@ -758,10 +759,12 @@ public partial class MainWindow : FluentWindow
                 HideTabLoadingOverlay(tab);
                 RecordRecentLocation(tab.CurrentLocation);
             }
+            ApplySavedFolderView(tab);
             StartupTiming.Mark($"navigation-complete {tab.CurrentPath}");
             StartupTiming.Flush();
             MarkSessionDirty();
         };
+        tab.ViewModeChanged += (mode, size) => RememberFolderView(tab, mode, size);
         tab.NavigationStateChanged += (_, _) =>
         {
             if (ReferenceEquals(_active, tab)) SyncNavigationBar();
@@ -1143,14 +1146,17 @@ public partial class MainWindow : FluentWindow
     {
         if (_secondary is not null) return;
         var tab = new BrowserTab(AppSettings.Current.SecondPanePath);
+        tab.SetShortcutResolver(IsShellWindowShortcut);
         _secondary = tab;
         tab.NavigationStateChanged += (_, _) => SyncSecondaryNavigationBar();
         tab.NavigationCompleted += (_, _) =>
         {
+            ApplySavedFolderView(tab);
             SyncSecondaryNavigationBar();
             // 副窗格位置只在导航真正落地后记录，恢复时才不会拿半途路径。
             SaveSecondPanePath();
         };
+        tab.ViewModeChanged += (mode, size) => RememberFolderView(tab, mode, size);
         tab.ShellFocusEntered += (_, _) => OnSecondaryShellFocusEntered();
         // Alt/Ctrl + 方向键作用于副窗格自己的历史或焦点窗格，由统一映射分发；
         // 绝不能走 CycleTabBy——副窗格不在标签体系里。
@@ -2086,7 +2092,19 @@ public partial class MainWindow : FluentWindow
             // one, so the last navigation still lands before the process exits.
             FlushRecentLocations();
         }
+        FlushFolderViewSave();
         SaveCurrentSession(synchronous: true);
+    }
+
+    /// <summary>
+    /// 退出/崩溃前把 600ms 防抖里挂着的最后一次视图变更落盘。否则切完视图
+    /// 立刻关窗口时，这次选择永远写不进 settings.json。
+    /// </summary>
+    private void FlushFolderViewSave()
+    {
+        if (_folderViewSaveTimer is not { IsEnabled: true }) return;
+        _folderViewSaveTimer.Stop();
+        AppStorage.SaveSettings(AppSettings.Current);
     }
 
     /// <summary>
@@ -2681,6 +2699,73 @@ public partial class MainWindow : FluentWindow
         UpdateFileCommandButtons();
     }
 
+    /// <summary>
+    /// 双栏互拷：把焦点窗格选中的文件系统项复制/移动到另一窗格的当前目录。
+    /// 只处理真实文件系统路径；虚拟位置（此电脑、控制面板）没有可写目标。
+    /// </summary>
+    private void TransferFocusedSelectionToOtherPane(bool move)
+    {
+        if (_secondary is not { } secondary || FocusedTab is not { } source) return;
+        var target = ReferenceEquals(source, secondary) ? _active : secondary;
+        if (target is null) return;
+        var destination = FolderPathOf(target);
+        if (destination is null) return;
+
+        // 已经在目标目录里的项不参与：复制会多出"副本"，移动是空操作。
+        var sources = PaneTransferLogic.SourcesOutside(destination, SelectedShellPaths());
+        if (sources.Count == 0) return;
+
+        RunShellOperation(
+            () =>
+            {
+                if (move) ShellFileOperations.Move(sources, destination);
+                else ShellFileOperations.Copy(sources, destination);
+            },
+            move ? "移动到另一窗格失败" : "复制到另一窗格失败");
+
+        RefreshTab(target, target.CurrentLocation);
+        if (move) RefreshFocused();
+        FocusFocusedShellView();
+    }
+
+    private void QuickLookMenuItem_Click(object sender, RoutedEventArgs e)
+        => ShowQuickLookForFocusedSelection();
+
+    private void CopyToOtherPaneMenuItem_Click(object sender, RoutedEventArgs e)
+        => TransferFocusedSelectionToOtherPane(move: false);
+
+    private void MoveToOtherPaneMenuItem_Click(object sender, RoutedEventArgs e)
+        => TransferFocusedSelectionToOtherPane(move: true);
+
+    private QuickLookWindow? _quickLookWindow;
+
+    /// <summary>
+    /// 快速预览只处理单选的真实文件系统项；多选或虚拟项直接不响应，
+    /// 避免预览了一个用户没预期的对象。
+    /// </summary>
+    private void ShowQuickLookForFocusedSelection()
+    {
+        var paths = SelectedShellPaths();
+        if (paths.Count != 1) return;
+
+        if (_quickLookWindow is { IsVisible: true })
+        {
+            _quickLookWindow.Close();
+            return;
+        }
+
+        var window = new QuickLookWindow(paths[0]) { Owner = this };
+        _quickLookWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_quickLookWindow, window)) _quickLookWindow = null;
+            // 主窗口正在关闭时，shell 视图可能已经 Dispose；此时不要再归还焦点。
+            if (!_isClosing) FocusFocusedShellView();
+        };
+        window.Show();
+        window.Activate();
+    }
+
     // ---------- 跨标签页拖放 ----------
 
     // 标签项左右各 8px 是负边距造型的重叠/留白区（见标签模板 TabRoot 的
@@ -3190,6 +3275,66 @@ public partial class MainWindow : FluentWindow
                 "Content" => current == ExplorerBrowserViewMode.Content,
                 _ => false,
             };
+        }
+    }
+
+    // ---------- 按文件夹记住视图 ----------
+
+    private bool _applyingFolderView;
+    private DispatcherTimer? _folderViewSaveTimer;
+
+    private void RememberFolderView(BrowserTab tab, ExplorerBrowserViewMode mode, int? thumbnailSize)
+    {
+        if (_applyingFolderView) return;
+        var path = tab.CurrentPath;
+        if (string.IsNullOrWhiteSpace(path) || path.StartsWith("::", StringComparison.Ordinal)) return;
+        var tag = FolderViewMemory.TagFor(mode, thumbnailSize);
+        if (tag is null) return;
+
+        FolderViewMemory.Upsert(
+            AppSettings.Current.FolderViews, path, tag, DateTime.Now);
+        ScheduleFolderViewSave();
+    }
+
+    private void ScheduleFolderViewSave()
+    {
+        _folderViewSaveTimer ??= CreateFolderViewSaveTimer();
+        _folderViewSaveTimer.Stop();
+        _folderViewSaveTimer.Start();
+    }
+
+    private DispatcherTimer CreateFolderViewSaveTimer()
+    {
+        // Ctrl+滚轮会连续切视图，逐次写 settings.json 是浪费；600ms 合并成一次。
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            AppStorage.SaveSettings(AppSettings.Current);
+        };
+        return timer;
+    }
+
+    private void ApplySavedFolderView(BrowserTab tab)
+    {
+        _applyingFolderView = true;
+        try
+        {
+            var path = tab.CurrentPath;
+            var entry = AppSettings.Current.FolderViews.FirstOrDefault(item =>
+                string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (entry is null || FolderViewMemory.ModeFor(entry.Tag) is not { } mode)
+            {
+                // 没有记忆就让 shell 用自己的文件夹模板，别把上一个文件夹的
+                // 视图强制搬过来。
+                tab.ClearForcedViewMode();
+                return;
+            }
+            tab.SetViewMode(mode, FolderViewMemory.ThumbnailSizeFor(entry.Tag));
+        }
+        finally
+        {
+            _applyingFolderView = false;
         }
     }
 
@@ -3931,6 +4076,9 @@ public partial class MainWindow : FluentWindow
             ShortcutAction.Forward => Claim(() => NavigateFocusedHistory(NavigationLogDirection.Forward)),
             ShortcutAction.PreviousTab => Claim(() => CycleTabBy(-1)),
             ShortcutAction.NextTab => Claim(() => CycleTabBy(1)),
+            ShortcutAction.CopyToOtherPane => Claim(() => TransferFocusedSelectionToOtherPane(move: false)),
+            ShortcutAction.MoveToOtherPane => Claim(() => TransferFocusedSelectionToOtherPane(move: true)),
+            ShortcutAction.QuickLook => Claim(ShowQuickLookForFocusedSelection),
             _ => false,
         };
 
@@ -3947,8 +4095,13 @@ public partial class MainWindow : FluentWindow
         tab.FocusShellView();
     }
 
+    // shell 子类只上报"是否按住 Shift"，Ctrl 一定按着才进来；这里必须
+    // 还原成 Ctrl(+Shift)，否则 Ctrl+Shift+T 这类组合在 shell 焦点下解析不到。
     private bool DispatchShortcut(Key key, bool shift)
-        => DispatchShortcut(shift ? ModifierKeys.Shift : ModifierKeys.Control, key, shift);
+        => DispatchShortcut(
+            ModifierKeys.Control | (shift ? ModifierKeys.Shift : ModifierKeys.None),
+            key,
+            shift);
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -3980,7 +4133,7 @@ public partial class MainWindow : FluentWindow
         }
 
         var shift = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-        if (Keyboard.Modifiers == ModifierKeys.Control
+        if (ShellShortcutRouting.IsRoutableToWindow((int)Keyboard.Modifiers)
             && DispatchShortcut(e.Key, shift))
         {
             e.Handled = true;
@@ -4045,6 +4198,14 @@ public partial class MainWindow : FluentWindow
     /// </summary>
     private void HandleShellShortcut(int virtualKey, bool shift)
         => DispatchShortcut(ToKey(virtualKey), shift);
+
+    /// <summary>
+    /// 注入给 BrowserTab 的 shell 子类钩子：按当前绑定表判断按键是否属于窗口快捷键。
+    /// 这样设置页改绑到默认白名单之外的键（例如 Ctrl+X）也能在原生 shell 视图
+    /// 持焦点时触发；裸 Ctrl+C/V/X/A/Z 由 ShellShortcutRouting 硬性排除。
+    /// </summary>
+    private bool IsShellWindowShortcut(int virtualKey, bool shift)
+        => ShellShortcutRouting.HasBindingFor(_shortcuts, virtualKey, shift);
 
     /// <summary>
     /// Maps the virtual keys the shortcuts use onto WPF's Key enum. Only the

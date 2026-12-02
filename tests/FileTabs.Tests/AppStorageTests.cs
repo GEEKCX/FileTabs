@@ -1,4 +1,5 @@
 using System.IO;
+using System.Windows.Input;
 using FileTabs;
 
 namespace FileTabs.Tests;
@@ -301,6 +302,31 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
     }
 
     [Fact]
+    public void ReboundShortcut_LoadsFromSettingsAndRoutesFromShell()
+    {
+        ClearDataDirectory();
+
+        // 用户把 QuickLook 从 Ctrl+Q 改绑到 Ctrl+P，写入 settings.json。
+        var file = Path.Combine(AppStorage.DataDirectory, "settings.json");
+        File.WriteAllText(file, """
+            {
+              "Shortcuts": {
+                "QuickLook": { "Modifiers": 2, "Key": "P" }
+              }
+            }
+            """);
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        var bindings = loaded.GetShortcutBindings();
+
+        // 改绑值确实被加载，且能在 shell 视图里被识别为窗口快捷键。
+        Assert.Equal(Key.P, bindings[ShortcutAction.QuickLook].WpfKey);
+        Assert.True(ShellShortcutRouting.HasBindingFor(bindings, 'P', shift: false));
+        // 原来的默认键不再命中。
+        Assert.False(ShellShortcutRouting.HasBindingFor(bindings, 'Q', shift: false));
+    }
+
+    [Fact]
     public void SecondPaneSettingsMissingFieldsFallBackToDefaults()
     {
         ClearDataDirectory();
@@ -314,5 +340,27 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
         Assert.False(loaded.ShowSecondPane);
         Assert.Equal(BrowserTab.ThisPc, loaded.SecondPanePath);
         Assert.Equal(0.5, loaded.SecondPaneWidthRatio, 9);
+    }
+
+    [Fact]
+    public void CorruptSettingsWithFolderViewsIsRestoredFromBackup()
+    {
+        ClearDataDirectory();
+        var file = Path.Combine(AppStorage.DataDirectory, "settings.json");
+
+        // 用应用的保存路径写入一份含 FolderViews 的合法配置，再复制成 .bak。
+        AppStorage.SaveSettings(new AppSettings
+        {
+            FolderViews = new List<FolderViewEntry>
+            {
+                new() { Path = @"C:\work", Tag = "Details", UpdatedAt = DateTime.Now },
+            },
+        });
+        File.Copy(file, file + ".bak");
+        File.WriteAllText(file, "{ broken json");
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.Single(loaded.FolderViews);
+        Assert.Equal(@"C:\work", loaded.FolderViews[0].Path);
     }
 }

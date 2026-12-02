@@ -7,6 +7,19 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.5.4] - 2026-12-02
+
+### Added
+
+- **快速预览（`Ctrl+Q`）**：选中单个图片或文本文件后打开浮层预览，支持 PNG/JPG/GIF/BMP/WEBP/TIFF 与常见纯文本 / 代码扩展名；大图限制解码宽度，UTF-16 文本按 BOM 解码。
+- **双栏互拷**：`Ctrl+Shift+C` / `Ctrl+Shift+M` 把焦点窗格选中项复制 / 移动到另一窗格当前目录；「更多操作」菜单同步提供入口。
+- **按文件夹记住视图**：每个文件夹单独记住详细信息 / 列表 / 图标等视图选择，最多 500 条，写入 `settings.json` 的 `FolderViews`；没有记录的文件夹交回 shell 自己的模板。
+
+### Changed
+
+- 原生 shell 视图的快捷键子类化现在区分 Shift：`Ctrl+Shift+C/M` 被窗口接管，普通 `Ctrl+C` 仍完整交给 shell。
+- 修复 shell 焦点下 `Ctrl+Shift+T` 等组合解析成 `Shift+...` 的问题，现在按 `Ctrl+Shift` 正确匹配。
+
 ## [1.5.3] - 2026-12-02
 
 可配置快捷键：设置页新增「快捷键」区块，全部窗口级快捷键可重新绑定；方向键默认行为调整为与资源管理器一致。

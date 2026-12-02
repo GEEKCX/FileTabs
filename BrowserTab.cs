@@ -93,6 +93,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
     /// </summary>
     public event Action<int, bool>? ShellShortcutRequested;
 
+    /// <summary>
+    /// 视图模式被显式设置时上报（菜单、Ctrl+滚轮、按文件夹恢复都走这里）。
+    /// MainWindow 用它把「这个文件夹用哪种视图」写进 settings，实现按文件夹记忆。
+    /// </summary>
+    public event Action<ExplorerBrowserViewMode, int?>? ViewModeChanged;
+
     // ExplorerBrowser throws when ViewMode is assigned before the shell view
     // exists; remember the request and push it once the handle is created.
     private ExplorerBrowserViewMode _requestedViewMode = ExplorerBrowserViewMode.Auto;
@@ -963,11 +969,24 @@ public sealed class BrowserTab : INotifyPropertyChanged
     {
         _requestedViewMode = mode;
         _requestedThumbnailSize = thumbnailSize;
-        if (Browser is not { IsHandleCreated: true }) return;
-        ApplyViewMode();
-        // 切视图模式会让 DirectUI 重建子窗口，新窗口同样需要补上子类化，
-        // 否则 Ctrl+滚轮 / Alt+Left 在新窗口上会漏。
-        InstallShellSubclassTree();
+        if (Browser is { IsHandleCreated: true })
+        {
+            ApplyViewMode();
+            // 切视图模式会让 DirectUI 重建子窗口，新窗口同样需要补上子类化，
+            // 否则 Ctrl+滚轮 / Alt+Left 在新窗口上会漏。
+            InstallShellSubclassTree();
+        }
+        ViewModeChanged?.Invoke(mode, thumbnailSize);
+    }
+
+    /// <summary>
+    /// 没有该文件夹的记忆时清掉强制模式，让 shell 用它自己的文件夹模板。
+    /// 否则用户在某处选过一次视图后，之后每个文件夹都会被强制成同一模式。
+    /// </summary>
+    public void ClearForcedViewMode()
+    {
+        _requestedViewMode = ExplorerBrowserViewMode.Auto;
+        _requestedThumbnailSize = null;
     }
 
     private void ApplyViewMode()
@@ -1012,8 +1031,17 @@ public sealed class BrowserTab : INotifyPropertyChanged
     // close window), so the subclass swallows the key and lets the window act
     // instead. Everything else -- Ctrl+A/C/V/X/Z, Ctrl+Shift+N -- must reach
     // the shell untouched or file operations break.
-    private static bool IsWindowShortcut(int vk)
-        => vk is 'T' or 'W' or 'H' or 'F' or 'L' or 'S' or 'O' or 'R' or VkF5;
+    /// <summary>
+    /// 由 MainWindow 注入：查当前绑定表判断 shell 视图里的按键是否属于窗口快捷键。
+    /// 未注入时用默认白名单（BrowserTab 单独构造 / 单测场景）。
+    /// </summary>
+    private Func<int, bool, bool>? _isWindowShortcut;
+
+    public void SetShortcutResolver(Func<int, bool, bool> resolver)
+        => _isWindowShortcut = resolver;
+
+    private static bool DefaultWindowShortcut(int vk, bool shift)
+        => ShellShortcutRouting.IsWindowShortcut(vk, shift);
 
     // Keyboard and wheel messages go to the deepest shell window, not to the
     // ExplorerBrowser HWND itself, so every descendant needs the subclass.
@@ -1155,9 +1183,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (msg == WmKeyDown && (GetKeyState(VkControl) & 0x8000) != 0)
         {
             var vk = (int)wParam.ToInt64();
-            if (IsWindowShortcut(vk))
+            var shift = (GetKeyState(VkShift) & 0x8000) != 0;
+            if ((tab._isWindowShortcut ?? DefaultWindowShortcut)(vk, shift))
             {
-                var shift = (GetKeyState(VkShift) & 0x8000) != 0;
                 tab.ShellShortcutRequested?.Invoke(vk, shift);
                 return IntPtr.Zero;
             }

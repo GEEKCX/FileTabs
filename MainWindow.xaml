@@ -490,6 +490,20 @@
                                           Header="在终端打开"
                                           Click="OpenTerminal_Click"
                                           Padding="10,4" MinWidth="180"/>
+                                <Separator/>
+                                <MenuItem Header="快速预览"
+                                          InputGestureText="Ctrl+Q"
+                                          Click="QuickLookMenuItem_Click"
+                                          Padding="10,4" MinWidth="180"/>
+                                <MenuItem Header="复制到另一窗格"
+                                          InputGestureText="Ctrl+Shift+C"
+                                          Click="CopyToOtherPaneMenuItem_Click"
+                                          Padding="10,4" MinWidth="180"/>
+                                <MenuItem Header="移动到另一窗格"
+                                          InputGestureText="Ctrl+Shift+M"
+                                          Click="MoveToOtherPaneMenuItem_Click"
+                                          Padding="10,4" MinWidth="180"/>
+                                <Separator/>
                                 <MenuItem Header="设置" Click="Settings_Click"
                                           Padding="10,4" MinWidth="180"/>
                             </ContextMenu>
