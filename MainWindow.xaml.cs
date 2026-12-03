@@ -123,6 +123,17 @@ public partial class MainWindow : FluentWindow
     private bool _addressSuggestionChosen;
     private bool _isAddressEditing;
     private bool _isApplyingAppearanceSettings;
+    // 命令面板是非模态窗口：同一时间只留一个，重新打开时只是激活。
+    private CommandPaletteWindow? _commandPalette;
+    // 双栏联动的"预期导航"槽：联动发起导航前记下目标路径，那一侧的
+    // NavigationCompleted 消费它并跳过反向同步，两个窗格因此不会互相弹回。
+    private string? _expectedPrimarySyncPath;
+    private string? _expectedSecondarySyncPath;
+    // 副窗格从 SecondPanePath 建出来后的第一趟导航是恢复，不是用户切换。
+    private bool _secondaryInitialNavigationDone;
+    private readonly DispatcherTimer _syncHintTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    // 隐藏到托盘 60 秒后清缓存/GC/修剪工作集；重新显示立即取消。
+    private readonly IdleMemoryTrimmer _idleMemoryTrimmer;
     private readonly DispatcherTimer _breadcrumbNavTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     // History is rewritten on every navigation; throttle it so the UI thread
     // does not serialize the whole list for each folder change.
@@ -194,10 +205,18 @@ public partial class MainWindow : FluentWindow
         _historySaveTimer.Tick += (_, _) => FlushRecentLocations();
         _tabLoadingWatchdog.Tick += (_, _) => HandleTabLoadingTimeout();
         _sizeMoveWatchdog.Tick += (_, _) => HandleSizeMoveWatchdog();
+        _syncHintTimer.Tick += (_, _) =>
+        {
+            _syncHintTimer.Stop();
+            SyncHintText.Visibility = Visibility.Collapsed;
+        };
         // Coalesce rapid save triggers (navigation, tab switch, drag, close).
         _sessionSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         _sessionSaveTimer.Tick += (_, _) => SaveCurrentSession();
         _captureService.NewExplorerWindow += OnExplorerWindowCaptured;
+        _idleMemoryTrimmer = new IdleMemoryTrimmer(IdleMemoryTrimmer.TrimIdleMemory);
+        IsVisibleChanged += (_, _) => _idleMemoryTrimmer.SetVisible(IsVisible);
+        Closed += (_, _) => _idleMemoryTrimmer.Dispose();
         UpdatePasteButton();
         RestoreWindowPlacement();
         StartupTiming.Mark("mainwindow-ctor-end");
@@ -473,6 +492,24 @@ public partial class MainWindow : FluentWindow
 
         if (_isClosing) return IntPtr.Zero;
 
+        if (msg == IntegrationApi.WmCopyData)
+        {
+            // 外部工具集成协议：dwData = 0x46544150（"FTAP"），lpData 为
+            // UTF-16 的 v1 JSON 请求。协议只读 + 导航，响应写回请求里的
+            // reply 文件（WM_COPYDATA 本身不回传负载）。
+            handled = true;
+            if (!IntegrationApi.TryReadCopyData(lParam, out var apiJson)) return IntPtr.Zero;
+            try
+            {
+                HandleApiJson(apiJson);
+            }
+            catch (Exception ex)
+            {
+                AppStorage.Log($"WM_COPYDATA API request failed: {ex.Message}");
+            }
+            return IntPtr.Zero;
+        }
+
         if (msg == WM_ENTERSIZEMOVE)
         {
             BeginSizeMove(hwnd);
@@ -569,6 +606,9 @@ public partial class MainWindow : FluentWindow
         {
             SetSecondPaneVisible(true);
         }
+        // 单栏启动时也要把联动开关的可见性与选中态对齐设置（按钮在
+        // XAML 里默认折叠，设置里真开着双栏时 SetSecondPaneVisible 已同步）。
+        UpdateSyncPaneButton();
         ApplyCaptureExplorerSetting();
         UpdateTitleBarLayout();
         UpdateTabWidth();
@@ -760,6 +800,8 @@ public partial class MainWindow : FluentWindow
                 RecordRecentLocation(tab.CurrentLocation);
             }
             ApplySavedFolderView(tab);
+            // 双栏联动：主窗格导航落地后让副窗格跟随（带预期导航防回环）。
+            FollowPaneNavigation(tab);
             StartupTiming.Mark($"navigation-complete {tab.CurrentPath}");
             StartupTiming.Flush();
             MarkSessionDirty();
@@ -1089,6 +1131,100 @@ public partial class MainWindow : FluentWindow
     private void SecondPaneButton_Click(object sender, RoutedEventArgs e)
         => SetSecondPaneVisible(!_secondPaneVisible);
 
+    // ---------- 双栏联动（同步浏览） ----------
+
+    /// <summary>联动开关只在双栏时出现：单栏没有"另一窗格"可同步。</summary>
+    private void UpdateSyncPaneButton()
+    {
+        if (SyncPaneButton is null) return;
+        SyncPaneButton.Visibility = _secondPaneVisible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        SyncPaneButton.IsChecked = _secondPaneVisible && AppSettings.Current.SyncSecondPane;
+    }
+
+    private void SyncPaneButton_Click(object sender, RoutedEventArgs e)
+    {
+        // 启动期间控件的 Checked 事件可能先于 IsLoaded，不写设置。
+        if (!IsLoaded) return;
+        var enabled = SyncPaneButton.IsChecked == true && _secondPaneVisible;
+        AppSettings.Current.SyncSecondPane = enabled;
+        AppStorage.SaveSettings(AppSettings.Current);
+
+        if (!enabled)
+        {
+            _expectedPrimarySyncPath = null;
+            _expectedSecondarySyncPath = null;
+            return;
+        }
+
+        ShowSyncHint("双栏联动已开启：切换文件夹会同步到另一窗格。");
+        // 开启时立即以当前激活标签为准同步一次（不反向同步）。
+        if (_active is { } active && _secondary is { } secondary
+            && DualPaneSyncLogic.ShouldFollow(true, true,
+                active.CurrentPath, secondary.CurrentPath))
+        {
+            _expectedSecondarySyncPath = DualPaneSyncLogic.NormalizePath(active.CurrentPath);
+            secondary.NavigateTo(active.CurrentPath);
+        }
+    }
+
+    /// <summary>
+    /// 一侧导航完成后让另一侧跟随。预期导航槽命中时什么都不做：那次
+    /// 导航正是联动引起的，再反向同步就会 A→B→A 无限来回。
+    /// </summary>
+    private void FollowPaneNavigation(BrowserTab navigated)
+    {
+        if (!AppSettings.Current.SyncSecondPane || !_secondPaneVisible) return;
+        var path = navigated.CurrentPath;
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        if (ReferenceEquals(navigated, _secondary))
+        {
+            // 副窗格刚建出来时的那一趟导航只是回到持久化位置：既不能
+            // 反向带动当前激活标签，也不弹跟随提示（防止启动/开双栏时
+            // 主标签被莫名导航到 SecondPanePath）。
+            var isInitialNavigation = !_secondaryInitialNavigationDone;
+            _secondaryInitialNavigationDone = true;
+            if (DualPaneSyncLogic.ConsumeExpectedNavigation(
+                    ref _expectedSecondarySyncPath, path))
+            {
+                return;
+            }
+            if (_active is not { } primary) return;
+            if (!DualPaneSyncLogic.ShouldFollowOnNavigation(
+                    true, true, isInitialNavigation, path, primary.CurrentPath))
+            {
+                return;
+            }
+            _expectedPrimarySyncPath = DualPaneSyncLogic.NormalizePath(path);
+            primary.NavigateTo(path);
+            ShowSyncHint($"主窗格已跟随：{path}");
+            return;
+        }
+
+        if (!ReferenceEquals(navigated, _active)) return;
+        if (DualPaneSyncLogic.ConsumeExpectedNavigation(
+                ref _expectedPrimarySyncPath, path))
+        {
+            return;
+        }
+        if (_secondary is not { } secondary) return;
+        if (!DualPaneSyncLogic.ShouldFollow(true, true, path, secondary.CurrentPath)) return;
+        _expectedSecondarySyncPath = DualPaneSyncLogic.NormalizePath(path);
+        secondary.NavigateTo(path);
+        ShowSyncHint($"副窗格已跟随：{path}");
+    }
+
+    /// <summary>状态栏温和提示：不抢焦点、不弹窗，2.5 秒后自动消失。</summary>
+    private void ShowSyncHint(string message)
+    {
+        SyncHintText.Text = message;
+        SyncHintText.Visibility = Visibility.Visible;
+        _syncHintTimer.Stop();
+        _syncHintTimer.Start();
+    }
+
     /// <summary>
     /// 双栏开关。两个容器互斥显示，主窗格 host 在 ViewContainer 与
     /// SplitLeftPane 之间换父级（WindowsFormsHost 会重建子 HWND，shell
@@ -1124,6 +1260,7 @@ public partial class MainWindow : FluentWindow
                 tab.Dispose();
             }
             _secondary = null;
+            _secondaryInitialNavigationDone = false;
             // 与开启时同理反着来：先把单栏容器恢复可见，再把宿主搬回来。
             ViewContainer.Visibility = Visibility.Visible;
             MoveActiveHost(intoSplit: false);
@@ -1131,6 +1268,7 @@ public partial class MainWindow : FluentWindow
         }
         AppSettings.Current.ShowSecondPane = show;
         AppStorage.SaveSettings(AppSettings.Current);
+        UpdateSyncPaneButton();
         // 双栏的最小宽度需求变了：已打开的搜索面板按新宽度收缩或折叠。
         UpdateSearchColumnWidth();
         // 状态栏跟随焦点窗格；副窗格刚销毁时焦点标记已复位，立即同步一次。
@@ -1145,6 +1283,7 @@ public partial class MainWindow : FluentWindow
     private void EnsureSecondaryCreated()
     {
         if (_secondary is not null) return;
+        _secondaryInitialNavigationDone = false;
         var tab = new BrowserTab(AppSettings.Current.SecondPanePath);
         tab.SetShortcutResolver(IsShellWindowShortcut);
         _secondary = tab;
@@ -1155,6 +1294,8 @@ public partial class MainWindow : FluentWindow
             SyncSecondaryNavigationBar();
             // 副窗格位置只在导航真正落地后记录，恢复时才不会拿半途路径。
             SaveSecondPanePath();
+            // 反向同理：副窗格导航时主窗格跟随（仍是同一套回环保护）。
+            FollowPaneNavigation(tab);
         };
         tab.ViewModeChanged += (mode, size) => RememberFolderView(tab, mode, size);
         tab.ShellFocusEntered += (_, _) => OnSecondaryShellFocusEntered();
@@ -3125,8 +3266,18 @@ public partial class MainWindow : FluentWindow
     }
 
     private void ExtensionsButton_Click(object sender, RoutedEventArgs e)
+        => OpenExtensionsPage(initialFeatureId: null);
+
+    /// <summary>
+    /// 打开扩展中心。initialFeatureId 非空时直接选中该功能页（命令面板的
+    /// "直达目标功能页"），扩展按钮与命令面板共用同一段对话框后处理。
+    /// </summary>
+    private void OpenExtensionsPage(string? initialFeatureId)
     {
-        var window = new ExtensionsWindow(BuildExtensionsContext()) { Owner = this };
+        var window = new ExtensionsWindow(BuildExtensionsContext(), initialFeatureId)
+        {
+            Owner = this,
+        };
         window.ShowDialog();
 
         if (window.RequestedOpenPath is { } path)
@@ -3712,6 +3863,23 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        ApplyWorkspace(match);
+    }
+
+    /// <summary>命令面板按名称切换工作区；工作区已被删除时静默忽略。</summary>
+    private void OpenNamedWorkspace(string name)
+    {
+        var match = AppStorage.LoadWorkspaces()
+            .FirstOrDefault(w => string.Equals(w.Name, name, StringComparison.Ordinal));
+        if (match is not null) ApplyWorkspace(match);
+    }
+
+    /// <summary>
+    /// 把当前打开的标签整体替换成工作区的标签组。对话框入口与命令面板
+    /// 入口共用这一份实现，避免两套"切换工作区"行为逐渐漂移。
+    /// </summary>
+    private void ApplyWorkspace(Workspace match)
+    {
         // Close all current tabs manually instead of via CloseTab: the last
         // CloseTab call would close the window, and we must not push closed
         // paths into "recently closed" during a workspace switch.
@@ -4079,6 +4247,7 @@ public partial class MainWindow : FluentWindow
             ShortcutAction.CopyToOtherPane => Claim(() => TransferFocusedSelectionToOtherPane(move: false)),
             ShortcutAction.MoveToOtherPane => Claim(() => TransferFocusedSelectionToOtherPane(move: true)),
             ShortcutAction.QuickLook => Claim(ShowQuickLookForFocusedSelection),
+            ShortcutAction.CommandPalette => Claim(ShowCommandPalette),
             _ => false,
         };
 
@@ -5419,5 +5588,270 @@ public partial class MainWindow : FluentWindow
         return true;
     }
 
+    // ---------- 命令面板 ----------
+
+    private void CommandPalette_Click(object sender, RoutedEventArgs e) => ShowCommandPalette();
+
+    /// <summary>
+    /// 打开统一命令面板。非模态：重复触发只激活已开的面板，不会叠出
+    /// 第二个。执行动作由 ActivateCommandPaletteItem 分发，面板本身
+    /// 不直接操作标签或 shell 视图。
+    /// </summary>
+    private void ShowCommandPalette()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => ShowCommandPalette());
+            return;
+        }
+        if (_commandPalette is { IsLoaded: true } existing)
+        {
+            existing.Activate();
+            return;
+        }
+
+        var palette = new CommandPaletteWindow(
+            BuildCommandPaletteItems(), ActivateCommandPaletteItem)
+        {
+            Owner = this,
+        };
+        _commandPalette = palette;
+        palette.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_commandPalette, palette)) _commandPalette = null;
+        };
+        palette.Show();
+    }
+
+    /// <summary>
+    /// 聚合五类入口：窗口命令（含各自当前绑定的展示文本）、扩展功能
+    /// （ExtensionsRegistry 注册表）、命名工作区、已开标签与最近访问。
+    /// 全部是读快照，不访问 ExplorerBrowser.Items。
+    /// </summary>
+    private List<CommandPaletteItem> BuildCommandPaletteItems()
+    {
+        var items = new List<CommandPaletteItem>(16);
+
+        void AddCommand(string title, ShortcutAction action, string command)
+        {
+            var shortcut = _shortcuts.TryGetValue(action, out var binding)
+                ? ShortcutDescriber.Format(binding)
+                : string.Empty;
+            items.Add(new CommandPaletteItem(
+                CommandPaletteKind.WindowCommand, title, shortcut, command));
+        }
+
+        AddCommand("新建标签页", ShortcutAction.NewTab, "new-tab");
+        AddCommand("关闭当前标签页", ShortcutAction.CloseTab, "close-tab");
+        AddCommand("刷新当前文件夹", ShortcutAction.Refresh, "refresh");
+        AddCommand("快速预览选中项", ShortcutAction.QuickLook, "quick-look");
+        AddCommand("编辑地址栏", ShortcutAction.AddressBar, "address-bar");
+        AddCommand("打开历史记录", ShortcutAction.History, "history");
+        AddCommand("保存当前标签组为工作区", ShortcutAction.SaveWorkspace, "save-workspace");
+        AddCommand("打开 / 切换工作区", ShortcutAction.OpenWorkspace, "open-workspace");
+
+        foreach (var feature in ExtensionsRegistry.Snapshot())
+        {
+            items.Add(new CommandPaletteItem(
+                CommandPaletteKind.Extension, feature.Title, feature.Description, feature.Id));
+        }
+
+        foreach (var workspace in AppStorage.LoadWorkspaces()
+                     .OrderByDescending(w => w.LastUsedAt))
+        {
+            if (string.IsNullOrWhiteSpace(workspace.Name)) continue;
+            items.Add(new CommandPaletteItem(
+                CommandPaletteKind.Workspace, workspace.Name,
+                $"工作区 · {workspace.Tabs.Count} 个标签", workspace.Name));
+        }
+
+        foreach (var tab in _tabs)
+        {
+            items.Add(new CommandPaletteItem(
+                CommandPaletteKind.Tab, tab.Title, tab.CurrentPath, tab.CurrentPath));
+        }
+
+        foreach (var location in _recentLocations)
+        {
+            if (string.IsNullOrWhiteSpace(location.Path)) continue;
+            items.Add(new CommandPaletteItem(
+                CommandPaletteKind.Recent, location.Path, "最近访问", location.Path));
+            if (items.Count >= CommandPaletteLogic.MaxResults + 16) break;
+        }
+
+        return items;
+    }
+
+    private void ActivateCommandPaletteItem(CommandPaletteItem item)
+    {
+        switch (item.Kind)
+        {
+            case CommandPaletteKind.WindowCommand:
+                RunCommandPaletteCommand(item.Target);
+                break;
+            case CommandPaletteKind.Extension:
+                OpenExtensionsPage(item.Target);
+                break;
+            case CommandPaletteKind.Workspace:
+                OpenNamedWorkspace(item.Target);
+                break;
+            case CommandPaletteKind.Tab:
+                ActivateTabByPath(item.Target);
+                break;
+            case CommandPaletteKind.Recent:
+                if (FocusedTab is { } tab) tab.NavigateTo(item.Target);
+                else AddTab(item.Target);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 面板命令与菜单/快捷键走同一段实现，不另写一套文件操作。
+    /// 未知命令静默忽略（面板数据可能来自旧快照）。
+    /// </summary>
+    private void RunCommandPaletteCommand(string command)
+    {
+        switch (command)
+        {
+            case "new-tab":
+                AddTab(AppSettings.Current.NewTabPath);
+                break;
+            case "close-tab":
+                if (_active is { } active) CloseTab(active);
+                break;
+            case "refresh":
+                RefreshFocused();
+                break;
+            case "quick-look":
+                ShowQuickLookForFocusedSelection();
+                break;
+            case "address-bar":
+                ShowBreadcrumb(shouldEdit: true);
+                break;
+            case "history":
+                ShowHistoryPage();
+                break;
+            case "save-workspace":
+                SaveWorkspace_Click(this, new RoutedEventArgs());
+                break;
+            case "open-workspace":
+                OpenWorkspace_Click(this, new RoutedEventArgs());
+                break;
+        }
+    }
+
+    /// <summary>按路径激活已开标签；找不到（已关闭）时回到新建标签。</summary>
+    private void ActivateTabByPath(string path)
+    {
+        var normalized = TrimTrailingSeparators(path);
+        foreach (var tab in _tabs)
+        {
+            if (string.Equals(TrimTrailingSeparators(tab.CurrentPath), normalized,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                ActivateTab(tab);
+                return;
+            }
+        }
+        AddTab(path);
+    }
+
+    private static string TrimTrailingSeparators(string? path)
+        => (path ?? string.Empty).TrimEnd(
+            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+    // ---------- 外部集成协议（只读 + 导航，v1） ----------
+
+    /// <summary>
+    /// 处理一次 v1 协议请求（CLI 管道与 WM_COPYDATA 共用）：解析、执行、
+    /// 有 reply 路径时写回响应，并把响应 JSON 返回给调用方。
+    /// 协议白名单之外的文件系统写操作（删除/移动/重命名/粘贴）不会出现
+    /// 在任何分支里。
+    /// </summary>
+    internal string HandleApiJson(string json)
+    {
+        if (!IntegrationApi.TryParseRequest(json, out var request, out var error))
+        {
+            return IntegrationApi.BuildErrorResponse("unknown", error);
+        }
+
+        var response = HandleApiRequest(request);
+        IntegrationApi.WriteReplyIfRequested(request, response);
+        return response;
+    }
+
+    private string HandleApiRequest(ApiRequest request)
+    {
+        switch (request.Command)
+        {
+            case "state":
+                return IntegrationApi.BuildStateResponse(CaptureApiState());
+            case "commands":
+                return IntegrationApi.BuildCommandsResponse();
+            case "open":
+                if (string.IsNullOrWhiteSpace(request.Path)
+                    || !Directory.Exists(request.Path))
+                {
+                    return IntegrationApi.BuildErrorResponse(
+                        "open", "path must be an existing directory");
+                }
+                OpenPathInNewTab(request.Path);
+                return IntegrationApi.BuildOkResponse("open");
+            case "run":
+                if (string.IsNullOrWhiteSpace(request.Id)
+                    || !IntegrationApi.IsRunnableCommand(request.Id))
+                {
+                    return IntegrationApi.BuildErrorResponse(
+                        "run", $"unknown or unsafe command {request.Id}");
+                }
+                RunApiCommand(request.Id);
+                return IntegrationApi.BuildOkResponse("run");
+            default:
+                return IntegrationApi.BuildErrorResponse(request.Command, "unsupported cmd");
+        }
+    }
+
+    /// <summary>与 IntegrationApi.Commands 一一对应；全是只读或纯导航。</summary>
+    private void RunApiCommand(string id)
+    {
+        switch (id)
+        {
+            case "refresh":
+                RefreshFocused();
+                break;
+            case "new-tab":
+                AddTab(AppSettings.Current.NewTabPath);
+                break;
+            case "quick-look":
+                ShowQuickLookForFocusedSelection();
+                break;
+        }
+    }
+
+    /// <summary>当前标签、工作区名、最近访问与双栏状态；不枚举 ExplorerBrowser 列表。</summary>
+    internal ApiState CaptureApiState()
+    {
+        var tabs = new List<ApiTab>(_tabs.Count);
+        var activeIndex = -1;
+        for (var index = 0; index < _tabs.Count; index++)
+        {
+            var tab = _tabs[index];
+            var active = ReferenceEquals(tab, _active);
+            if (active) activeIndex = index;
+            tabs.Add(new ApiTab(tab.CurrentPath, tab.Title, active));
+        }
+
+        var workspaces = AppStorage.LoadWorkspaces()
+            .Select(workspace => workspace.Name)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .ToList();
+        var recent = _recentLocations
+            .Take(20)
+            .Select(location => location.Path)
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .ToList();
+
+        return new ApiState(activeIndex, tabs, workspaces, recent, _secondPaneVisible);
+    }
 }
 

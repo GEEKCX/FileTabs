@@ -28,7 +28,7 @@ public static class ShellFileOperations
     /// 于是改名或删除后地址栏补全还有 5 秒的旧名单、状态栏大小有 30 秒的
     /// 旧数字。放到操作本体上，新增调用点就不会再漏。
     /// </summary>
-    private static void InvalidateReadCaches()
+    internal static void InvalidateReadCaches()
     {
         FolderSizeCache.Invalidate(null);
         DirectoryListingCache.Invalidate(null);
@@ -44,8 +44,33 @@ public static class ShellFileOperations
     public static void Move(IReadOnlyList<string> sources, string destinationFolder)
         => Run(sources, destinationFolder, delete: false, move: true);
 
+    /// <summary>
+    /// 删除到回收站。开着快速回收站时逐个尝试本地固定 NTFS 快路径，
+    /// 成功的不再交给 shell；不满足条件、回收站满/策略禁用或任何异常
+    /// 的项原样留在 sources，继续走 IFileOperation 的原有交互。绝不把
+    /// 已经搬走的项再当原路径删除。
+    /// </summary>
     public static void DeleteToRecycleBin(IReadOnlyList<string> sources)
-        => Run(sources, null, delete: true, move: false);
+    {
+        if (sources.Count == 0) return;
+        if (!AppSettings.Current.FastRecycleEnabled)
+        {
+            Run(sources, null, delete: true, move: false);
+            return;
+        }
+
+        var remaining = new List<string>(sources.Count);
+        foreach (var source in sources)
+        {
+            if (FastRecycleBin.TryRecycle(source)) continue;
+            // 回滚失败时原路径已经不存在，再交给 shell 只会让整批删除报错。
+            if (File.Exists(source) || Directory.Exists(source)) remaining.Add(source);
+        }
+        if (remaining.Count > 0)
+        {
+            Run(remaining, null, delete: true, move: false);
+        }
+    }
 
     /// <summary>
     /// 判断剪贴板 "Preferred DropEffect" 的整数值是否表示剪切。

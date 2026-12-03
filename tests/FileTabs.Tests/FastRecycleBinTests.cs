@@ -1,0 +1,175 @@
+using System.IO;
+using System.Text;
+using FileTabs;
+
+namespace FileTabs.Tests;
+
+/// <summary>
+/// 只操作临时目录里的模拟回收站根；绝不读写宿主机真实的
+/// %SystemDrive%\$Recycle.Bin。
+/// </summary>
+public sealed class FastRecycleBinTests : IDisposable
+{
+    private readonly string _root = Path.Combine(
+        Path.GetTempPath(), "FileTabsFastRecycleTests", Guid.NewGuid().ToString("N"));
+
+    public FastRecycleBinTests()
+    {
+        Directory.CreateDirectory(_root);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 临时目录清理失败不影响断言结果。
+        }
+    }
+
+    [Fact]
+    public void MetadataHeaderIsVersion2WithUtf16Path()
+    {
+        var deletedAt = new DateTime(2026, 12, 3, 10, 30, 0, DateTimeKind.Utc);
+        var original = @"D:\Projects\FileTabs\sample.txt";
+        var header = FastRecycleBin.BuildMetadataHeader(1234, deletedAt, original);
+
+        Assert.True(FastRecycleBin.IsVersion2Header(header));
+        Assert.Equal(2, BitConverter.ToInt64(header, 0));
+        Assert.Equal(1234, BitConverter.ToInt64(header, 8));
+        Assert.Equal(deletedAt.ToFileTimeUtc(), BitConverter.ToInt64(header, 16));
+
+        var charCount = (int)BitConverter.ToUInt32(header, 24);
+        Assert.Equal(original.Length + 1, charCount);
+        Assert.Equal(header.Length, 28 + (charCount * 2));
+        var decoded = Encoding.Unicode.GetString(header, 28, header.Length - 28);
+        Assert.Equal(original + "\0", decoded);
+    }
+
+    [Fact]
+    public void Version1HeaderIsRejected()
+    {
+        var version1 = BitConverter.GetBytes(1L);
+        Assert.False(FastRecycleBin.IsVersion2Header(version1));
+        Assert.False(FastRecycleBin.IsVersion2Header(Array.Empty<byte>()));
+        Assert.False(FastRecycleBin.IsVersion2Header(new byte[4]));
+    }
+
+    [Fact]
+    public void SimulatedDirectoryMoveWritesRandomRAndVersion2I()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var source = Path.Combine(_root, "source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "inside.txt"), "abc");
+
+        var plan = new FastRecyclePlan(
+            source, bin, "ABC123", 3, 1024 * 1024, true, DateTime.UtcNow);
+
+        var outcome = FastRecycleBin.TryRecycleCore(plan);
+
+        Assert.Equal(FastRecycleOutcome.Recycled, outcome);
+        Assert.False(Directory.Exists(source));
+        var recycled = Path.Combine(bin, "$RABC123");
+        Assert.True(Directory.Exists(recycled));
+        Assert.True(File.Exists(Path.Combine(recycled, "inside.txt")));
+
+        var metadata = Path.Combine(bin, "$IABC123");
+        Assert.True(File.Exists(metadata));
+        var header = File.ReadAllBytes(metadata);
+        Assert.True(FastRecycleBin.IsVersion2Header(header));
+        // 目录的大小字段按 Explorer 约定是 0。
+        Assert.Equal(0, BitConverter.ToInt64(header, 8));
+        var pathLength = (int)BitConverter.ToUInt32(header, 24);
+        Assert.Equal(source, Encoding.Unicode.GetString(
+            header, 28, (pathLength - 1) * 2));
+    }
+
+    [Fact]
+    public void MetadataWriteFailureMovesTheDirectoryBack()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var source = Path.Combine(_root, "source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "keep.txt"), "keep");
+
+        var plan = new FastRecyclePlan(
+            source, bin, "FAIL01", 4, 1024 * 1024, true, DateTime.UtcNow);
+
+        var outcome = FastRecycleBin.TryRecycleCore(
+            plan,
+            (_, _) => throw new IOException("simulated $I write failure"));
+
+        Assert.Equal(FastRecycleOutcome.RolledBack, outcome);
+        Assert.True(Directory.Exists(source));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(source, "keep.txt")));
+        Assert.False(Directory.Exists(Path.Combine(bin, "$RFAIL01")));
+        Assert.False(File.Exists(Path.Combine(bin, "$IFAIL01")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(bin));
+    }
+
+    [Fact]
+    public void QuotaRejectionLeavesTheSourceUntouched()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var source = Path.Combine(_root, "source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "keep.txt"), "keep");
+
+        // 配额 10 字节，条目本身 11 字节：必须在搬移前就拒绝。
+        var plan = new FastRecyclePlan(
+            source, bin, "QUOTA1", 11, 10, true, DateTime.UtcNow);
+
+        var outcome = FastRecycleBin.TryRecycleCore(plan);
+
+        Assert.Equal(FastRecycleOutcome.NotEligible, outcome);
+        Assert.True(Directory.Exists(source));
+        Assert.True(File.Exists(Path.Combine(source, "keep.txt")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(bin));
+    }
+
+    [Fact]
+    public void ExistingVersion1MetadataForcesFallback()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        File.WriteAllBytes(Path.Combine(bin, "$IOLD001"), BitConverter.GetBytes(1L));
+        var source = Path.Combine(_root, "source");
+        Directory.CreateDirectory(source);
+
+        var plan = new FastRecyclePlan(
+            source, bin, "NEW001", 0, 1024 * 1024, true, DateTime.UtcNow);
+
+        var outcome = FastRecycleBin.TryRecycleCore(plan);
+
+        Assert.Equal(FastRecycleOutcome.NotEligible, outcome);
+        Assert.True(Directory.Exists(source));
+        Assert.False(Directory.Exists(Path.Combine(bin, "$RNEW001")));
+    }
+
+    [Fact]
+    public void FileMoveStoresItsRealSizeInMetadata()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var source = Path.Combine(_root, "photo.jpg");
+        File.WriteAllBytes(source, new byte[7]);
+
+        var plan = new FastRecyclePlan(
+            source, bin, "FILE01", 7, 1024 * 1024, false, DateTime.UtcNow);
+
+        var outcome = FastRecycleBin.TryRecycleCore(plan);
+
+        Assert.Equal(FastRecycleOutcome.Recycled, outcome);
+        Assert.False(File.Exists(source));
+        Assert.True(File.Exists(Path.Combine(bin, "$RFILE01")));
+        var header = File.ReadAllBytes(Path.Combine(bin, "$IFILE01"));
+        Assert.Equal(7, BitConverter.ToInt64(header, 8));
+    }
+}

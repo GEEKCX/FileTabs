@@ -363,4 +363,82 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
         Assert.Single(loaded.FolderViews);
         Assert.Equal(@"C:\work", loaded.FolderViews[0].Path);
     }
+
+    [Fact]
+    public void SyncSecondPaneDefaultsOffAndRoundTrips()
+    {
+        ClearDataDirectory();
+
+        // 默认关闭：既有用户升级后行为不变。
+        Assert.False(new AppSettings().SyncSecondPane);
+
+        AppStorage.SaveSettings(new AppSettings { SyncSecondPane = true });
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.True(loaded.SyncSecondPane);
+    }
+
+    // ---------- 未知字段往返（任务二） ----------
+
+    [Fact]
+    public void UnknownSettingsFieldsSurviveSaveRoundTrip()
+    {
+        ClearDataDirectory();
+        var file = Path.Combine(AppStorage.DataDirectory, "settings.json");
+        File.WriteAllText(file, """
+            { "ShowPreviewPane": true, "FutureFeature": { "level": 3 }, "FutureFlag": "keep" }
+            """);
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        // 已知字段照常绑定，未知字段进 ExtensionData。
+        Assert.True(loaded.ShowPreviewPane);
+        Assert.NotNull(loaded.ExtensionData);
+        Assert.True(loaded.ExtensionData!.ContainsKey("FutureFeature"));
+
+        AppStorage.SaveSettings(loaded);
+
+        var saved = File.ReadAllText(file);
+        Assert.Contains("FutureFeature", saved);
+        Assert.Contains("\"FutureFlag\"", saved);
+        Assert.Contains("level", saved);
+
+        // 写回的文件再读一次，未知字段仍然可读（结构没有丢失）。
+        var reloaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.Equal(3, reloaded.ExtensionData!["FutureFeature"].GetProperty("level").GetInt32());
+        Assert.Equal("keep", reloaded.ExtensionData["FutureFlag"].GetString());
+    }
+
+    [Fact]
+    public void UnknownSessionFieldsSurviveSaveRoundTrip()
+    {
+        ClearDataDirectory();
+        var file = Path.Combine(AppStorage.DataDirectory, "session.json");
+        File.WriteAllText(file, """
+            { "Tabs": ["C:/Windows"], "ActiveIndex": 0, "FuturePaneState": { "ratio": 0.4 } }
+            """);
+
+        var loaded = Assert.IsType<SessionData>(AppStorage.LoadSession());
+        Assert.Equal(new[] { "C:/Windows" }, loaded.Tabs);
+        Assert.NotNull(loaded.ExtensionData);
+        Assert.True(loaded.ExtensionData!.ContainsKey("FuturePaneState"));
+
+        AppStorage.SaveSession(loaded);
+
+        var saved = File.ReadAllText(file);
+        Assert.Contains("FuturePaneState", saved);
+        Assert.Contains("0.4", saved);
+    }
+
+    [Fact]
+    public void SettingsWithoutUnknownFieldsLoadsWithEmptyExtensionData()
+    {
+        ClearDataDirectory();
+        var file = Path.Combine(AppStorage.DataDirectory, "settings.json");
+        File.WriteAllText(file, "{ \"Theme\": \"Dark\" }");
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.Equal(nameof(AppTheme.Dark), loaded.Theme);
+        // 没有未知字段时扩展字典为空（而不是抛异常或占位失败）。
+        Assert.True(loaded.ExtensionData is null || loaded.ExtensionData.Count == 0);
+    }
 }

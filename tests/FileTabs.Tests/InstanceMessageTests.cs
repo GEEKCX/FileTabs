@@ -37,4 +37,30 @@ public sealed class InstanceMessageTests
         Assert.Equal(@"C:\a\nav|b", path);
         Assert.False(inPlace);
     }
+
+    [Fact]
+    public void ApiPrefixIsNotTreatedAsAPath()
+    {
+        var message = InstanceMessage.ForApi("{\"v\":1,\"cmd\":\"state\"}");
+        Assert.StartsWith("api|", message, StringComparison.Ordinal);
+        // 同一条管道上，API 请求不能被当成目录路径去导航。
+        Assert.False(InstanceMessage.TryParse(message, out _, out _));
+
+        Assert.True(InstanceMessage.TryParseApi(message, out var payload));
+        Assert.Equal("{\"v\":1,\"cmd\":\"state\"}", payload);
+    }
+
+    [Fact]
+    public void ApiPrefixRequiresAPayloadAndSharesThePipeName()
+    {
+        Assert.False(InstanceMessage.TryParseApi(null, out _));
+        Assert.False(InstanceMessage.TryParseApi("api|", out _));
+        Assert.False(InstanceMessage.TryParseApi(@"C:\work", out _));
+        // nav| 不是 API 请求。
+        Assert.False(InstanceMessage.TryParseApi(
+            InstanceMessage.ForInPlaceNavigation(@"C:\work"), out _));
+        // 管道名由 InstanceMessage 统一给出，CLI 与管道服务必须一致。
+        Assert.Contains("FileTabs.SingleInstance.Pipe", InstanceMessage.PipeName,
+            StringComparison.Ordinal);
+    }
 }

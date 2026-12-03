@@ -451,6 +451,14 @@
                             AutomationProperties.Name="双栏视图">
                             <local:LucideIcon Kind="Columns2" Width="14" Height="14"/>
                         </ToggleButton>
+                        <!-- 双栏联动开关：只在双栏时出现，单栏时折叠（没有"另一个窗格"
+                             可同步）。开关状态由 SecondPaneVisible 与设置共同驱动。 -->
+                        <ToggleButton x:Name="SyncPaneButton" Style="{StaticResource FileTabs.CommandToggle}"
+                                      Click="SyncPaneButton_Click" ToolTip="双栏联动（同步浏览）"
+                                      Visibility="Collapsed"
+                            AutomationProperties.Name="双栏联动（同步浏览）">
+                            <local:LucideIcon Kind="RefreshCw" Width="14" Height="14"/>
+                        </ToggleButton>
                         <Button x:Name="ToolbarMenuButton" Style="{StaticResource FileTabs.CommandButton}"
                                 Click="ToolbarMenuButton_Click"
                                 ToolTip="更多操作"
@@ -504,6 +512,10 @@
                                           Click="MoveToOtherPaneMenuItem_Click"
                                           Padding="10,4" MinWidth="180"/>
                                 <Separator/>
+                                <MenuItem Header="命令面板"
+                                          InputGestureText="Ctrl+Shift+P"
+                                          Click="CommandPalette_Click"
+                                          Padding="10,4" MinWidth="180"/>
                                 <MenuItem Header="设置" Click="Settings_Click"
                                           Padding="10,4" MinWidth="180"/>
                             </ContextMenu>
@@ -846,16 +858,25 @@
                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,1,0,0">
-            <Grid x:Name="StatusBarContent" Opacity="0" IsHitTestVisible="False">
-                <DockPanel Margin="12,0" LastChildFill="True">
-                    <TextBlock x:Name="StatusHintText" DockPanel.Dock="Right"
-                               Margin="12,0,0,0"
-                               VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                    <TextBlock x:Name="StatusText" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                </DockPanel>
+            <!-- 联动提示与选中摘要共用一个固定 26px 占位：摘要按原有
+                 Opacity 淡入淡出，联动提示单独显示在右侧，不需要时为
+                 Collapsed，不会改变高度。 -->
+            <Grid>
+                <Grid x:Name="StatusBarContent" Opacity="0" IsHitTestVisible="False">
+                    <DockPanel Margin="12,0" LastChildFill="True">
+                        <TextBlock x:Name="StatusHintText" DockPanel.Dock="Right"
+                                   Margin="12,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="StatusText" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    </DockPanel>
+                </Grid>
+                <TextBlock x:Name="SyncHintText" Margin="12,0"
+                           HorizontalAlignment="Right" VerticalAlignment="Center"
+                           Visibility="Collapsed"
+                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
             </Grid>
         </Border>
 

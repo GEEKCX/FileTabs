@@ -15,14 +15,12 @@ namespace FileTabs;
 
 public partial class App : Application
 {
-    private static readonly string InstanceSuffix =
-        Environment.GetEnvironmentVariable("FILETABS_INSTANCE_KEY") is { Length: > 0 } key
-            ? "." + key
-            : string.Empty;
+    // 沙箱/测试实例用 FILETABS_INSTANCE_KEY 隔离；管道名由 InstanceMessage
+    // 统一给出，--api CLI 与管道服务必须用同一个名字。
+    private static readonly string InstanceSuffix = InstanceMessage.InstanceKeySuffix;
 
     private static readonly string MutexName = @"Local\FileTabs.SingleInstance" + InstanceSuffix;
     private static readonly string RestoreEventName = @"Local\FileTabs.RestoreSignal" + InstanceSuffix;
-    private static readonly string PipeName = "FileTabs.SingleInstance.Pipe" + InstanceSuffix;
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsSingleInstanceMutex;
@@ -403,7 +401,7 @@ public partial class App : Application
             : InstanceMessage.ForNewTab(path);
         try
         {
-            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+            using var client = new NamedPipeClientStream(".", InstanceMessage.PipeName, PipeDirection.Out);
             client.Connect(timeout: 1500);
             using var writer = new StreamWriter(client) { AutoFlush = true };
             writer.WriteLine(message);
@@ -479,11 +477,25 @@ public partial class App : Application
             try
             {
                 server = new NamedPipeServerStream(
-                    PipeName, PipeDirection.In, maxNumberOfServerInstances: 1,
+                    InstanceMessage.PipeName, PipeDirection.In, maxNumberOfServerInstances: 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
                 await server.WaitForConnectionAsync(token);
                 using var reader = new StreamReader(server);
                 string? line = await reader.ReadLineAsync(token);
+                // 集成协议请求：真正的处理与回复文件写入都在 UI 线程上做，
+                // 管道线程只收一条消息，不碰窗口与 shell 视图。
+                if (InstanceMessage.TryParseApi(line, out var apiPayload))
+                {
+                    var payload = apiPayload;
+                    _ = Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (Current?.MainWindow is MainWindow main)
+                        {
+                            main.HandleApiJson(payload);
+                        }
+                    }));
+                    continue;
+                }
                 if (InstanceMessage.TryParse(line, out var receivedPath, out var navigateInPlace))
                 {
                     var path = NormalizeShellPath(receivedPath);

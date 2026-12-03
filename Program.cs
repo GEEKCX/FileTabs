@@ -53,6 +53,12 @@ internal static class Program
                         NativeRedirect.Uninstall();
                     }
                     return 0;
+                // 外部工具集成协议（只读 + 导航）：输出一行 JSON，不创建
+                // 窗口。有运行中的实例时经管道转发，否则 state / commands
+                // 读数据目录快照。
+                case "--api":
+                    EnsureConsole();
+                    return IntegrationApiCli.Run(args);
                 // Benchmarks the filesystem paths that make the UI stall. It
                 // runs before WPF exists and returns without a message loop.
                 case "--bench":

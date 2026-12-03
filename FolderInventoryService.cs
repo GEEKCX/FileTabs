@@ -59,6 +59,9 @@ public static class FolderInventoryService
         CancellationToken cancellationToken = default,
         IProgress<int>? progress = null)
     {
+        // 整个同步扫描都在后台 IO 线程模式下运行；using 配对恢复
+        // 线程池线程原来的优先级。
+        using var background = BackgroundIoScope.Enter();
         var rootDirectory = new DirectoryInfo(root);
         if (!rootDirectory.Exists)
         {

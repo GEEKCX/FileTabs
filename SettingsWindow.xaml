@@ -331,6 +331,18 @@
 
                 <Border Style="{StaticResource SettingsSection}">
                     <StackPanel>
+                        <TextBlock Text="文件操作" Style="{StaticResource SettingsSectionTitle}"/>
+                        <CheckBox x:Name="FastRecycleEnabledCheckBox"
+                                  Content="删除时优先使用快速回收站"
+                                  Style="{StaticResource SettingsCheckBox}"
+                                  Margin="0,12,0,0"/>
+                        <TextBlock Text="仅对本地固定 NTFS 卷生效；云端占位、联接/符号链接、回收站策略禁用或配额不足时自动回退系统删除。"
+                                   Style="{StaticResource SettingsHint}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SettingsSection}">
+                    <StackPanel>
                         <TextBlock Text="数据与恢复" Style="{StaticResource SettingsSectionTitle}"/>
                         <TextBlock x:Name="DataDirectoryText"
                                    Style="{StaticResource SettingsHint}"

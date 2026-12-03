@@ -32,6 +32,20 @@ public class ShortcutBindingTests
     }
 
     [Fact]
+    public void Defaults_IncludeCommandPaletteOnCtrlShiftP()
+    {
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.CommandPalette],
+            ModifierKeys.Control | ModifierKeys.Shift, Key.P);
+        Assert.Equal("打开命令面板", ShortcutDescriber.DisplayName(ShortcutAction.CommandPalette));
+        // 设置页按 DisplayOrder 排列，新动作必须在其中才能被改绑。
+        Assert.Contains(ShortcutAction.CommandPalette, ShortcutDescriber.DisplayOrder);
+        // 默认表、展示顺序都不能出现重复项（重复会让改绑与冲突检测岀错）。
+        Assert.Equal(ShortcutDescriber.DisplayOrder.Length,
+            ShortcutDescriber.DisplayOrder.Distinct().Count());
+        Assert.Equal(ShortcutDescriber.Defaults.Count, ShortcutDescriber.DisplayOrder.Length);
+    }
+
+    [Fact]
     public void Format_ProducesReadableText()
     {
         Assert.Equal("Ctrl+Shift+T",

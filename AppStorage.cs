@@ -29,6 +29,11 @@ public sealed class SessionData
     // Parallel to Tabs. Lazy-restored tabs need a title before their shell
     // view exists; older files have no titles and fall back to the path name.
     public List<string> Titles { get; set; } = new();
+    // 未知字段往返：更新的版本（或外部工具）写进来的字段不在这里显式
+    // 建模，但保存时必须原样写回。object 用 string → JsonElement 保存，
+    // AppStorageJsonContext 源生成器直接支持 JsonExtensionData。
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public sealed class Workspace
@@ -118,6 +123,13 @@ public sealed class AppSettings
     /// <summary>Enable the DropPoint drag-and-drop staging pad.</summary>
     public bool DropPointEnabled { get; set; } = true;
 
+    /// <summary>
+    /// 删除时优先尝试本地固定 NTFS 卷的快速回收站（直接 MoveFileExW 成
+    /// $R + 写 $I）。任何检查不确定或失败都会静默回退 IFileOperation。
+    /// 默认开启。
+    /// </summary>
+    public bool FastRecycleEnabled { get; set; } = true;
+
     /// <summary>Restore the previous tab session when the app starts.</summary>
     public bool RestoreLastSession { get; set; } = true;
 
@@ -174,6 +186,12 @@ public sealed class AppSettings
     public double SecondPaneWidthRatio { get; set; } = 0.5;
 
     /// <summary>
+    /// 双栏联动（同步浏览）开关：任一侧切换文件夹后另一侧跟随。
+    /// 默认关闭，开启后由 DualPaneSyncLogic 的预期导航做防循环保护。
+    /// </summary>
+    public bool SyncSecondPane { get; set; }
+
+    /// <summary>
     /// Last normal window placement. NaN until the user has moved or resized
     /// the window, so the first run keeps the XAML default centered position.
     /// </summary>
@@ -182,6 +200,14 @@ public sealed class AppSettings
     public double WindowWidth { get; set; } = 1000;
     public double WindowHeight { get; set; } = 640;
     public bool WindowMaximized { get; set; }
+
+    /// <summary>
+    /// 未知字段往返保留：旧版本读到的 settings.json 里可能有更新的版本
+    /// 写入的字段。显式属性之外的键统一收在这里，保存时原样写回，
+    /// 不会因为降级/换安装方式把用户设置悄悄丢掉。
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
     private static AppSettings Load()
     {

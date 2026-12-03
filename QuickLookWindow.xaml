@@ -89,6 +89,22 @@
                                    TextWrapping="Wrap"
                                    MaxWidth="520"/>
                     </StackPanel>
+                    <!-- 首帧加载态：窗口一出现就显示，后台读取完成后再换成
+                         图片/文本/兜底。加载时图片、文本、兜底都不占位。 -->
+                    <StackPanel x:Name="LoadingPanel"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center">
+                        <ProgressBar IsIndeterminate="True"
+                                     Width="180" Height="3"
+                                     Foreground="#A8FFFFFF"
+                                     Background="#18FFFFFF"
+                                     BorderThickness="0"/>
+                        <TextBlock Text="正在加载预览…"
+                                   Foreground="#99FFFFFF"
+                                   FontSize="12"
+                                   Margin="0,10,0,0"
+                                   HorizontalAlignment="Center"/>
+                    </StackPanel>
                 </Grid>
             </Border>
 

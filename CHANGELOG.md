@@ -7,6 +7,23 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.6.0] - 2026-12-04
+
+### Added
+
+- **命令面板**：统一入口聚合窗口命令、扩展、工作区、标签与最近访问，键盘即可检索执行。
+- **快速回收**：满足条件的删除直接原子搬入回收站并写好 `$I`，大批量删除显著提速；不满足条件时回退到 `IFileOperation`，失败场景可回滚。
+- **双栏联动（同步浏览）**：可开关的跟随导航，用「预期导航」槽防止两栏互相跟随产生回环。
+- **集成 API（v1，命名管道）**：外部程序可读取窗口状态快照、按命令驱动 FileTabs，协议与用法见 `docs/integration.md`。
+- **OneDrive 云端占位防护**：识别 `RECALL_ON_OPEN` / `RECALL_ON_DATA_ACCESS` / `OFFLINE` 属性，避免预览或遍历时误触发按需下载。
+- **后台 IO 降优先级**：文件夹大小等后台扫描期间把线程降为 `THREAD_MODE_BACKGROUND`，结束严格配对恢复，减少前台卡顿。
+- **安装版改用目录发布**：`publish.ps1` 新增 `-Target Installer`，安装包直接打包 ReadyToRun 目录，省掉单文件版每次冷启动的自解压开销。
+
+### Changed
+
+- **快速预览（Quick Look）重构**：加载逻辑抽离为 `QuickLookLoader`，图片按显示尺寸解码、文本按 BOM 正确解码，云端占位文件不再被读取。
+- 空闲瘦身：窗口隐藏到托盘持续 60 秒后清理补全/大小缓存并归还工作集，重新显示立即取消。
+
 ## [1.5.4] - 2026-12-02
 
 ### Added

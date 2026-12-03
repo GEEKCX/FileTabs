@@ -26,9 +26,13 @@ public partial class ExtensionsWindow : Window
     /// <summary>功能 Id → 已创建页面，切换功能时保留各自状态。</summary>
     private readonly Dictionary<string, FrameworkElement> _pages = new();
 
-    public ExtensionsWindow(ExtensionsContext context)
+    /// <summary>命令面板要直达的功能 Id；为空时打开第一个功能。</summary>
+    private readonly string? _initialFeatureId;
+
+    public ExtensionsWindow(ExtensionsContext context, string? initialFeatureId = null)
     {
         Context = context;
+        _initialFeatureId = initialFeatureId;
         InitializeComponent();
         Loaded += (_, _) => InitializeFeatures();
     }
@@ -37,10 +41,24 @@ public partial class ExtensionsWindow : Window
     {
         var features = ExtensionsRegistry.Snapshot();
         FeatureList.ItemsSource = features;
-        if (features.Count > 0)
+        if (features.Count == 0) return;
+
+        // 命令面板要求"直达目标功能页"：按 Id 选中对应条目，
+        // 选择变化会触发同一个惰性创建路径，不需要另开一套页面初始化。
+        var index = 0;
+        if (!string.IsNullOrEmpty(_initialFeatureId))
         {
-            FeatureList.SelectedIndex = 0;
+            for (var i = 0; i < features.Count; i++)
+            {
+                if (!string.Equals(features[i].Id, _initialFeatureId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                index = i;
+                break;
+            }
         }
+        FeatureList.SelectedIndex = index;
     }
 
     private void FeatureList_SelectionChanged(object sender, SelectionChangedEventArgs e)

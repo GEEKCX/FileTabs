@@ -84,6 +84,10 @@ public static class FolderSizeCache
             {
                 await ConcurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 acquired = true;
+                // 必须在 await 之后进入、在同步 ComputeSize 结束后退出：
+                // 线程池线程会被复用，Begin/End 跑在不同线程上会把原线程
+                // 永久留在后台模式。
+                using var background = BackgroundIoScope.Enter();
                 var size = ComputeSize(folder, cancellationToken);
                 Store(folder, size);
                 return size;
@@ -189,7 +193,14 @@ public static class FolderSizeCache
             static (ref FileSystemEntry entry) => entry.Length,
             options)
         {
-            ShouldIncludePredicate = static (ref FileSystemEntry entry) => !entry.IsDirectory,
+            // 云端占位（OneDrive 按需文件）在本地没有内容：统计大小不等于
+            // 读取内容，但把占位文件算进去会在状态栏给用户"这个目录有
+            // 8 GB"的错觉，同时枚举占位目录会顺着层级走得很慢。占位文件
+            // 不计入大小，占位目录不递归。
+            ShouldIncludePredicate = static (ref FileSystemEntry entry)
+                => !entry.IsDirectory && !CloudFileGuard.IsCloudPlaceholder(entry.Attributes),
+            ShouldRecursePredicate = static (ref FileSystemEntry entry)
+                => !CloudFileGuard.IsCloudPlaceholder(entry.Attributes),
         };
 
         long total = 0;

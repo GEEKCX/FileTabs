@@ -48,6 +48,7 @@ public partial class SettingsWindow : Window
         ShowNativeCommandBarCheckBox.IsChecked = AppSettings.Current.ShowNativeCommandBar;
         SearchSortByNameCheckBox.IsChecked = AppSettings.Current.SearchSortByName;
         DropPointEnabledCheckBox.IsChecked = AppSettings.Current.DropPointEnabled;
+        FastRecycleEnabledCheckBox.IsChecked = AppSettings.Current.FastRecycleEnabled;
         CaptureExplorerCheckBox.IsChecked = AppSettings.Current.CaptureExplorer;
         RedirectFoldersCheckBox.IsChecked = NativeRedirect.IsInstalled();
         TerminalCombo.SelectedItem = TerminalCombo.Items
@@ -351,6 +352,7 @@ public partial class SettingsWindow : Window
         AppSettings.Current.SearchSortByName = SearchSortByNameCheckBox.IsChecked == true;
         AppSettings.Current.CaptureExplorer = CaptureExplorerCheckBox.IsChecked == true;
         AppSettings.Current.DropPointEnabled = DropPointEnabledCheckBox.IsChecked == true;
+        AppSettings.Current.FastRecycleEnabled = FastRecycleEnabledCheckBox.IsChecked == true;
         AppSettings.Current.RestoreLastSession = RestoreLastSessionCheckBox.IsChecked == true;
         AppSettings.Current.Terminal =
             (TerminalCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string
