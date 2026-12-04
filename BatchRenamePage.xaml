@@ -138,6 +138,8 @@
 
         <Grid Grid.Row="3" Margin="0,14,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                <Button x:Name="AddFilesButton" Content="添加文件…" Margin="0,0,8,0"
+                        Click="AddFiles_Click"/>
                 <Button x:Name="UndoButton" Content="撤销上次重命名"
                         IsEnabled="False" Click="Undo_Click"/>
             </StackPanel>

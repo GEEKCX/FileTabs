@@ -179,6 +179,9 @@ public partial class MainWindow : FluentWindow
         Loaded += (_, _) => Startup();
         ToolbarMenu.Opened += (_, _) => SyncToolbarMenuState();
         SizeChanged += (_, _) => UpdateSearchLayout();
+        // 扩展图标只在开关变化时重建，窗口缩放这里只算可见数量。
+        SizeChanged += (_, _) => UpdateExtensionToolbarLayout();
+        InitializeExtensionUi();
         // 用 TitleBar 自己的 SizeChanged：窗口的 SizeChanged 里 ActualWidth
         // 还是上一次布局的值，拖窗口时会一直落后一步，右边按钮会被挤出去。
         MainTitleBar.SizeChanged += (_, _) => UpdateTitleBarLayout();
@@ -759,9 +762,6 @@ public partial class MainWindow : FluentWindow
         {
             _isApplyingAppearanceSettings = false;
         }
-        DropPointButton.Visibility = AppSettings.Current.DropPointEnabled
-            ? Visibility.Visible
-            : Visibility.Collapsed;
         if (!Enum.TryParse<AppTheme>(AppSettings.Current.Theme, out var parsedTheme))
         {
             parsedTheme = AppTheme.FollowSystem;
@@ -952,7 +952,10 @@ public partial class MainWindow : FluentWindow
         }
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
-        var normalized = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // 正斜杠路径（JSON 客户端常见）也要与已开标签的规范路径比较，
+        // 否则会对同一个目录重复开标签。
+        var normalized = BrowserTab.NormalizeNavigationPath(path)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var existing = _tabs.FirstOrDefault(t =>
         {
             var parsing = t.CurrentPath;
@@ -1178,6 +1181,14 @@ public partial class MainWindow : FluentWindow
         if (!AppSettings.Current.SyncSecondPane || !_secondPaneVisible) return;
         var path = navigated.CurrentPath;
         if (string.IsNullOrWhiteSpace(path)) return;
+        // 切换详细信息 / 预览窗格时 shell 会先跳到临时位置再回来；那一趟
+        // 不是用户导航，跟随会把另一窗格也带过去。
+        if (DualPaneSyncLogic.ShouldSkipFollowForPaneRebuild(
+                _active?.IsPaneRebuildNavigation == true,
+                _secondary?.IsPaneRebuildNavigation == true))
+        {
+            return;
+        }
 
         if (ReferenceEquals(navigated, _secondary))
         {
@@ -2884,10 +2895,16 @@ public partial class MainWindow : FluentWindow
     /// 快速预览只处理单选的真实文件系统项；多选或虚拟项直接不响应，
     /// 避免预览了一个用户没预期的对象。
     /// </summary>
-    private void ShowQuickLookForFocusedSelection()
+    private void ShowQuickLookForFocusedSelection(bool showHint = false)
     {
+        if (!AppSettings.Current.IsExtensionEnabled("quick-look")) return;
+
         var paths = SelectedShellPaths();
-        if (paths.Count != 1) return;
+        if (paths.Count != 1)
+        {
+            if (showHint) ShowStatusHint("请先在文件列表中选中单个文件再预览。");
+            return;
+        }
 
         if (_quickLookWindow is { IsVisible: true })
         {
@@ -3253,9 +3270,6 @@ public partial class MainWindow : FluentWindow
                 tab.ApplyPreviewPaneVisibility(AppSettings.Current.ShowPreviewPane);
             }
         }
-        DropPointButton.Visibility = AppSettings.Current.DropPointEnabled
-            ? Visibility.Visible
-            : Visibility.Collapsed;
     }
 
     private void ToolbarMenuButton_Click(object sender, RoutedEventArgs e)
@@ -3265,30 +3279,275 @@ public partial class MainWindow : FluentWindow
         ToolbarMenu.IsOpen = true;
     }
 
-    private void ExtensionsButton_Click(object sender, RoutedEventArgs e)
-        => OpenExtensionsPage(initialFeatureId: null);
+    // ---------- 扩展开关中心 / 动态工具栏 ----------
 
-    /// <summary>
-    /// 打开扩展中心。initialFeatureId 非空时直接选中该功能页（命令面板的
-    /// "直达目标功能页"），扩展按钮与命令面板共用同一段对话框后处理。
-    /// </summary>
-    private void OpenExtensionsPage(string? initialFeatureId)
+    private readonly Dictionary<string, ExtensionHostWindow> _extensionWindows =
+        new(StringComparer.Ordinal);
+    private readonly List<Button> _extensionToolbarButtons = new();
+    private int _visibleExtensionCount;
+    private bool _isSyncingExtensionRows;
+
+    private void InitializeExtensionUi()
     {
-        var window = new ExtensionsWindow(BuildExtensionsContext(), initialFeatureId)
+        RebuildExtensionToolbar();
+        RefreshExtensionSwitchRows();
+        SyncToolbarMenuState();
+        // 开关中心用 StaysOpen=False，点击外部（含 Win32 文件列表）由 WPF 自动收起。
+        Loaded += (_, _) =>
+        {
+            RebuildExtensionToolbar();
+            SyncToolbarMenuState();
+        };
+    }
+
+    private void ExtensionsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ExtensionSwitchPopup.IsOpen)
+        {
+            ExtensionSwitchPopup.IsOpen = false;
+            return;
+        }
+        RefreshExtensionSwitchRows();
+        ExtensionSwitchPopup.IsOpen = true;
+    }
+
+    private void RefreshExtensionSwitchRows()
+    {
+        _isSyncingExtensionRows = true;
+        try
+        {
+            var features = ExtensionsRegistry.Snapshot();
+            ExtensionSwitchList.ItemsSource = features
+                .Select(feature => new ExtensionSwitchRow(
+                    feature, AppSettings.Current.IsExtensionEnabled(feature.Id)))
+                .ToList();
+            ExtensionEnabledCountText.Text =
+                $"已启用 {ExtensionSettingsLogic.EnabledCount(AppSettings.Current.Extensions)} / {features.Count}";
+        }
+        finally
+        {
+            _isSyncingExtensionRows = false;
+        }
+    }
+
+    private void ExtensionToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingExtensionRows) return;
+        if (sender is not Wpf.Ui.Controls.ToggleSwitch toggle
+            || toggle.DataContext is not ExtensionSwitchRow row)
+        {
+            return;
+        }
+        SetExtensionEnabled(row.Feature, toggle.IsChecked == true);
+    }
+
+    private void ExtensionOpenButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ExtensionSwitchRow row }) return;
+        ExtensionSwitchPopup.IsOpen = false;
+        LaunchExtension(row.Feature);
+    }
+
+    /// <summary>拨动开关：先落盘，再跑生命周期，最后刷新工具栏与计数。</summary>
+    private void SetExtensionEnabled(ExtensionFeature feature, bool enabled)
+    {
+        ExtensionSettingsLogic.SetEnabled(
+            AppSettings.Current.Extensions, feature.Id, enabled);
+        AppStorage.SaveSettings(AppSettings.Current);
+        ApplyExtensionLifecycle(feature, enabled);
+        RebuildExtensionToolbar();
+        RefreshExtensionSwitchRows();
+        SyncToolbarMenuState();
+    }
+
+    private void ApplyExtensionLifecycle(ExtensionFeature feature, bool enabled)
+    {
+        if (feature.Id == "droppoint")
+        {
+            var dropPoints = (System.Windows.Application.Current as App)?.DropPoints;
+            if (enabled) dropPoints?.Start(this);
+            else dropPoints?.ApplySettings();
+            return;
+        }
+
+        if (feature.Id == "quick-look" && !enabled && _quickLookWindow is { } preview)
+        {
+            preview.Close();
+        }
+
+        if (!enabled && _extensionWindows.Remove(feature.Id, out var host))
+        {
+            host.Close();
+        }
+    }
+
+    /// <summary>仅开关/排序变化时重建按钮；SizeChanged 只切 Visibility。</summary>
+    private void RebuildExtensionToolbar()
+    {
+        var features = ExtensionSettingsLogic.VisibleFeatures(
+            ExtensionsRegistry.Snapshot(), AppSettings.Current.Extensions);
+        _extensionToolbarButtons.Clear();
+        ExtensionToolbarPanel.Children.Clear();
+
+        var style = (Style)FindResource("FileTabs.CommandButton");
+        foreach (var feature in features)
+        {
+            var button = new Button
+            {
+                Style = style,
+                ToolTip = feature.Title,
+                Tag = feature,
+                Content = new LucideIcon { Kind = feature.Icon, Width = 14, Height = 14 },
+            };
+            System.Windows.Automation.AutomationProperties.SetName(button, feature.Title);
+            // 稳定的 AutomationId，便于 UI 自动化与辅助技术定位动态按钮。
+            System.Windows.Automation.AutomationProperties.SetAutomationId(
+                button, "Extension_" + feature.Id);
+            button.Click += ExtensionToolbarButton_Click;
+            ExtensionToolbarPanel.Children.Add(button);
+            _extensionToolbarButtons.Add(button);
+        }
+
+        UpdateExtensionToolbarLayout();
+    }
+
+    private void UpdateExtensionToolbarLayout()
+    {
+        var enabledCount = _extensionToolbarButtons.Count;
+        if (enabledCount == 0)
+        {
+            _visibleExtensionCount = 0;
+            ExtensionToolbarSeparator.Visibility = Visibility.Collapsed;
+            ExtensionOverflowButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        // 右侧固定按钮优先占用宽度；扩展区只能吃剩下的部分。
+        double fixedRight = 0;
+        foreach (var child in RightCommandPanel.Children)
+        {
+            if (ReferenceEquals(child, ExtensionToolbarPanel)
+                || ReferenceEquals(child, ExtensionOverflowButton)
+                || ReferenceEquals(child, ExtensionToolbarSeparator))
+            {
+                continue;
+            }
+            if (child is FrameworkElement element) fixedRight += element.ActualWidth;
+        }
+
+        var available = CommandBarGrid.ActualWidth
+                        - LeftCommandPanel.ActualWidth
+                        - fixedRight
+                        - 24;
+        var visible = ExtensionToolbarLayout.ComputeVisibleCount(available, enabledCount);
+        _visibleExtensionCount = visible;
+
+        for (var index = 0; index < _extensionToolbarButtons.Count; index++)
+        {
+            _extensionToolbarButtons[index].Visibility =
+                index < visible ? Visibility.Visible : Visibility.Collapsed;
+        }
+        ExtensionOverflowButton.Visibility =
+            ExtensionToolbarLayout.NeedsOverflow(visible, enabledCount)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        ExtensionToolbarSeparator.Visibility = Visibility.Visible;
+    }
+
+    private void ExtensionToolbarButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: ExtensionFeature feature })
+        {
+            LaunchExtension(feature);
+        }
+    }
+
+    private void ExtensionOverflowButton_Click(object sender, RoutedEventArgs e)
+    {
+        var features = ExtensionSettingsLogic.VisibleFeatures(
+            ExtensionsRegistry.Snapshot(), AppSettings.Current.Extensions);
+        var menu = new ContextMenu
+        {
+            PlacementTarget = ExtensionOverflowButton,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+        };
+        for (var index = _visibleExtensionCount; index < features.Count; index++)
+        {
+            var feature = features[index];
+            // 溢出菜单项带上与工具栏一致的矢量图标，窄窗口下也能一眼认出功能。
+            var item = new MenuItem
+            {
+                Header = feature.Title,
+                Tag = feature,
+                Icon = new LucideIcon { Kind = feature.Icon, Width = 14, Height = 14 },
+            };
+            item.Click += (_, _) =>
+            {
+                if (item.Tag is ExtensionFeature target) LaunchExtension(target);
+            };
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count > 0) menu.Items.Add(new System.Windows.Controls.Separator());
+        var manage = new MenuItem { Header = "管理扩展…" };
+        manage.Click += (_, _) =>
+        {
+            RefreshExtensionSwitchRows();
+            ExtensionSwitchPopup.IsOpen = true;
+        };
+        menu.Items.Add(manage);
+        menu.IsOpen = true;
+    }
+
+    /// <summary>统一调度：Window 走单实例宿主，DropPoint / QuickLook 走专属窗口。</summary>
+    private void LaunchExtension(ExtensionFeature feature)
+    {
+        if (!AppSettings.Current.IsExtensionEnabled(feature.Id)) return;
+
+        switch (feature.Presentation)
+        {
+            case ExtensionPresentation.Window:
+                OpenExtensionWindow(feature);
+                break;
+            case ExtensionPresentation.Custom when feature.Id == "droppoint":
+                (System.Windows.Application.Current as App)?.DropPoints.ShowPadForMainWindow();
+                break;
+            case ExtensionPresentation.Custom when feature.Id == "quick-look":
+                ShowQuickLookForFocusedSelection(showHint: true);
+                break;
+        }
+    }
+
+    private void OpenExtensionWindow(ExtensionFeature feature)
+    {
+        if (_extensionWindows.TryGetValue(feature.Id, out var existing))
+        {
+            if (existing.WindowState == WindowState.Minimized)
+            {
+                existing.WindowState = WindowState.Normal;
+            }
+            existing.Activate();
+            return;
+        }
+
+        var host = new ExtensionHostWindow(feature, BuildExtensionsContext())
         {
             Owner = this,
         };
-        window.ShowDialog();
-
-        if (window.RequestedOpenPath is { } path)
+        host.OpenPathRequested += (_, path) => OpenPathInNewTab(path);
+        host.RefreshRequested += (_, _) =>
         {
-            OpenPathInNewTab(path);
-        }
-        else if (window.RefreshRequested &&
-                 _active is { } tab && tab.CurrentLocation is { } location)
+            if (FocusedTab is { } tab) RefreshTab(tab, tab.CurrentLocation);
+        };
+        host.Closed += (_, _) =>
         {
-            RefreshTab(tab, location);
-        }
+            if (_extensionWindows.TryGetValue(feature.Id, out var tracked)
+                && ReferenceEquals(tracked, host))
+            {
+                _extensionWindows.Remove(feature.Id);
+            }
+        };
+        _extensionWindows[feature.Id] = host;
+        host.Show();
     }
 
     /// <summary>
@@ -3298,7 +3557,8 @@ public partial class MainWindow : FluentWindow
     private ExtensionsContext BuildExtensionsContext()
     {
         var selectedPaths = new List<string>();
-        if (_active?.Browser is { } browser)
+        // 双栏时扩展必须作用于获得焦点的窗格，而不是“当前激活标签”。
+        if (FocusedTab?.Browser is { } browser)
         {
             try
             {
@@ -3312,7 +3572,7 @@ public partial class MainWindow : FluentWindow
 
         return new ExtensionsContext
         {
-            CurrentFolder = CurrentFolderPath(),
+            CurrentFolder = FocusedFolderPath(),
             SelectedPaths = selectedPaths,
         };
     }
@@ -3321,6 +3581,27 @@ public partial class MainWindow : FluentWindow
     {
         ReopenClosedTabMenuItem.IsEnabled = _recentlyClosed.Count > 0;
         OpenTerminalMenuItem.IsEnabled = _active?.CurrentLocation is not null;
+        QuickLookMenuItem.Visibility = AppSettings.Current.IsExtensionEnabled("quick-look")
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private DispatcherTimer? _statusHintTimer;
+
+    /// <summary>2 秒后自动消失的轻提示，不打断操作也不弹模态框。</summary>
+    private void ShowStatusHint(string message)
+    {
+        SyncHintText.Text = message;
+        SyncHintText.Visibility = Visibility.Visible;
+        _statusHintTimer?.Stop();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (ReferenceEquals(_statusHintTimer, timer)) SyncHintText.Visibility = Visibility.Collapsed;
+        };
+        _statusHintTimer = timer;
+        timer.Start();
     }
 
     private void ReopenClosedTab_Click(object sender, RoutedEventArgs e) => ReopenClosedTab();
@@ -3764,10 +4045,9 @@ public partial class MainWindow : FluentWindow
 
     private void DropPointButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!AppSettings.Current.DropPointEnabled)
+        if (!AppSettings.Current.IsExtensionEnabled("droppoint"))
         {
-            MessageBox.Show(this, "拖放中转已在设置中关闭。", "FileTabs",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowStatusHint("请先在“扩展”开关中心开启 DropPoint 拖放中转。");
             return;
         }
         (System.Windows.Application.Current as App)?.DropPoints.ShowPadForMainWindow();
@@ -4246,7 +4526,7 @@ public partial class MainWindow : FluentWindow
             ShortcutAction.NextTab => Claim(() => CycleTabBy(1)),
             ShortcutAction.CopyToOtherPane => Claim(() => TransferFocusedSelectionToOtherPane(move: false)),
             ShortcutAction.MoveToOtherPane => Claim(() => TransferFocusedSelectionToOtherPane(move: true)),
-            ShortcutAction.QuickLook => Claim(ShowQuickLookForFocusedSelection),
+            ShortcutAction.QuickLook => Claim(() => ShowQuickLookForFocusedSelection()),
             ShortcutAction.CommandPalette => Claim(ShowCommandPalette),
             _ => false,
         };
@@ -5604,9 +5884,14 @@ public partial class MainWindow : FluentWindow
             _ = Dispatcher.BeginInvoke(() => ShowCommandPalette());
             return;
         }
-        if (_commandPalette is { IsLoaded: true } existing)
+        // 判定本身在 CommandPaletteLogic.DecideOpen 里，有单测钉住；这里只负责
+        // 执行：只有 Create 才继续往下新建，其余一律复用已有面板。
+        var action = CommandPaletteLogic.DecideOpen(
+            _commandPalette is not null, _commandPalette?.IsLoaded == true);
+        if (action != CommandPaletteOpenAction.Create && _commandPalette is { } existing)
         {
-            existing.Activate();
+            if (action == CommandPaletteOpenAction.ActivateNow) existing.Activate();
+            else existing.Loaded += (_, _) => existing.Activate();
             return;
         }
 
@@ -5644,17 +5929,25 @@ public partial class MainWindow : FluentWindow
         AddCommand("新建标签页", ShortcutAction.NewTab, "new-tab");
         AddCommand("关闭当前标签页", ShortcutAction.CloseTab, "close-tab");
         AddCommand("刷新当前文件夹", ShortcutAction.Refresh, "refresh");
-        AddCommand("快速预览选中项", ShortcutAction.QuickLook, "quick-look");
+        if (AppSettings.Current.IsExtensionEnabled("quick-look"))
+        {
+            AddCommand("快速预览选中项", ShortcutAction.QuickLook, "quick-look");
+        }
         AddCommand("编辑地址栏", ShortcutAction.AddressBar, "address-bar");
         AddCommand("打开历史记录", ShortcutAction.History, "history");
         AddCommand("保存当前标签组为工作区", ShortcutAction.SaveWorkspace, "save-workspace");
         AddCommand("打开 / 切换工作区", ShortcutAction.OpenWorkspace, "open-workspace");
 
-        foreach (var feature in ExtensionsRegistry.Snapshot())
+        // 命令面板只列已启用的扩展；关闭后立即从检索结果消失。
+        foreach (var feature in ExtensionSettingsLogic.VisibleFeatures(
+                     ExtensionsRegistry.Snapshot(), AppSettings.Current.Extensions))
         {
             items.Add(new CommandPaletteItem(
                 CommandPaletteKind.Extension, feature.Title, feature.Description, feature.Id));
         }
+        items.Add(new CommandPaletteItem(
+            CommandPaletteKind.WindowCommand, "管理扩展…", "打开扩展开关中心",
+            "manage-extensions"));
 
         foreach (var workspace in AppStorage.LoadWorkspaces()
                      .OrderByDescending(w => w.LastUsedAt))
@@ -5690,7 +5983,7 @@ public partial class MainWindow : FluentWindow
                 RunCommandPaletteCommand(item.Target);
                 break;
             case CommandPaletteKind.Extension:
-                OpenExtensionsPage(item.Target);
+                if (ExtensionsRegistry.Find(item.Target) is { } feature) LaunchExtension(feature);
                 break;
             case CommandPaletteKind.Workspace:
                 OpenNamedWorkspace(item.Target);
@@ -5718,6 +6011,10 @@ public partial class MainWindow : FluentWindow
                 break;
             case "close-tab":
                 if (_active is { } active) CloseTab(active);
+                break;
+            case "manage-extensions":
+                RefreshExtensionSwitchRows();
+                ExtensionSwitchPopup.IsOpen = true;
                 break;
             case "refresh":
                 RefreshFocused();

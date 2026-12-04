@@ -230,7 +230,7 @@ public partial class App : Application
         DropPoints.EnsurePersistentTray();
         StartupTiming.Mark("tray-ready");
 
-        if (AppSettings.Current.DropPointEnabled)
+        if (AppSettings.Current.IsExtensionEnabled("droppoint"))
         {
             DropPoints.Start(main);
         }

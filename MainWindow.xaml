@@ -360,13 +360,13 @@
                     <RowDefinition Height="4"/>
                     <RowDefinition Height="32"/>
                 </Grid.RowDefinitions>
-                <Grid Grid.Row="0">
+                <Grid x:Name="CommandBarGrid" Grid.Row="0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="LeftCommandPanel" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                 <!-- Native shell views (This PC, Libraries) place their own
                      command bar inside the view; this is the same set of
                      view choices in one place for every folder. -->
@@ -443,7 +443,22 @@
                         <local:LucideIcon Kind="Info" Width="14" Height="14"/>
                     </Button>
                     </StackPanel>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="RightCommandPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- 已启用的扩展图标：固定在「双栏视图」前方，关闭时连同分隔线一起隐藏。
+                             按钮只在开关变化时创建，SizeChanged 只切 Visibility（见 RebuildExtensionToolbar）。 -->
+                        <Border x:Name="ExtensionToolbarSeparator"
+                                Style="{StaticResource FileTabs.CommandSeparator}"
+                                Visibility="Collapsed"/>
+                        <StackPanel x:Name="ExtensionToolbarPanel" Orientation="Horizontal"
+                                    VerticalAlignment="Center"/>
+                        <Button x:Name="ExtensionOverflowButton"
+                                Style="{StaticResource FileTabs.CommandButton}"
+                                Click="ExtensionOverflowButton_Click"
+                                Visibility="Collapsed"
+                                ToolTip="更多已启用的扩展"
+                                AutomationProperties.Name="更多已启用的扩展">
+                            <TextBlock Text="»" FontSize="15" VerticalAlignment="Center"/>
+                        </Button>
                         <!-- 双栏开关放在右侧固定列：左侧按钮组过长时 StackPanel 不折叠，
                              放末尾会被裁掉；贴着「更多操作」才保证任何窗口宽度都可见。 -->
                         <ToggleButton x:Name="SecondPaneButton" Style="{StaticResource FileTabs.CommandToggle}"
@@ -499,7 +514,8 @@
                                           Click="OpenTerminal_Click"
                                           Padding="10,4" MinWidth="180"/>
                                 <Separator/>
-                                <MenuItem Header="快速预览"
+                                <MenuItem x:Name="QuickLookMenuItem"
+                                          Header="快速预览"
                                           InputGestureText="Ctrl+Q"
                                           Click="QuickLookMenuItem_Click"
                                           Padding="10,4" MinWidth="180"/>
@@ -522,29 +538,83 @@
                         </Button.ContextMenu>
                         <local:LucideIcon Kind="Ellipsis" Width="14" Height="14"/>
                     </Button>
-                    <Button x:Name="DropPointButton" Style="{StaticResource FileTabs.CommandButton}"
-                            Click="DropPointButton_Click"
-                            ToolTip="DropPoint 拖放中转 (Shift+CapsLock)"
-                            AutomationProperties.Name="DropPoint 拖放中转 (Shift+CapsLock)">
-                        <local:LucideIcon Kind="Grip" Width="14" Height="14"/>
-                    </Button>
                     <Button x:Name="RecentLocationsButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="RecentLocationsButton_Click"
                             ToolTip="最近访问 (Ctrl+H)"
                             AutomationProperties.Name="最近访问 (Ctrl+H)">
                         <local:LucideIcon Kind="History" Width="14" Height="14"/>
                     </Button>
-                    <ui:Button x:Name="ExtensionsButton" Height="30" Appearance="Transparent"
-                               Margin="6,0,2,0" Padding="7,0"
-                               Click="ExtensionsButton_Click" ToolTip="扩展"
-                               AutomationProperties.Name="扩展">
-                        <StackPanel Orientation="Horizontal">
-                            <local:LucideIcon Kind="Blocks" Width="10" Height="10" Foreground="#3A7CB8"/>
-                            <TextBlock Text="扩展" Margin="3,0,0,0" FontSize="12"
-                                       Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                        </StackPanel>
-                    </ui:Button>
+                    <Button x:Name="ExtensionsButton" Width="30" Height="30" Padding="0"
+                            Style="{StaticResource FileTabs.CommandButton}"
+                            Click="ExtensionsButton_Click" ToolTip="扩展管理"
+                            AutomationProperties.Name="扩展管理">
+                        <local:LucideIcon Kind="Blocks" Width="14" Height="14"/>
+                    </Button>
                 </StackPanel>
+
+                <!-- 扩展开关中心：锚定在右上角「扩展管理」按钮下方。
+                     只列 ExtensionsRegistry 的 6 个内置扩展，全部默认关闭。 -->
+                <Popup x:Name="ExtensionSwitchPopup"
+                       PlacementTarget="{Binding ElementName=ExtensionsButton}"
+                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
+                       HorizontalOffset="-250">
+                    <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="1" CornerRadius="8" Width="360"
+                            Padding="12,10,12,10">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top">
+                                <Grid>
+                                    <TextBlock Text="扩展管理" FontSize="14" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="ExtensionEnabledCountText"
+                                               HorizontalAlignment="Right"
+                                               VerticalAlignment="Center"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                </Grid>
+                                <TextBlock Text="开启后图标将固定在「双栏视图」前方。"
+                                           Margin="0,2,0,0" FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                            </StackPanel>
+                            <ScrollViewer Margin="0,8,0,0" MaxHeight="400"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl x:Name="ExtensionSwitchList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <local:LucideIcon Kind="{Binding Icon}" Width="15" Height="15"
+                                                                  Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12"/>
+                                                    <TextBlock Text="{Binding Description}" FontSize="11"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="2" Content="打开" Height="26" Padding="8,0"
+                                                        Margin="0,0,8,0"
+                                                        Visibility="{Binding OpenButtonVisibility}"
+                                                        Click="ExtensionOpenButton_Click"/>
+                                                <ui:ToggleSwitch Grid.Column="3"
+                                                                 AutomationProperties.AutomationId="{Binding ToggleAutomationId}"
+                                                                 IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                                                 Checked="ExtensionToggle_Changed"
+                                                                 Unchecked="ExtensionToggle_Changed"
+                                                                 VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                </Popup>
                 </Grid>
 
                 <!-- 第二行：导航按钮 + 地址 + 搜索。 -->
@@ -921,7 +991,7 @@
                      主地址栏（152KB code-behind 耦合太深），只保留后退/前进/
                      上一级/刷新与可点击编辑的路径显示；不接 Ctrl+L。 -->
                 <DockPanel Grid.Column="2" LastChildFill="True">
-                    <Border DockPanel.Dock="Top" Height="36" Padding="4,0"
+                    <Border DockPanel.Dock="Top" Height="38" Padding="4,0"
                             Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                             BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                             BorderThickness="0,0,0,1">
@@ -950,7 +1020,7 @@
                             AutomationProperties.Name="刷新">
                                 <local:LucideIcon Kind="RefreshCw" Width="12" Height="12"/>
                             </Button>
-                            <Grid Margin="4,4,0,4">
+                            <Grid Margin="4,2,0,2">
                                 <!-- 只读路径显示：外包透明 Border 铺满整条窄栏，避免路径较短时
                                      点击右侧或上下空白区域无法进入编辑（Enter 提交 / Escape 取消）。 -->
                                 <Border x:Name="SecondaryPathArea"
@@ -965,6 +1035,8 @@
                                 </Border>
                                 <ui:TextBox x:Name="SecondaryPathBox"
                                             VerticalAlignment="Stretch"
+                                            Padding="6,0"
+                                            VerticalContentAlignment="Center"
                                             Visibility="Collapsed"
                                             SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
                                             SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"

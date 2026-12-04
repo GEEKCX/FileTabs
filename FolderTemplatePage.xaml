@@ -36,6 +36,8 @@
         <Border Style="{StaticResource PageCard}">
             <StackPanel>
                 <TextBlock Text="目录模板" Style="{StaticResource SectionTitle}"/>
+                <TextBlock Text="用法：先新建或管理模板，选择模板并填写名称/编号，确认预览后点“创建文件夹”；创建完成会自动在主窗口打开结果目录。"
+                           Style="{StaticResource PageHint}"/>
                 <Grid Margin="0,12,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="96"/>

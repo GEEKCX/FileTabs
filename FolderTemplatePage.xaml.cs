@@ -14,11 +14,11 @@ namespace FileTabs;
 /// </summary>
 public partial class FolderTemplatePage : UserControl
 {
-    private readonly ExtensionsWindow _owner;
+    private readonly IExtensionHost _owner;
     private List<FolderTemplate> _templates = new();
     private bool _isInitializing = true;
 
-    public FolderTemplatePage(ExtensionsWindow owner)
+    public FolderTemplatePage(IExtensionHost owner)
     {
         _owner = owner;
         InitializeComponent();
@@ -185,7 +185,7 @@ public partial class FolderTemplatePage : UserControl
     private void ManageTemplates_Click(object sender, RoutedEventArgs e)
     {
         var selectedName = (TemplateCombo.SelectedItem as FolderTemplate)?.Name;
-        var window = new TemplateManagerWindow(selectedName) { Owner = _owner };
+        var window = new TemplateManagerWindow(selectedName) { Owner = _owner.OwnerWindow };
         window.ShowDialog();
         ReloadTemplates(window.SelectedTemplateName ?? selectedName);
     }
@@ -204,14 +204,13 @@ public partial class FolderTemplatePage : UserControl
             {
                 FolderTemplateService.CreateFolders(plan);
             }
-            _owner.RequestedOpenPath = planSet.Plans[0].Folders[0].FullPath;
-            _owner.DialogResult = true;
-            _owner.Close();
+            _owner.RequestOpenPath(planSet.Plans[0].Folders[0].FullPath);
+            _owner.CloseHost();
         }
         catch (Exception ex) when (ex is ArgumentException or IOException
             or UnauthorizedAccessException or NotSupportedException)
         {
-            MessageBox.Show(_owner, ex.Message, "创建文件夹失败",
+            MessageBox.Show(_owner.OwnerWindow, ex.Message, "创建文件夹失败",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             UpdatePreview();
         }

@@ -34,9 +34,15 @@
         <Border Style="{StaticResource PageCard}">
             <StackPanel>
                 <TextBlock Text="目录清单" Style="{StaticResource SectionTitle}"/>
-                <TextBlock x:Name="FolderText" Style="{StaticResource PageHint}"/>
+                <DockPanel Margin="0,4,0,0">
+                    <Button x:Name="ChooseFolderButton" DockPanel.Dock="Right"
+                            Content="选择文件夹…" Height="28"
+                            Click="ChooseFolder_Click"/>
+                    <TextBlock x:Name="FolderText" Style="{StaticResource PageHint}"
+                               VerticalAlignment="Center" Margin="0"/>
+                </DockPanel>
 
-                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <WrapPanel Margin="0,12,0,0">
                     <TextBlock Text="格式" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <ComboBox x:Name="FormatCombo" Width="176" Height="32"
                               SelectedIndex="0" VerticalContentAlignment="Center">
@@ -52,7 +58,7 @@
                               IsChecked="True" Margin="16,0,0,0" VerticalAlignment="Center"/>
                     <CheckBox x:Name="IncludeHiddenCheck" Content="包含隐藏项"
                               Margin="16,0,0,0" VerticalAlignment="Center"/>
-                </StackPanel>
+                </WrapPanel>
 
                 <TextBlock Text="CSV 适合 Excel 核对，Markdown 适合贴进文档，JSON 适合脚本处理；大小按字节写入 CSV/JSON，Markdown 使用可读单位。"
                            Style="{StaticResource PageHint}"/>

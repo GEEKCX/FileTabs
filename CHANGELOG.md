@@ -7,6 +7,20 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.6.1] - 2026-12-04
+
+### Added
+
+- **扩展开关中心**：工具栏右上角「扩展」改为下拉开关面板，6 个内置扩展（目录模板、批量重命名、目录清单、目录清理、DropPoint、QuickLook）默认全部关闭；开启后图标出现在「双栏视图」前方，开关状态持久化到 `settings.json`。
+- **独立插件窗口**：4 个工具类扩展改为统一的非模态单实例小窗（`ExtensionHostWindow`），可一边对照文件列表一边操作；DropPoint 与 QuickLook 收编进同一套开关与命令面板检索。
+- **窄窗口扩展溢出**：工具栏可用宽度不足时，超出部分的扩展图标折叠进 `»` 菜单，不挤压「双栏视图」和右侧系统按钮。
+
+### Changed
+
+- 扩展生命周期统一收口：`Ctrl+Q` / QuickLook 菜单项随开关启停；关闭 DropPoint 会立即注销 `Shift+CapsLock` 热键并隐藏托盘中转点，常驻托盘图标仍保留用于找回主窗口。
+- 设置页移除重复的「启用拖放中转」开关，改为指向扩展开关中心的提示。
+- 命令面板只列已启用的扩展，关闭后立即从检索结果消失。
+
 ## [1.6.0] - 2026-12-04
 
 ### Added

@@ -31,6 +31,17 @@ public sealed record CommandPaletteItem(
     };
 }
 
+/// <summary>命令面板被重复触发时该做什么。</summary>
+public enum CommandPaletteOpenAction
+{
+    /// <summary>当前没有面板：新建唯一的那一个。</summary>
+    Create,
+    /// <summary>已有面板且已加载：直接激活，不再新建。</summary>
+    ActivateNow,
+    /// <summary>已有面板但还没 Loaded：复用它，等加载完再激活。</summary>
+    ActivateWhenLoaded,
+}
+
 /// <summary>
 /// 命令面板的纯逻辑：过滤与排序不依赖任何 WPF 窗口，便于单测。
 /// 匹配规则是"空格分隔的每个词都要在标题或副标题里出现"（不区分大小写），
@@ -83,6 +94,19 @@ public static class CommandPaletteLogic
 
     public static string Normalize(string? query)
         => (query ?? string.Empty).Trim();
+
+    /// <summary>
+    /// 面板是非模态窗口，重复触发只能存在一个。Show 返回早于 Loaded，
+    /// 所以"有实例但未加载"也必须复用（挂一次性 Loaded 再激活），
+    /// 不能因为它还没加载就新建第二个。
+    /// </summary>
+    public static CommandPaletteOpenAction DecideOpen(bool hasInstance, bool isLoaded)
+    {
+        if (!hasInstance) return CommandPaletteOpenAction.Create;
+        return isLoaded
+            ? CommandPaletteOpenAction.ActivateNow
+            : CommandPaletteOpenAction.ActivateWhenLoaded;
+    }
 
     private static bool MatchesAllTokens(CommandPaletteItem item, string[] tokens)
     {

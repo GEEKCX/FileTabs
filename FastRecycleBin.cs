@@ -68,7 +68,8 @@ public static class FastRecycleBin
         try
         {
             if (!TryBuildPlan(path, out var plan)) return false;
-            var outcome = TryRecycleCore(plan);
+            var outcome = TryRecycleCore(
+                plan, notify: () => NotifyShell(plan.SourcePath, plan.RecycleRoot));
             if (outcome == FastRecycleOutcome.Recycled)
             {
                 ShellFileOperations.InvalidateReadCaches();

@@ -36,6 +36,16 @@ public static class DualPaneSyncLogic
         => !isInitialNavigation
             && ShouldFollow(enabled, secondPaneVisible, leaderPath, followerPath);
 
+    /// <summary>
+    /// 切换详细信息 / 预览 / 原生侧边栏时，shell 会先导航到临时位置再回到
+    /// 原目录（RenavigateCurrentLocation）。这一趟不是用户切换文件夹，
+    /// 联动必须整体跳过，否则另一窗格会被带到临时路径再被拉回来。
+    /// 任一侧处于窗格重建中都跳过。
+    /// </summary>
+    public static bool ShouldSkipFollowForPaneRebuild(
+        bool primaryRebuilding, bool secondaryRebuilding)
+        => primaryRebuilding || secondaryRebuilding;
+
     /// <summary>路径归一：去掉末尾分隔符（根目录 "C:\" 变成 "C:"），null 视为空串。</summary>
     public static string NormalizePath(string? path)
         => (path ?? string.Empty).TrimEnd(

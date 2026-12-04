@@ -63,6 +63,24 @@ public partial class CommandPaletteWindow : Window
         }
     }
 
+    /// <summary>
+    /// 鼠标点过结果项后焦点会落到列表上，QueryBox 的 PreviewKeyDown 不再
+    /// 触发；这里补上 Enter / Esc，键盘用户在"点一下再回车"时不会失效。
+    /// </summary>
+    private void ResultList_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            Execute(ResultList.SelectedItem as CommandPaletteItem);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            Close();
+            e.Handled = true;
+        }
+    }
+
     private void MoveSelection(int delta)
     {
         if (ResultList.Items.Count == 0) return;

@@ -13,20 +13,30 @@
         <TextBlock x:Name="HintText" DockPanel.Dock="Top" Margin="0,0,0,6"
                    FontSize="11"
                    Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+        <!-- 输入框与结果列表必须显式跟主题：WPF 默认 TextBox / ListBox 在深色
+             主题下仍是白色表面，结果项用的是浅色文字，会直接看不见。 -->
         <TextBox x:Name="QueryBox" DockPanel.Dock="Top" Height="32"
                  VerticalContentAlignment="Center"
+                 Padding="8,0"
+                 Background="{DynamicResource FileTabs.FieldFillBrush}"
+                 Foreground="{DynamicResource FileTabs.ChromeTextBrush}"
+                 CaretBrush="{DynamicResource FileTabs.ChromeTextBrush}"
+                 BorderBrush="{DynamicResource FileTabs.DividerBrush}"
                  TextChanged="QueryBox_TextChanged"
                  PreviewKeyDown="QueryBox_PreviewKeyDown"
                  AutomationProperties.Name="命令面板搜索"/>
         <ListBox x:Name="ResultList" Margin="0,10,0,0"
                  HorizontalContentAlignment="Stretch"
+                 Background="{DynamicResource FileTabs.FieldFillBrush}"
                  BorderThickness="1"
                  BorderBrush="{DynamicResource FileTabs.DividerBrush}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  MouseDoubleClick="ResultList_MouseDoubleClick"
+                 KeyDown="ResultList_KeyDown"
                  AutomationProperties.Name="命令面板结果">
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Grid Margin="2,3">
+                    <Grid Margin="2,3,12,3">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>

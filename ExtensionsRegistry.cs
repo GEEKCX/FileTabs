@@ -2,20 +2,33 @@ using System.Windows;
 
 namespace FileTabs;
 
+/// <summary>扩展的承载形态：独立小窗 / 锚定浮层 / 专属窗口（Custom）。</summary>
+public enum ExtensionPresentation
+{
+    Window,
+    Popup,
+    Custom,
+}
+
 /// <summary>
-/// 扩展中心里展示的一个功能条目。
-/// Id 用于页面缓存与去重；CreateContent 惰性创建功能页面。
+/// 扩展开关中心与工具栏共用的功能元数据。
+/// Id 决定持久化键与单实例键；CreateContent 仅 Window 形态使用。
 /// </summary>
 public sealed record ExtensionFeature(
     string Id,
     string Title,
     string Description,
     LucideIconKind Icon,
-    Func<ExtensionsWindow, FrameworkElement> CreateContent);
+    ExtensionPresentation Presentation,
+    Func<IExtensionHost, FrameworkElement>? CreateContent = null,
+    bool IsModal = false,
+    double DefaultWidth = 640,
+    double DefaultHeight = 520,
+    double MinWidth = 480,
+    double MinHeight = 380);
 
 /// <summary>
-/// 打开扩展中心时的宿主快照。功能页面只依赖这份数据，
-/// 不再各自向 ExtensionsWindow 加专用属性。
+/// 打开扩展时的宿主快照。页面只依赖这份数据，不再各自向宿主加专用属性。
 /// </summary>
 public sealed class ExtensionsContext
 {
@@ -27,8 +40,10 @@ public sealed class ExtensionsContext
 }
 
 /// <summary>
-/// 扩展功能注册表：新增功能时在静态构造里追加一个 Register 调用，
-/// 提供一个 UserControl 即可出现在扩展中心左侧导航，不引入插件加载系统。
+/// 扩展功能注册表：6 个内置扩展的唯一真源。新增功能时在静态构造里
+/// 追加一个 Register 调用即可同时获得开关中心条目、工具栏按钮与
+/// 命令面板检索；不引入插件加载系统。
+/// 所有内置扩展默认关闭（开关状态在 AppSettings.Extensions 中，缺省即 false）。
 /// </summary>
 public static class ExtensionsRegistry
 {
@@ -47,38 +62,74 @@ public static class ExtensionsRegistry
     /// <summary>获取全部已注册功能（按注册顺序）。</summary>
     public static IReadOnlyList<ExtensionFeature> Snapshot() => Features.ToList();
 
+    /// <summary>按 Id 查找；不存在时返回 null。</summary>
+    public static ExtensionFeature? Find(string id)
+        => Features.FirstOrDefault(feature =>
+            string.Equals(feature.Id, id, StringComparison.Ordinal));
+
     static ExtensionsRegistry()
     {
-        // 注册项一：目录模板（由旧的单功能扩展窗口整体迁移而来）。
         Register(new ExtensionFeature(
             "folder-template",
             "目录模板",
-            "把重复的文件操作保存成可复用模板。",
-            LucideIconKind.Folder,
-            owner => new FolderTemplatePage(owner)));
+            "把重复的目录结构保存成可复用模板。",
+            LucideIconKind.FolderPlus,
+            ExtensionPresentation.Window,
+            host => new FolderTemplatePage(host),
+            DefaultWidth: 620,
+            DefaultHeight: 580,
+            MinWidth: 520,
+            MinHeight: 440));
 
-        // 注册项二：批量重命名（使用宿主传入的当前选中项）。
         Register(new ExtensionFeature(
             "batch-rename",
             "批量重命名",
             "按模板批量改名，执行前预览冲突。",
             LucideIconKind.Pencil,
-            owner => new BatchRenamePage(owner)));
+            ExtensionPresentation.Window,
+            host => new BatchRenamePage(host),
+            DefaultWidth: 640,
+            DefaultHeight: 560,
+            MinWidth: 540,
+            MinHeight: 420));
 
-        // 注册项三：把当前目录导出成清单文件。
         Register(new ExtensionFeature(
             "folder-inventory",
             "目录清单",
             "导出目录内容为 CSV、Markdown 或 JSON。",
             LucideIconKind.Table2,
-            owner => new FolderInventoryPage(owner)));
+            ExtensionPresentation.Window,
+            host => new FolderInventoryPage(host),
+            DefaultWidth: 640,
+            DefaultHeight: 520,
+            MinWidth: 540,
+            MinHeight: 420));
 
-        // 注册项四：扫描空目录、大文件和超期文件。
         Register(new ExtensionFeature(
             "folder-cleanup",
             "目录清理",
             "找出空文件夹、大文件和长期未改动的文件。",
             LucideIconKind.BrushCleaning,
-            owner => new DirectoryCleanupPage(owner)));
+            ExtensionPresentation.Window,
+            host => new DirectoryCleanupPage(host),
+            DefaultWidth: 720,
+            DefaultHeight: 580,
+            MinWidth: 620,
+            MinHeight: 460));
+
+        // DropPoint / QuickLook 保持各自专属窗口，由 MainWindow 的 Custom 启动器托管。
+        Register(new ExtensionFeature(
+            "droppoint",
+            "DropPoint 拖放中转",
+            "跨窗口置顶拖放中转站（Shift+CapsLock）。",
+            LucideIconKind.Grip,
+            ExtensionPresentation.Custom));
+
+        Register(new ExtensionFeature(
+            "quick-look",
+            "QuickLook 快速预览",
+            "单选文件一键预览图片与文本（Ctrl+Q）。",
+            LucideIconKind.Eye,
+            ExtensionPresentation.Custom));
     }
 }

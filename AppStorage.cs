@@ -79,6 +79,35 @@ public sealed class RenameHistory
 }
 
 /// <summary>
+/// 单个 Window 类扩展记住的最近尺寸。键为扩展 Id，只在用户主动
+/// 调整后写入；超出工作区的尺寸由宿主夹取。
+/// </summary>
+public sealed class ExtensionWindowSize
+{
+    public double Width { get; set; }
+    public double Height { get; set; }
+}
+
+/// <summary>
+/// settings.json 里的 Extensions 节点。Enabled 中未出现的 Id 一律视为
+/// false（全新安装即 6 项全关）；Version 用于后续结构演进。
+/// 用字典而不是 6 个 bool，新增扩展时不需要改类定义。
+/// </summary>
+public sealed class ExtensionSettings
+{
+    public int Version { get; set; } = ExtensionSettingsLogic.CurrentVersion;
+
+    public Dictionary<string, bool> Enabled { get; set; } =
+        new(StringComparer.Ordinal);
+
+    public Dictionary<string, int> Order { get; set; } =
+        new(StringComparer.Ordinal);
+
+    public Dictionary<string, ExtensionWindowSize> WindowSizes { get; set; } =
+        new(StringComparer.Ordinal);
+}
+
+/// <summary>
 /// App-wide user settings. Current is a lazy singleton: loaded once on first
 /// access, then treated as the authoritative in-memory state for the process.
 /// Persisted explicitly via AppStorage.SaveSettings.
@@ -120,8 +149,20 @@ public sealed class AppSettings
     /// </summary>
     public bool RedirectFolders { get; set; }
 
-    /// <summary>Enable the DropPoint drag-and-drop staging pad.</summary>
-    public bool DropPointEnabled { get; set; } = true;
+    /// <summary>
+    /// 扩展开关与排序。默认全空 = 6 个内置扩展全部关闭。
+    /// </summary>
+    public ExtensionSettings Extensions { get; set; } = new();
+
+    /// <summary>
+    /// 旧版 DropPoint 顶层开关，仅为兼容老 settings.json 而保留（读写往返）。
+    /// 新版一律以 <see cref="Extensions"/> 为准；升级时不自动迁移为开启。
+    /// </summary>
+    public bool DropPointEnabled { get; set; }
+
+    /// <summary>该扩展是否启用（统一入口，避免各处各自读字典）。</summary>
+    public bool IsExtensionEnabled(string id)
+        => ExtensionSettingsLogic.IsEnabled(Extensions, id);
 
     /// <summary>
     /// 删除时优先尝试本地固定 NTFS 卷的快速回收站（直接 MoveFileExW 成
@@ -271,6 +312,7 @@ public enum TerminalKind
 [JsonSourceGenerationOptions(
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals)]
 [JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(ExtensionSettings))]
 [JsonSerializable(typeof(SessionData))]
 [JsonSerializable(typeof(List<Bookmark>))]
 [JsonSerializable(typeof(IEnumerable<Bookmark>))]

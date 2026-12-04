@@ -31,6 +31,13 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public bool HasCompletedNavigation { get; private set; }
 
     /// <summary>
+    /// 当前是否处于"切换窗格可见性"引起的临时跳转（先离开原目录再回来）。
+    /// 双栏联动必须跳过这一趟，否则副窗格会把另一窗格带到“此电脑”。
+    /// 返回成功后会清空，返回到原目录那一趟按正常导航处理。
+    /// </summary>
+    public bool IsPaneRebuildNavigation => _paneRebuildTarget is not null;
+
+    /// <summary>
     /// Location known for this tab before the shell view exists. Saved sessions
     /// restore background tabs from this property instead of creating a view.
     /// </summary>
@@ -265,7 +272,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public BrowserTab(string initialPath, string? initialTitle = null)
     {
-        _currentPath = initialPath;
+        _currentPath = NormalizeNavigationPath(initialPath);
         _title = string.IsNullOrWhiteSpace(initialTitle)
             ? CheapTitleFor(initialPath)
             : initialTitle!;
@@ -557,6 +564,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public async Task NavigateToAsync(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
+        // JSON / 外部工具常把 Windows 路径写成正斜杠；SHParseDisplayName
+        // 解析失败会静默回落到“此电脑”，所以先归一成反斜杠形式。
+        path = NormalizeNavigationPath(path);
 
         var previousPath = Browser?.NavigationLog?.CurrentLocation?.ParsingName ?? _committedPath;
         var previousTitle = Browser?.NavigationLog?.CurrentLocation?.Name is { Length: > 0 } committedName
@@ -731,6 +741,32 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (Browser is { IsHandleCreated: true } browser)
         {
             ThemeManager.ApplyShellTheme(browser.Handle);
+        }
+    }
+
+    /// <summary>
+    /// 把真实文件系统路径归一成 shell 能解析的形式：仅处理盘符 / UNC 路径，
+    /// shell 命名空间（::{...}）与相对路径原样返回，避免 Path.GetFullPath
+    /// 把 CLSID 路径拼成当前目录下的怪路径。
+    /// </summary>
+    internal static string NormalizeNavigationPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return path;
+        var rooted = (path.Length >= 3
+                      && char.IsLetter(path[0])
+                      && path[1] == ':'
+                      && (path[2] == '/' || path[2] == '\\'))
+                     || path.StartsWith(@"\\", StringComparison.Ordinal)
+                     || path.StartsWith("//", StringComparison.Ordinal);
+        if (!rooted) return path;
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException
+            or PathTooLongException or System.Security.SecurityException)
+        {
+            return path;
         }
     }
 

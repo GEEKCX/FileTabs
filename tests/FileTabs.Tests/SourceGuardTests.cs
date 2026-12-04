@@ -73,6 +73,20 @@ public sealed partial class SourceGuardTests
     }
 
     [Fact]
+    public void CommandPaletteReuse_GoesThroughTheTestedDecision()
+    {
+        var main = ReadSource("MainWindow.xaml.cs");
+        // 回退风险：旧条件只在 IsLoaded 为真时复用，于是"已 Show 但未 Loaded"
+        // 期间的第二次快捷键会新建第二个面板。抽取后必须走纯判定。
+        Assert.DoesNotContain("_commandPalette is { IsLoaded: true }", main);
+        Assert.Contains("CommandPaletteLogic.DecideOpen(", main);
+
+        var logic = ReadSource("CommandPaletteLogic.cs");
+        Assert.Contains("ActivateWhenLoaded", logic);
+        Assert.Contains("ActivateNow", logic);
+    }
+
+    [Fact]
     public void ShellEnumeration_OnlyHappensInWhitelistedFiles()
     {
         // 每个匹配都必须由白名单解释：browser.Items / browser.SelectedItems

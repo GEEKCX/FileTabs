@@ -172,4 +172,23 @@ public sealed class FastRecycleBinTests : IDisposable
         var header = File.ReadAllBytes(Path.Combine(bin, "$IFILE01"));
         Assert.Equal(7, BitConverter.ToInt64(header, 8));
     }
+
+    [Fact]
+    public void SuccessfulRecycleNotifiesShell()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var source = Path.Combine(_root, "notify.txt");
+        File.WriteAllText(source, "x");
+
+        var plan = new FastRecyclePlan(
+            source, bin, "NOTE01", 1, 1024 * 1024, false, DateTime.UtcNow);
+
+        var notifications = 0;
+        var outcome = FastRecycleBin.TryRecycleCore(
+            plan, notify: () => notifications++);
+
+        Assert.Equal(FastRecycleOutcome.Recycled, outcome);
+        Assert.Equal(1, notifications);
+    }
 }

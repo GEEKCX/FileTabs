@@ -15,32 +15,58 @@ public partial class FolderInventoryPage : UserControl
 {
     private const int PreviewLimit = 1000;
 
-    private readonly ExtensionsWindow _owner;
+    private readonly IExtensionHost _owner;
     private CancellationTokenSource? _cancellation;
     private bool _isBusy;
+    // 当前标签不是普通目录时，允许在窗口内另选一个目录再导出。
+    private string? _root;
 
-    public FolderInventoryPage(ExtensionsWindow owner)
+    public FolderInventoryPage(IExtensionHost owner)
     {
         _owner = owner;
         InitializeComponent();
 
-        if (owner.Context.CurrentFolder is { } folder)
-        {
-            FolderText.Text = $"当前目录：{folder}";
-        }
-        else
-        {
-            FolderText.Text = "当前标签不在普通目录中，无法导出清单。";
-            ExportButton.IsEnabled = false;
-        }
+        _root = owner.Context.CurrentFolder;
+        UpdateFolderState();
 
         // 关掉扩展中心时停止后台扫描，避免窗口已关闭还继续扫盘。
         owner.Closed += (_, _) => _cancellation?.Cancel();
     }
 
+    private void UpdateFolderState()
+    {
+        if (_root is { } folder)
+        {
+            FolderText.Text = $"当前目录：{folder}";
+            ExportButton.IsEnabled = !_isBusy;
+        }
+        else
+        {
+            FolderText.Text = "当前标签不在普通目录中，点击右侧“选择文件夹…”指定要导出的目录。";
+            ExportButton.IsEnabled = false;
+        }
+    }
+
+    private void ChooseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            ShowNewFolderButton = false,
+            UseDescriptionForTitle = true,
+            Description = "选择要导出清单的目录",
+        };
+        if (_root is { } current && Directory.Exists(current)) dialog.SelectedPath = current;
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+
+        _root = dialog.SelectedPath;
+        PreviewList.ItemsSource = null;
+        ScanStatusText.Text = "";
+        UpdateFolderState();
+    }
+
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy || _owner.Context.CurrentFolder is not { } root) return;
+        if (_isBusy || _root is not { } root) return;
 
         var format = SelectedFormat();
         var extension = format switch
@@ -62,7 +88,7 @@ public partial class FolderInventoryPage : UserControl
             AddExtension = true,
             FileName = DefaultFileName(root, extension),
         };
-        if (dialog.ShowDialog(_owner) != true) return;
+        if (dialog.ShowDialog(_owner.OwnerWindow) != true) return;
 
         var options = new InventoryOptions(
             Recursive: RecursiveCheck.IsChecked == true,
@@ -111,7 +137,7 @@ public partial class FolderInventoryPage : UserControl
             or ArgumentException)
         {
             ScanStatusText.Text = "导出失败。";
-            MessageBox.Show(_owner, ex.Message, "导出目录清单失败",
+            MessageBox.Show(_owner.OwnerWindow, ex.Message, "导出目录清单失败",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
@@ -145,7 +171,7 @@ public partial class FolderInventoryPage : UserControl
     private void SetBusy(bool busy)
     {
         _isBusy = busy;
-        ExportButton.IsEnabled = !busy && _owner.Context.CurrentFolder is not null;
+        ExportButton.IsEnabled = !busy && _root is not null;
         CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         ScanProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         FormatCombo.IsEnabled = !busy;

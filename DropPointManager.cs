@@ -44,7 +44,7 @@ public sealed class DropPointManager : IDisposable
     {
         if (_disposed) return;
         _mainWindow ??= Application.Current?.MainWindow;
-        if (AppSettings.Current.DropPointEnabled)
+        if (AppSettings.Current.IsExtensionEnabled("droppoint"))
         {
             EnsureTray();
             RegisterHotKey();
@@ -112,7 +112,7 @@ public sealed class DropPointManager : IDisposable
         {
             Icon = _trayIcon,
             // 未开拖放中转时托盘只负责找回主窗口，文案不能还写“拖放中转”。
-            Text = AppSettings.Current.DropPointEnabled ? "FileTabs 拖放中转" : "FileTabs",
+            Text = AppSettings.Current.IsExtensionEnabled("droppoint") ? "FileTabs 拖放中转" : "FileTabs",
             Visible = true,
             ContextMenuStrip = _trayMenu,
         };
@@ -122,7 +122,7 @@ public sealed class DropPointManager : IDisposable
             // 左键先确保主窗口可见；开了拖放中转再按光标弹托盘点。
             if (args.Button != System.Windows.Forms.MouseButtons.Left) return;
             ShowMainWindow();
-            if (AppSettings.Current.DropPointEnabled) ShowPadAtCursor();
+            if (AppSettings.Current.IsExtensionEnabled("droppoint")) ShowPadAtCursor();
         };
     }
 
@@ -142,7 +142,7 @@ public sealed class DropPointManager : IDisposable
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开主窗口", null, (_, _) => ShowMainWindow());
-        if (AppSettings.Current.DropPointEnabled)
+        if (AppSettings.Current.IsExtensionEnabled("droppoint"))
         {
             menu.Items.Add("新建托盘点", null, (_, _) => ShowPadAtCursor());
         }
@@ -159,7 +159,7 @@ public sealed class DropPointManager : IDisposable
         var old = _trayMenu;
         _trayMenu = BuildTrayMenu();
         _tray.ContextMenuStrip = _trayMenu;
-        _tray.Text = AppSettings.Current.DropPointEnabled ? "FileTabs 拖放中转" : "FileTabs";
+        _tray.Text = AppSettings.Current.IsExtensionEnabled("droppoint") ? "FileTabs 拖放中转" : "FileTabs";
         old?.Dispose();
     }
 
@@ -191,25 +191,37 @@ public sealed class DropPointManager : IDisposable
     {
         if (_hotKey is not null) return;
         _hotKey = _mainWindow is { } window ? GlobalHotKey.TryRegister(window) : null;
-        if (_hotKey is not null) _hotKey.Pressed += OnHotKey;
+        if (_hotKey is not null)
+        {
+            _hotKey.Pressed += OnHotKey;
+            // 开关状态变化时把热键生命周期写进 app.log，便于运行态核验
+            // （GlobalHotKey 成功注册时已有一行 registered）。
+            AppStorage.Log("DropPoint hotkey: active after switch-on.");
+        }
+        else
+        {
+            AppStorage.Log("DropPoint hotkey: unavailable after switch-on.");
+        }
     }
 
     private void UnregisterHotKey()
     {
-        _hotKey?.Dispose();
+        if (_hotKey is null) return;
+        _hotKey.Dispose();
         _hotKey = null;
+        AppStorage.Log("DropPoint hotkey: unregistered after switch-off.");
     }
 
     public void OnHotKey()
     {
-        if (!AppSettings.Current.DropPointEnabled) return;
+        if (!AppSettings.Current.IsExtensionEnabled("droppoint")) return;
         ShowPadAtCursor();
     }
 
     /// <summary>Open a pad on the monitor containing FileTabs.</summary>
     public void ShowPadForMainWindow()
     {
-        if (!AppSettings.Current.DropPointEnabled) return;
+        if (!AppSettings.Current.IsExtensionEnabled("droppoint")) return;
         var monitor = _mainWindow is { } window
             ? DropPointWindow.GetMonitorForWindow(window)
             : DropPointWindow.GetMonitorForCursor();
@@ -219,13 +231,13 @@ public sealed class DropPointManager : IDisposable
     /// <summary>Open a pad on the monitor containing the mouse cursor.</summary>
     public void ShowPadAtCursor()
     {
-        if (!AppSettings.Current.DropPointEnabled) return;
+        if (!AppSettings.Current.IsExtensionEnabled("droppoint")) return;
         ShowOrCreatePad(DropPointWindow.GetMonitorForCursor());
     }
 
     private void ShowOrCreatePad(IntPtr monitor)
     {
-        if (!AppSettings.Current.DropPointEnabled) return;
+        if (!AppSettings.Current.IsExtensionEnabled("droppoint")) return;
         var monitorDevice = DropPointWindow.GetMonitorDeviceName(monitor);
 
         // Reuse an empty pad before creating another one. This keeps repeated

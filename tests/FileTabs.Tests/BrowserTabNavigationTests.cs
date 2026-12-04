@@ -128,4 +128,28 @@ public sealed class BrowserTabNavigationTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void NormalizeNavigationPath_ConvertsForwardSlashesToShellForm()
+    {
+        // SHParseDisplayName 不接受正斜杠；API / settings 里的 C:/... 如果
+        // 不归一，导航会静默回落到“此电脑”。
+        Assert.Equal(@"C:\Users\11713\AppData",
+            BrowserTab.NormalizeNavigationPath("C:/Users/11713/AppData"));
+        Assert.Equal(@"\\server\share\folder",
+            BrowserTab.NormalizeNavigationPath("//server/share/folder"));
+
+        // 已经是反斜杠的路径保持不变。
+        Assert.Equal(@"C:\Windows\System32",
+            BrowserTab.NormalizeNavigationPath(@"C:\Windows\System32"));
+    }
+
+    [Fact]
+    public void NormalizeNavigationPath_LeavesShellNamespacesAndRelativeInputAlone()
+    {
+        const string thisPc = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+        Assert.Equal(thisPc, BrowserTab.NormalizeNavigationPath(thisPc));
+        Assert.Equal("relative-folder", BrowserTab.NormalizeNavigationPath("relative-folder"));
+        Assert.Equal(string.Empty, BrowserTab.NormalizeNavigationPath(string.Empty));
+    }
 }

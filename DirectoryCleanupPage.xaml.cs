@@ -19,15 +19,17 @@ public partial class DirectoryCleanupPage : UserControl
 {
     private const int StaleLimit = 1000;
 
-    private readonly ExtensionsWindow _owner;
+    private readonly IExtensionHost _owner;
     private readonly ObservableCollection<CleanupRow> _emptyRows = new();
     private readonly ObservableCollection<CleanupRow> _largestRows = new();
     private readonly ObservableCollection<CleanupRow> _staleRows = new();
     private CancellationTokenSource? _cancellation;
     private bool _isBusy;
     private bool _hasLoaded;
+    // 当前标签不是普通目录时，允许在窗口内另选一个目录再扫描。
+    private string? _root;
 
-    public DirectoryCleanupPage(ExtensionsWindow owner)
+    public DirectoryCleanupPage(IExtensionHost owner)
     {
         _owner = owner;
         InitializeComponent();
@@ -35,33 +37,56 @@ public partial class DirectoryCleanupPage : UserControl
         LargestList.ItemsSource = _largestRows;
         StaleList.ItemsSource = _staleRows;
 
-        if (owner.Context.CurrentFolder is { } folder)
-        {
-            FolderText.Text = $"当前目录：{folder}";
-        }
-        else
-        {
-            FolderText.Text = "当前标签不在普通目录中，无法扫描。";
-            ScanButton.IsEnabled = false;
-        }
+        _root = owner.Context.CurrentFolder;
+        UpdateRootState();
 
         Loaded += async (_, _) =>
         {
             // 页面在功能切换时会被重新挂载，只自动扫描第一次。
             if (_hasLoaded) return;
             _hasLoaded = true;
-            await ScanAsync();
+            if (_root is not null) await ScanAsync();
         };
 
         // 关掉扩展中心时停止后台扫描，避免窗口已关闭还继续扫盘。
         owner.Closed += (_, _) => _cancellation?.Cancel();
     }
 
+    private void UpdateRootState()
+    {
+        if (_root is { } folder)
+        {
+            FolderText.Text = $"当前目录：{folder}";
+            ScanButton.IsEnabled = !_isBusy;
+        }
+        else
+        {
+            FolderText.Text = "当前标签不在普通目录中，点击“选择文件夹…”指定要扫描的目录。";
+            ScanButton.IsEnabled = false;
+        }
+    }
+
+    private async void ChooseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            ShowNewFolderButton = false,
+            UseDescriptionForTitle = true,
+            Description = "选择要扫描的目录",
+        };
+        if (_root is { } current && Directory.Exists(current)) dialog.SelectedPath = current;
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+
+        _root = dialog.SelectedPath;
+        UpdateRootState();
+        await ScanAsync();
+    }
+
     private async void Scan_Click(object sender, RoutedEventArgs e) => await ScanAsync();
 
     private async Task ScanAsync()
     {
-        if (_isBusy || _owner.Context.CurrentFolder is not { } root) return;
+        if (_isBusy || _root is not { } root) return;
 
         _cancellation = new CancellationTokenSource();
         SetBusy(true);
@@ -90,7 +115,7 @@ public partial class DirectoryCleanupPage : UserControl
             or ArgumentException)
         {
             ScanStatusText.Text = "扫描失败。";
-            MessageBox.Show(_owner, ex.Message, "目录清理扫描失败",
+            MessageBox.Show(_owner.OwnerWindow, ex.Message, "目录清理扫描失败",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
@@ -180,7 +205,7 @@ public partial class DirectoryCleanupPage : UserControl
 
         var preview = string.Join("\n", rows.Take(8).Select(row => row.Path));
         if (rows.Count > 8) preview += "\n…";
-        var confirm = MessageBox.Show(_owner,
+        var confirm = MessageBox.Show(_owner.OwnerWindow,
             $"将把 {rows.Count} 项移入回收站：\n\n{preview}",
             "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (confirm != MessageBoxResult.Yes) return;
@@ -193,12 +218,12 @@ public partial class DirectoryCleanupPage : UserControl
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or COMException or OperationCanceledException or InvalidOperationException)
         {
-            MessageBox.Show(_owner, ex.Message, "删除失败",
+            MessageBox.Show(_owner.OwnerWindow, ex.Message, "删除失败",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        _owner.RefreshRequested = true;
+        _owner.RequestRefresh();
         await ScanAsync();
     }
 
@@ -216,7 +241,7 @@ public partial class DirectoryCleanupPage : UserControl
     private void SetBusy(bool busy)
     {
         _isBusy = busy;
-        ScanButton.IsEnabled = !busy && _owner.Context.CurrentFolder is not null;
+        ScanButton.IsEnabled = !busy && _root is not null;
         CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         ScanProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         RecursiveCheck.IsEnabled = !busy;

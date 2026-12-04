@@ -20,12 +20,12 @@ namespace FileTabs;
 /// </summary>
 public partial class BatchRenamePage : UserControl
 {
-    private readonly ExtensionsWindow _owner;
+    private readonly IExtensionHost _owner;
     private readonly ObservableCollection<RenameRow> _rows = new();
     private RenamePlan? _plan;
     private bool _isInitializing = true;
 
-    public BatchRenamePage(ExtensionsWindow owner)
+    public BatchRenamePage(IExtensionHost owner)
     {
         _owner = owner;
         InitializeComponent();
@@ -40,9 +40,7 @@ public partial class BatchRenamePage : UserControl
             });
         }
 
-        SelectionSummaryText.Text = owner.Context.CurrentFolder is { } folder
-            ? $"当前目录：{folder}　已选 {_rows.Count} 项"
-            : $"已选 {_rows.Count} 项";
+        UpdateSummary();
 
         Loaded += (_, _) =>
         {
@@ -50,6 +48,46 @@ public partial class BatchRenamePage : UserControl
             UpdatePreview();
             RefreshUndoState();
         };
+    }
+
+    private void UpdateSummary()
+    {
+        SelectionSummaryText.Text = _owner.Context.CurrentFolder is { } folder
+            ? $"当前目录：{folder}　已选 {_rows.Count} 项"
+            : $"已选 {_rows.Count} 项";
+    }
+
+    /// <summary>没有选中项时窗口会进入空列表空状态，这里提供一个显式入口。</summary>
+    private void AddFiles_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "添加要重命名的文件",
+            Multiselect = true,
+            CheckFileExists = true,
+            Filter = "所有文件 (*.*)|*.*",
+        };
+        if (_owner.Context.CurrentFolder is { } folder && Directory.Exists(folder))
+        {
+            dialog.InitialDirectory = folder;
+        }
+        if (dialog.ShowDialog(_owner.OwnerWindow) != true) return;
+
+        var existing = _rows
+            .Select(row => row.SourcePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in dialog.FileNames)
+        {
+            if (!existing.Add(path)) continue;
+            _rows.Add(new RenameRow
+            {
+                SourcePath = path,
+                OldName = Path.GetFileName(path),
+            });
+        }
+
+        UpdateSummary();
+        if (!_isInitializing) UpdatePreview();
     }
 
     private void Input_Changed(object sender, RoutedEventArgs e)
@@ -182,7 +220,7 @@ public partial class BatchRenamePage : UserControl
         if (history.Items.Count > 0)
         {
             AppStorage.SaveRenameHistory(history);
-            _owner.RefreshRequested = true;
+            _owner.RequestRefresh();
         }
 
         // 把成功的行改指向新路径，后续还能基于当前状态继续套模板。
@@ -212,7 +250,7 @@ public partial class BatchRenamePage : UserControl
                        string.Join("\n", failures.Take(10)) +
                        (failures.Count > 10 ? "\n…" : "");
         }
-        MessageBox.Show(_owner, message, "批量重命名",
+        MessageBox.Show(_owner.OwnerWindow, message, "批量重命名",
             MessageBoxButton.OK,
             failures.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
     }
@@ -294,7 +332,7 @@ public partial class BatchRenamePage : UserControl
             row.NewName = Path.GetFileName(oldPath);
         }
 
-        _owner.RefreshRequested = true;
+        _owner.RequestRefresh();
         RefreshUndoState();
         UpdatePreview();
 
@@ -305,7 +343,7 @@ public partial class BatchRenamePage : UserControl
                        string.Join("\n", failures.Take(10)) +
                        (failures.Count > 10 ? "\n…" : "");
         }
-        MessageBox.Show(_owner, message, "撤销重命名",
+        MessageBox.Show(_owner.OwnerWindow, message, "撤销重命名",
             MessageBoxButton.OK,
             failures.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
     }

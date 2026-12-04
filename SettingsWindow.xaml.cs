@@ -47,7 +47,6 @@ public partial class SettingsWindow : Window
         ShowPreviewPaneCheckBox.IsChecked = AppSettings.Current.ShowPreviewPane;
         ShowNativeCommandBarCheckBox.IsChecked = AppSettings.Current.ShowNativeCommandBar;
         SearchSortByNameCheckBox.IsChecked = AppSettings.Current.SearchSortByName;
-        DropPointEnabledCheckBox.IsChecked = AppSettings.Current.DropPointEnabled;
         FastRecycleEnabledCheckBox.IsChecked = AppSettings.Current.FastRecycleEnabled;
         CaptureExplorerCheckBox.IsChecked = AppSettings.Current.CaptureExplorer;
         RedirectFoldersCheckBox.IsChecked = NativeRedirect.IsInstalled();
@@ -351,7 +350,6 @@ public partial class SettingsWindow : Window
         AppSettings.Current.ShowNativeCommandBar = ShowNativeCommandBarCheckBox.IsChecked == true;
         AppSettings.Current.SearchSortByName = SearchSortByNameCheckBox.IsChecked == true;
         AppSettings.Current.CaptureExplorer = CaptureExplorerCheckBox.IsChecked == true;
-        AppSettings.Current.DropPointEnabled = DropPointEnabledCheckBox.IsChecked == true;
         AppSettings.Current.FastRecycleEnabled = FastRecycleEnabledCheckBox.IsChecked == true;
         AppSettings.Current.RestoreLastSession = RestoreLastSessionCheckBox.IsChecked == true;
         AppSettings.Current.Terminal =

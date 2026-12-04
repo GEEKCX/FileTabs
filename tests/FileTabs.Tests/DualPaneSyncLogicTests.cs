@@ -119,4 +119,20 @@ public sealed class DualPaneSyncLogicTests
         // 只有一步联动导航发生，没有循环。
         Assert.Equal(1, steps);
     }
+
+    [Fact]
+    public void PaneRebuildNavigationSuppressesFollow()
+    {
+        // 切换详细信息 / 预览窗格会让 shell 先跳到临时位置再回来；这一趟
+        // 不是用户导航，联动必须忽略，否则另一窗格被带到临时目录。
+        Assert.True(DualPaneSyncLogic.ShouldSkipFollowForPaneRebuild(
+            primaryRebuilding: true, secondaryRebuilding: false));
+        Assert.True(DualPaneSyncLogic.ShouldSkipFollowForPaneRebuild(
+            primaryRebuilding: false, secondaryRebuilding: true));
+        Assert.True(DualPaneSyncLogic.ShouldSkipFollowForPaneRebuild(
+            primaryRebuilding: true, secondaryRebuilding: true));
+
+        // 两侧都不在重建时按正常联动规则继续。
+        Assert.False(DualPaneSyncLogic.ShouldSkipFollowForPaneRebuild(false, false));
+    }
 }

@@ -236,7 +236,8 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="默认路径" Style="{StaticResource SettingsFieldLabel}"/>
                             <TextBox x:Name="NewTabPathBox" Grid.Column="1"
-                                     Height="30" VerticalContentAlignment="Center"/>
+                                     Height="30" VerticalContentAlignment="Center"
+                                     ToolTip="可直接输入文件夹路径；以 :: 开头的是 Windows 特殊位置（如“此电脑”）的 shell 标识。"/>
                             <Button Grid.Column="2" Content="浏览…" Width="68" Height="30"
                                     Click="Browse_Click" Margin="8,0,0,0"/>
                         </Grid>
@@ -322,10 +323,8 @@
                                   Content="Everything 搜索结果按文件名排序"
                                   Style="{StaticResource SettingsCheckBox}"
                                   Margin="0,12,0,0"/>
-                        <CheckBox x:Name="DropPointEnabledCheckBox"
-                                  Content="启用拖放中转（Shift+CapsLock 唤起临时托盘点）"
-                                  Style="{StaticResource SettingsCheckBox}"
-                                  Margin="0,8,0,0"/>
+                        <TextBlock Text="拖放中转、快速预览等扩展请在工具栏右上角“扩展”中按需开启；开启后对应的工具栏图标、快捷键与菜单项才会出现。"
+                                   Style="{StaticResource SettingsHint}" Margin="0,8,0,0"/>
                     </StackPanel>
                 </Border>
 
