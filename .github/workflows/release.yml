@@ -36,7 +36,7 @@ jobs:
           if ($env:GITHUB_REF -like 'refs/tags/v*') {
             $version = $env:GITHUB_REF.Substring('refs/tags/v'.Length)
           } else {
-            # 输入走环境变量，避免 ${{ }} 在 PowerShell 双引号内先于校验执行。
+            # 输入走环境变量，避免 GitHub 表达式在 PowerShell 双引号内先于校验执行。
             $version = $env:INPUT_VERSION
           }
           if ($version -notmatch '^\d+\.\d+\.\d+$') {
