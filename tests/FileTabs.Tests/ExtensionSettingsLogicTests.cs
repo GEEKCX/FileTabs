@@ -115,4 +115,38 @@ public sealed class ExtensionSettingsLogicTests
         var features = new[] { Feature("droppoint", 0) };
         Assert.Empty(ExtensionSettingsLogic.VisibleFeatures(features, new ExtensionSettings()));
     }
+
+    [Fact]
+    public void RegisteredExtensionIconsAreUniqueAndDistinctFromFixedToolbarIcons()
+    {
+        var fixedToolbarIcons = new HashSet<LucideIconKind>
+        {
+            LucideIconKind.PanelRight,
+            LucideIconKind.FolderPlus,
+            LucideIconKind.Scissors,
+            LucideIconKind.Copy,
+            LucideIconKind.ClipboardPaste,
+            LucideIconKind.Trash2,
+            LucideIconKind.Pencil,
+            LucideIconKind.Terminal,
+            LucideIconKind.Info,
+            LucideIconKind.Columns2,
+            LucideIconKind.RefreshCw,
+            LucideIconKind.Ellipsis,
+            LucideIconKind.History,
+            LucideIconKind.Blocks,
+        };
+
+        var features = ExtensionsRegistry.Snapshot();
+        var icons = features.Select(f => f.Icon).ToList();
+
+        Assert.Equal(icons.Count, icons.Distinct().Count());
+        foreach (var feature in features)
+        {
+            Assert.DoesNotContain(feature.Icon, fixedToolbarIcons);
+            Assert.True(LucideIcon.TryGetBounds(feature.Icon, out var bounds),
+                $"扩展 {feature.Id} 的图标 {feature.Icon} 无法解析为有效几何图形");
+            Assert.True(bounds.Width > 0 && bounds.Height > 0);
+        }
+    }
 }

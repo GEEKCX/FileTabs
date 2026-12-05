@@ -442,6 +442,13 @@
                             AutomationProperties.Name="属性">
                         <local:LucideIcon Kind="Info" Width="14" Height="14"/>
                     </Button>
+                    <!-- 当前目录实时过滤（Ctrl+Shift+F）：不依赖 Everything。 -->
+                    <Button x:Name="FilterDirectoryButton" Style="{StaticResource FileTabs.CommandButton}"
+                            Click="FilterDirectoryButton_Click" ToolTip="过滤当前目录 (Ctrl+Shift+F)"
+                            AutomationProperties.Name="过滤当前目录 (Ctrl+Shift+F)">
+                        <!-- LucideIcon 没有漏斗图标种类，这里沿用搜索框的 SymbolIcon 做法。 -->
+                        <ui:SymbolIcon Symbol="Filter20" FontSize="14"/>
+                    </Button>
                     </StackPanel>
                     <StackPanel x:Name="RightCommandPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- 已启用的扩展图标：固定在「双栏视图」前方，关闭时连同分隔线一起隐藏。
@@ -950,6 +957,118 @@
             </Grid>
         </Border>
 
+        <!-- 当前目录实时过滤（Ctrl+Shift+F / 工具栏过滤按钮）：紧凑浮条。
+             它必须是独立的一行而不是盖在文件列表上——WindowsFormsHost 的
+             airspace 永远压在 WPF 元素之上；匹配结果放在下面的 Popup
+             （独立 HWND）里，同样是为了能浮在原生视图上。 -->
+        <Border x:Name="DirectoryFilterBar" DockPanel.Dock="Top" Height="36" Padding="8,0"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{DynamicResource FileTabs.DividerBrush}"
+                BorderThickness="0,0,0,1"
+                Visibility="Collapsed">
+            <Grid>
+                <!-- PRD 7.5：清单枚举超过 150ms 才显示微型进度条。 -->
+                <ProgressBar x:Name="DirectoryFilterProgressBar" Height="2"
+                                VerticalAlignment="Bottom" IsIndeterminate="True"
+                                Visibility="Collapsed"/>
+                <DockPanel>
+                <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Filter20" FontSize="14"
+                               VerticalAlignment="Center" Margin="0,0,6,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <TextBlock DockPanel.Dock="Left" Text="过滤当前目录：" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <Button x:Name="DirectoryFilterCloseButton" DockPanel.Dock="Right"
+                        Width="26" Height="26" Padding="0" Margin="8,0,0,0"
+                        Style="{StaticResource FileTabs.IconButtonBase}"
+                        Click="DirectoryFilterClose_Click" ToolTip="关闭过滤 (Esc)"
+                        AutomationProperties.Name="关闭过滤">
+                    <local:LucideIcon Kind="X" Width="11" Height="11"/>
+                </Button>
+                <TextBlock x:Name="DirectoryFilterCountText" DockPanel.Dock="Right"
+                           VerticalAlignment="Center" Margin="10,0,0,0"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           AutomationProperties.AutomationId="DirectoryFilterCount"/>
+                <Button x:Name="DirectoryFilterRecursiveButton" DockPanel.Dock="Right"
+                        Height="24" Padding="8,0" Margin="10,0,0,0" FontSize="12"
+                        Content="在子目录中递归搜索"
+                        Click="DirectoryFilterRecursive_Click"
+                        ToolTip="在当前目录及子目录中本地递归搜索（上限 2,000 项 / 5 秒）"/>
+                <ToggleButton x:Name="DirectoryFilterFoldersOnly" DockPanel.Dock="Right"
+                              Content="仅文件夹" Margin="10,0,0,0"
+                              Style="{StaticResource SearchFilterChip}"
+                              Checked="DirectoryFilterFoldersOnly_Changed"
+                              Unchecked="DirectoryFilterFoldersOnly_Changed"/>
+                <ui:TextBox x:Name="DirectoryFilterBox" Width="360" MaxWidth="480"
+                            Height="26" VerticalAlignment="Center"
+                            PlaceholderText="输入关键词过滤当前目录"
+                            ToolTip="输入关键词实时过滤；↑↓ 选择结果，Enter 定位，Esc 退出过滤"
+                            ClearButtonEnabled="True"
+                            VerticalContentAlignment="Center"
+                            SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
+                            SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                            SelectionOpacity="1"
+                            TextChanged="DirectoryFilterBox_TextChanged"
+                            PreviewKeyDown="DirectoryFilterBox_PreviewKeyDown"
+                            KeyDown="DirectoryFilterBox_KeyDown"
+                            GotKeyboardFocus="DirectoryFilterBox_GotKeyboardFocus"
+                            LostKeyboardFocus="DirectoryFilterBox_LostKeyboardFocus"/>
+                </DockPanel>
+            </Grid>
+        </Border>
+
+        <!-- 匹配结果：键盘可达的轻量列表。双击打开，Enter / 菜单在原生列表里定位并选中。 -->
+        <Popup x:Name="DirectoryFilterPopup" PlacementTarget="{Binding ElementName=DirectoryFilterBar}"
+               Placement="Bottom" HorizontalOffset="8" StaysOpen="True" AllowsTransparency="True">
+            <Border Width="520"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource FileTabs.DividerBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="4">
+                <Grid>
+                    <ListBox x:Name="DirectoryFilterResults" BorderThickness="0" Background="Transparent"
+                             MaxHeight="340"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             PreviewMouseLeftButtonUp="DirectoryFilterResults_PreviewMouseLeftButtonUp"
+                             PreviewKeyDown="DirectoryFilterResults_PreviewKeyDown"
+                             GotKeyboardFocus="DirectoryFilterResults_GotKeyboardFocus"
+                             LostKeyboardFocus="DirectoryFilterResults_LostKeyboardFocus">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="6,3" ToolTip="{Binding FullName}">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Detail}"
+                                               FontSize="{x:Static SystemFonts.MessageFontSize}"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Name}"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                        <ListBox.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="在当前列表定位并选中" Click="DirectoryFilterLocate_Click"/>
+                                <MenuItem Header="打开" Click="DirectoryFilterOpen_Click"/>
+                                <MenuItem Header="复制完整路径" Click="DirectoryFilterCopyPath_Click"/>
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                    </ListBox>
+                    <!-- 无匹配空状态（PRD 7.3）：两个轻按钮。 -->
+                    <StackPanel x:Name="DirectoryFilterEmptyPanel" Margin="12,10" Visibility="Collapsed">
+                        <TextBlock x:Name="DirectoryFilterEmptyHint" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button Content="清除过滤" Height="26" Padding="10,0"
+                                    Click="DirectoryFilterClear_Click"/>
+                            <Button Content="在子目录中本地递归搜索" Height="26" Padding="10,0" Margin="8,0,0,0"
+                                    Click="DirectoryFilterRecursive_Click"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Popup>
+
         <!-- Body: shell view on the left, Everything results panel on the right. -->
         <Grid x:Name="BodyGrid">
             <Grid.ColumnDefinitions>
@@ -1163,12 +1282,57 @@
                                        Text="0 个结果"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <TextBlock Text="在 Everything 中打开"
+                            <TextBlock x:Name="OpenEverythingLink" Text="在 Everything 中打开"
                                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                        VerticalAlignment="Center" Cursor="Hand"
                                        MouseLeftButtonDown="OpenEverything_Click"/>
                         </StackPanel>
-                        </DockPanel>
+                    </DockPanel>
+                    </Border>
+                    <!-- 本地扫描模式（Everything 不可用 / 超时后的降级）：温和引导条 +
+                         进度与「停止」。引导条只在没勾"以后不再提示"时出现。 -->
+                    <Border x:Name="LocalSearchHint" DockPanel.Dock="Top" Padding="8,6"
+                            Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock x:Name="LocalSearchHintText" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <TextBlock Text="安装 Everything 可获得全盘毫秒级索引" Cursor="Hand"
+                                           ToolTip="https://www.voidtools.com"
+                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                           MouseLeftButtonDown="LearnEverything_Click"/>
+                                <CheckBox x:Name="LocalSearchDismissCheck" Content="以后不再提示"
+                                          Margin="12,0,0,0" FontSize="12" VerticalAlignment="Center"
+                                          Checked="LocalSearchDismiss_Changed"
+                                          Unchecked="LocalSearchDismiss_Changed"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="LocalSearchProgress" DockPanel.Dock="Top" Padding="8,5"
+                            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1" Visibility="Collapsed">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel>
+                                <Button x:Name="LocalSearchStopButton" DockPanel.Dock="Right"
+                                        Content="停止" Height="22" Padding="10,0" FontSize="12"
+                                        Click="LocalSearchStop_Click" ToolTip="停止本地扫描"
+                                        Visibility="Collapsed"/>
+                                <TextBlock x:Name="LocalSearchStatusText" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           AutomationProperties.AutomationId="LocalSearchStatus"/>
+                            </DockPanel>
+                            <!-- PRD 7.5：本地递归搜索超过 200ms 才显示加载指示器。 -->
+                            <ProgressBar x:Name="LocalSearchProgressBar" Grid.Row="1" Height="3"
+                                            Margin="0,4,0,0" IsIndeterminate="True" Visibility="Collapsed"/>
+                        </Grid>
                     </Border>
                     <Border DockPanel.Dock="Top" Padding="8,5,8,4"
                             Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"

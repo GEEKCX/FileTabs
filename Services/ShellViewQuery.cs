@@ -281,6 +281,55 @@ internal static class ShellViewQuery
     }
 
     /// <summary>
+    /// 在原生列表里选中、聚焦并滚动到指定文件系统条目。O(1)：把条目自己的
+    /// pidl 直接交给 <c>IFolderView.SelectAndFocusItems</c>，不枚举视图，
+    /// 选中之后仍然由原生视图持有选择状态，右键菜单与拖放的保真度不变。
+    /// 条目不在当前视图里（被隐藏、属于别的文件夹）时返回 false。
+    /// </summary>
+    public static bool TrySelectItemByPath(ExplorerBrowser browser, string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath)) return false;
+        var view = GetFolderView(browser);
+        if (view is null) return false;
+
+        var pidl = IntPtr.Zero;
+        var childArray = IntPtr.Zero;
+        try
+        {
+            // 解析成绝对 pidl；视图里的条目是它的最后一段（相对当前文件夹的子项）。
+            if (SHParseDisplayName(fullPath, IntPtr.Zero, out pidl, 0, out _) != 0
+                || pidl == IntPtr.Zero)
+            {
+                return false;
+            }
+            // SelectAndFocusItems 要的是"指向子 pidl 的指针数组"，不是 pidl 本身。
+            childArray = Marshal.AllocHGlobal(IntPtr.Size);
+            Marshal.WriteIntPtr(childArray, ILFindLastID(pidl));
+            return view.SelectAndFocusItems(
+                1, childArray,
+                SvsiSelection | SvsiDeselectOthers | SvsiEnsureVisible | SvsiFocused) == 0;
+        }
+        finally
+        {
+            if (childArray != IntPtr.Zero) Marshal.FreeHGlobal(childArray);
+            if (pidl != IntPtr.Zero) Marshal.FreeCoTaskMem(pidl);
+            Marshal.ReleaseComObject(view);
+        }
+    }
+
+    private const uint SvsiSelection = 0x00000001;
+    private const uint SvsiDeselectOthers = 0x00000004;
+    private const uint SvsiEnsureVisible = 0x00000008;
+    private const uint SvsiFocused = 0x00000010;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SHParseDisplayName(
+        string name, IntPtr bindContext, out IntPtr pidl, uint attributesIn, out uint attributesOut);
+
+    [DllImport("shlwapi.dll", ExactSpelling = true)]
+    private static extern IntPtr ILFindLastID(IntPtr pidl);
+
+    /// <summary>
     /// 调用原生 <c>IShellView.Refresh()</c> 强制重新枚举当前文件夹内容，
     /// 等价于 Windows 资源管理器 F5，同时保留滚动位置、不污染导航历史。
     /// </summary>
@@ -362,6 +411,13 @@ internal static class ShellViewQuery
         void Item(int iItemIndex, out IntPtr ppidl);
         [PreserveSig] int ItemCount(uint uFlags, out int pcItems);
         [PreserveSig] int Items(uint uFlags, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+        // IFolderView 的后续槽位：没用到的方法也要占位，vtable 顺序才对得上。
+        void GetSpacing();
+        void GetDefaultSpacing();
+        void GetAutoArrange();
+        void PutAutoArrange();
+        [PreserveSig] int SelectItem(int iItemIndex, uint dwFlags);
+        [PreserveSig] int SelectAndFocusItems(uint cidl, IntPtr childPidlArray, uint dwFlags);
     }
 
     [ComImport]

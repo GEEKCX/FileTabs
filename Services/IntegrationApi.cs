@@ -16,13 +16,36 @@ public sealed record ApiRequest(
 /// <summary>state 里的一个标签。</summary>
 public sealed record ApiTab(string Path, string Title, bool Active);
 
-/// <summary>state 返回的窗口快照：标签、工作区名、最近访问与双栏状态。</summary>
+/// <summary>
+/// state 里的检索快照（只读）：当前目录过滤条与搜索面板此刻的状态。
+/// 外部脚本靠它在没有 Everything 的环境里验证本地降级链路，不需要读屏。
+/// </summary>
+public sealed record ApiSearchState(
+    bool FilterVisible,
+    string FilterQuery,
+    int FilterMatched,
+    int FilterTotal,
+    double FilterMilliseconds,
+    string? SearchBackend,
+    string SearchQuery,
+    int SearchCount,
+    string? SearchStatus);
+
+/// <summary>
+/// state 返回的窗口快照：标签、工作区名、最近访问与双栏状态。
+/// </summary>
 public sealed record ApiState(
     int ActiveIndex,
     IReadOnlyList<ApiTab> Tabs,
     IReadOnlyList<string> Workspaces,
     IReadOnlyList<string> Recent,
-    bool SecondPane);
+    bool SecondPane)
+{
+    /// <summary>
+    /// 可选的检索快照。为 null 时整个键不输出，旧调用方看到的 v1 JSON 不变。
+    /// </summary>
+    public ApiSearchState? Search { get; init; }
+}
 
 /// <summary>run 可以执行的只读 / 纯导航命令。</summary>
 public sealed record ApiCommand(string Id, string Title, string Description);

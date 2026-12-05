@@ -1,0 +1,723 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.IO.Enumeration;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shell;
+using System.Windows.Threading;
+using System.Diagnostics;
+using Microsoft.WindowsAPICodePack.Controls;
+using Microsoft.WindowsAPICodePack.Shell;
+// WinForms (UseWindowsForms) and WPF both define these names; WPF wins here.
+using DataFormats = System.Windows.DataFormats;
+using DragDropEffects = System.Windows.DragDropEffects;
+using DragEventArgs = System.Windows.DragEventArgs;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using MessageBox = System.Windows.MessageBox;
+using Point = System.Windows.Point;
+using Button = System.Windows.Controls.Button;
+using MenuItem = System.Windows.Controls.MenuItem;
+using TextBlock = System.Windows.Controls.TextBlock;
+using StackPanel = System.Windows.Controls.StackPanel;
+using Clipboard = System.Windows.Clipboard;
+using ContextMenu = System.Windows.Controls.ContextMenu;
+using MessageBoxButton = System.Windows.MessageBoxButton;
+using MessageBoxResult = System.Windows.MessageBoxResult;
+using Wpf.Ui.Controls;
+
+namespace FileTabs;
+
+/// <summary>
+/// 标签条领域：标签集合的创建/激活/关闭、惰性物化与加载浮层、统一宽度与
+/// 标题栏布局、拖动排序、标题栏拖动窗口，以及按路径开标签。
+/// 标签集合与"当前激活标签"是其余领域（双栏、地址栏、搜索、会话）的只读
+/// 状态源，都从这里取。跨标签文件拖放在 TabDropCoordinator。
+/// </summary>
+internal sealed class TabStripController
+{
+    private readonly MainWindow _window;
+    private bool _isClosing => _window.IsClosing;
+
+    // 构造函数运行在窗口的 InitializeComponent 之前（XAML 加载期间就可能
+    // 触发事件胶水），所以这里只订阅自己的集合与计时器，不碰任何控件。
+    internal TabStripController(MainWindow window)
+    {
+        _window = window;
+        _tabs.CollectionChanged += (_, _) =>
+        {
+            UpdateTabCount();
+            UpdateTabWidth();
+        };
+        _tabLoadingWatchdog.Tick += (_, _) => HandleTabLoadingTimeout();
+    }
+
+    /// <summary>主标签栏的运行时集合；其它领域只读它，增删与激活一律走这里。</summary>
+    internal ObservableCollection<BrowserTab> Tabs => _tabs;
+
+    /// <summary>当前激活的标签。</summary>
+    internal BrowserTab? Active => _active;
+
+    /// <summary>窗口任意处的新按下让未触发的标题栏拖动失效。</summary>
+    internal void CancelTitleBarDrag() => _isTitleBarDragArmed = false;
+
+    /// <summary>整批替换标签（套用工作区）之前调用：停掉加载看门狗并清掉加载态。</summary>
+    internal void ResetLoadingOverlay()
+    {
+        _tabLoadingWatchdog.Stop();
+        _loadingTab = null;
+    }
+
+    private readonly ObservableCollection<BrowserTab> _tabs = new();
+    private BrowserTab? _active;
+    private BrowserTab? _dragTab;
+    private System.Windows.Point _dragStart;
+    private bool _isDraggingTab;
+    private System.Windows.Point _titleBarDragStart;
+    private bool _isTitleBarDragArmed;
+    private readonly DispatcherTimer _tabLoadingWatchdog = new() { Interval = TimeSpan.FromSeconds(3) };
+    private BrowserTab? _loadingTab;
+    private bool _loadingFallbackApplied;
+
+    private void UpdateTabCount() => _window.TabCountText.Text = _tabs.Count.ToString();
+
+    internal void TabListButton_Click(object sender, RoutedEventArgs e)
+    {
+        _window.TabListMenu.PlacementTarget = _window.TabListButton;
+        _window.TabListMenu.IsOpen = true;
+    }
+
+    internal void TabListMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        _window.TabListMenu.Items.Clear();
+        foreach (var tab in _tabs)
+        {
+            var item = new MenuItem
+            {
+                Header = tab.Title,
+                IsChecked = tab.IsActive,
+                ToolTip = tab.CurrentPath,
+            };
+            item.Click += (_, _) => ActivateTab(tab);
+            _window.TabListMenu.Items.Add(item);
+        }
+    }
+
+    // Sizes of the pieces WPF-UI puts to the right of the TitleBar Header.
+    // Keep these in sync with MainWindow.xaml.
+    private const double CaptionButtonWidth = 44;   // minimise / maximise / close
+    private const double TabListButtonWidth = 30;
+    private const double TabListButtonMargin = 6;
+    private const double TitleBarTrailingChromeWidth =
+        TabListButtonWidth + TabListButtonMargin + 3 * CaptionButtonWidth;
+
+    internal const double TabScoopWidth = 8;
+    private const double TabStripLeftInset = 8;
+    private const double MenuButtonSlotWidth = 34;   // menu button 30 + right margin 4
+    private const double NewTabButtonSlotWidth = 30; // new-tab button 28 + left margin 2
+    // Keep a bare patch of title bar next to the new-tab button so the window
+    // can still be dragged when the tab strip is full.
+    private const double TitleBarDragZoneWidth = 96;
+    private const double TabMinWidth = 64;
+    internal const double TabMaxWidth = 240;
+
+    internal void UpdateTitleBarLayout()
+    {
+        double headerLeft;
+        try
+        {
+            headerLeft = _window.TabBar.TransformToAncestor(_window.MainTitleBar).Transform(new System.Windows.Point()).X;
+        }
+        catch (InvalidOperationException)
+        {
+            return; // 还没挂进可视树
+        }
+
+        // Header 在 WPF-UI 模板里不定宽，内容多宽就撑多宽，会把右侧按钮挤出窗口，
+        // 所以这里直接定死宽度。
+        var available = _window.MainTitleBar.ActualWidth - headerLeft - TitleBarTrailingChromeWidth;
+        if (available <= 0) return;
+        _window.TabBar.Width = available;
+    }
+
+    /// <summary>
+    /// 标签统一宽度：按标签区宽度均分，限制在 64~240。标签条宽度取实际内容
+    /// 宽度，让 + 紧跟最后一块标签；内容放不下时收窄标签条，把 + 留在右端。
+    /// </summary>
+    internal void UpdateTabWidth()
+    {
+        var tabBarWidth = _window.TabBar.ActualWidth;
+        if (tabBarWidth <= 0) return;
+        var stripSpace =
+            tabBarWidth - MenuButtonSlotWidth - NewTabButtonSlotWidth - TitleBarDragZoneWidth;
+        if (stripSpace <= 0) return;
+
+        var count = Math.Max(1, _tabs.Count);
+        var bodyWidth = Math.Clamp(
+            (stripSpace - TabStripLeftInset - TabScoopWidth) / count,
+            TabMinWidth,
+            TabMaxWidth);
+
+        // TabWidth 是标签项目的宽度，比标签体左右各宽 8px 给反向外圆弧留位；
+        // 标签体本身靠项目上的 Margin="8,0" 内缩，所以两块标签体依然紧挨着。
+        _window.TabWidth = bodyWidth + 2 * TabScoopWidth;
+
+        var contentWidth = TabStripLeftInset + (_tabs.Count * bodyWidth) + TabScoopWidth;
+        _window.TabStrip.Width = Math.Min(contentWidth, stripSpace);
+    }
+
+    // ---------- tabs ----------
+
+    internal BrowserTab CreateTab(string path, string? title = null)
+    {
+        var tab = new BrowserTab(path, title);
+        tab.SetShortcutResolver(_window.ShortcutRouter.IsShellWindowShortcut);
+        tab.NavigationCompleted += (_, _) =>
+        {
+            if (ReferenceEquals(_active, tab))
+            {
+                // The host stayed hidden behind the loading overlay; reveal it
+                // only once the shell has content to paint.
+                if (tab.Host is { } host) host.Visibility = Visibility.Visible;
+                _window.AddressOmniboxController.SyncNavigationBar();
+                HideTabLoadingOverlay(tab);
+                _window.NavigationHistory.RecordRecentLocation(tab.CurrentLocation);
+            }
+            _window.ApplySavedFolderView(tab);
+            // 双栏联动：主窗格导航落地后让副窗格跟随（带预期导航防回环）。
+            _window.DualPaneController.FollowPaneNavigation(tab);
+            StartupTiming.Mark($"navigation-complete {tab.CurrentPath}");
+            StartupTiming.Flush();
+            _window.SessionCoordinator.MarkSessionDirty();
+            _window.DirectoryFilterController.OnFocusedFolderChanged();
+        };
+        tab.ViewModeChanged += (mode, size) => _window.RememberFolderView(tab, mode, size);
+        tab.NavigationStateChanged += (_, _) =>
+        {
+            if (ReferenceEquals(_active, tab)) _window.AddressOmniboxController.SyncNavigationBar();
+        };
+        tab.SelectionStateChanged += (_, _) =>
+        {
+            if (!ReferenceEquals(_active, tab)) return;
+            _window.FileCommandCoordinator.SyncSelectionButtonsAndStatusBar();
+        };
+        // Alt/Ctrl + 方向键在原生 shell 视图里按可配置映射分发。
+        tab.ShortcutRequested += _window.ShortcutRouter.HandleShellDirectionShortcut;
+        // Ctrl shortcuts have the same problem, one step worse: the shell also
+        // binds most of the same chords, so BrowserTab reports and swallows.
+        tab.ShellShortcutRequested += _window.ShortcutRouter.HandleShellShortcut;
+        // 主窗格的 shell 视图拿到键盘焦点（WM_SETFOCUS）时清掉副窗格焦点
+        // 标记；双栏下焦点来回移动靠这条路径保持 FocusedTab 正确。
+        tab.ShellFocusEntered += (_, _) => _window.DualPaneController.OnPrimaryShellFocusEntered();
+        _tabs.Add(tab);
+        return tab;
+    }
+
+    internal void AddTab(string path)
+    {
+        var tab = CreateTab(path);
+        ActivateTab(tab);
+    }
+
+    internal void EnsureTabMaterialized(BrowserTab tab)
+    {
+        if (tab.IsMaterialized || _isClosing) return;
+        if (!ReferenceEquals(_active, tab)) return;
+
+        try
+        {
+            tab.Materialize();
+            StartupTiming.Mark($"tab-materialize {tab.Title}");
+            if (tab.Host is { } host)
+            {
+                // 双栏时主窗格 host 必须落在 SplitLeftPane；单栏维持 ViewContainer。
+                _window.DualPaneController.PrimaryHostContainer.Children.Add(host);
+                host.Visibility = Visibility.Hidden;
+            }
+            _window.Dispatcher.BeginInvoke(
+                DispatcherPriority.Background,
+                new Action(tab.StartInitialNavigation));
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Tab materialization failed for {tab.CurrentPath}: {ex}");
+            if (ReferenceEquals(_active, tab))
+            {
+                _tabLoadingWatchdog.Stop();
+                _loadingTab = tab;
+                _window.TabLoadingTitle.Text = "无法打开此标签";
+                _window.TabLoadingHint.Text = ex.Message;
+            }
+        }
+    }
+
+    internal void ShowTabLoadingOverlay(BrowserTab tab)
+    {
+        if (!ReferenceEquals(_loadingTab, tab))
+        {
+            _loadingTab = tab;
+            _loadingFallbackApplied = false;
+            _window.TabLoadingTitle.Text = tab.Title;
+            _window.TabLoadingHint.Text = "正在加载文件视图…";
+        }
+        _window.TabLoadingOverlay.Visibility = Visibility.Visible;
+        StartupTiming.Mark($"overlay-show {tab.Title}");
+        _tabLoadingWatchdog.Stop();
+        _tabLoadingWatchdog.Start();
+    }
+
+    private void HideTabLoadingOverlay(BrowserTab? tab = null)
+    {
+        if (tab is not null && !ReferenceEquals(_loadingTab, tab)) return;
+        _tabLoadingWatchdog.Stop();
+        StartupTiming.Mark($"overlay-hide {_loadingTab?.Title} fallback={_loadingFallbackApplied}");
+        _loadingTab = null;
+        _loadingFallbackApplied = false;
+        _window.TabLoadingOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void HandleTabLoadingTimeout()
+    {
+        _tabLoadingWatchdog.Stop();
+        var tab = _loadingTab;
+        if (tab is null || !ReferenceEquals(_active, tab))
+        {
+            HideTabLoadingOverlay();
+            return;
+        }
+        if (tab.HasCompletedNavigation)
+        {
+            HideTabLoadingOverlay();
+            return;
+        }
+        if (_loadingFallbackApplied)
+        {
+            // Even This PC did not finish; keep the overlay so the empty HWND
+            // area is never mistaken for an empty folder.
+            _window.TabLoadingTitle.Text = "无法打开此位置";
+            _window.TabLoadingHint.Text = "保存的路径暂时不可用，可尝试切换标签或在地址栏输入其他位置。";
+            return;
+        }
+
+        _loadingFallbackApplied = true;
+        StartupTiming.Mark($"overlay-fallback {tab.Title}");
+        _window.TabLoadingHint.Text = "保存的路径暂时不可用，正在打开此电脑…";
+        try
+        {
+            EnsureTabMaterialized(tab);
+            tab.MarkUnavailable();
+            tab.NavigateTo(BrowserTab.ThisPc);
+            // If materialization had not reached the first navigation yet,
+            // NavigateTo only updated the target; make sure it starts now.
+            _window.Dispatcher.BeginInvoke(
+                DispatcherPriority.Background,
+                new Action(tab.StartInitialNavigation));
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Fallback navigation failed for {tab.CurrentPath}: {ex}");
+            HideTabLoadingOverlay();
+            return;
+        }
+        _tabLoadingWatchdog.Start();
+    }
+
+    /// <summary>
+    /// Entry point for command-line / pipe handoff: open this path in a new
+    /// tab (or activate an existing one), bring window to front. Safe to call
+    /// from any thread via Dispatcher.BeginInvoke in the caller.
+    /// </summary>
+    public void OpenPathInNewTab(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (!_window.Dispatcher.CheckAccess())
+        {
+            _ = _window.Dispatcher.BeginInvoke(() => OpenPathInNewTab(path));
+            return;
+        }
+        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
+        _window.Activate();
+        // 正斜杠路径（JSON 客户端常见）也要与已开标签的规范路径比较，
+        // 否则会对同一个目录重复开标签。
+        var normalized = BrowserTab.NormalizeNavigationPath(path)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var existing = _tabs.FirstOrDefault(t =>
+        {
+            var parsing = t.CurrentPath;
+            return !string.IsNullOrEmpty(parsing) && string.Equals(
+                parsing.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                normalized, StringComparison.OrdinalIgnoreCase);
+        });
+        if (existing is not null)
+        {
+            ActivateTab(existing);
+        }
+        else
+        {
+            AddTab(normalized);
+        }
+    }
+
+    /// <summary>
+    /// The folder activation actually happened inside our own Explorer view:
+    /// the registry redirect turns the shell's default action into a second
+    /// FileTabs process, which forwards the path back here. A tab per
+    /// double-click just duplicates the view the user is already in, so
+    /// navigate the active tab instead.
+    /// </summary>
+    public void NavigateActiveTabInPlace(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (!_window.Dispatcher.CheckAccess())
+        {
+            _ = _window.Dispatcher.BeginInvoke(() => NavigateActiveTabInPlace(path));
+            return;
+        }
+        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
+        _window.Activate();
+        if (_active is null)
+        {
+            AddTab(path);
+            return;
+        }
+        _active.NavigateTo(path);
+    }
+
+    internal void ActivateTab(BrowserTab tab)
+    {
+        _window.AddressOmniboxController.CancelBreadcrumbInteraction();
+        _window.BodyRow.Height = new GridLength(1, GridUnitType.Star);
+        _window.HistoryRow.Height = new GridLength(0);
+        _window.HistoryPanel.Visibility = Visibility.Collapsed;
+        foreach (var t in _tabs)
+        {
+            t.IsActive = ReferenceEquals(t, tab);
+            if (t.Host is { } host)
+            {
+                host.Visibility = t.IsActive && t.HasCompletedNavigation
+                    ? Visibility.Visible
+                    : Visibility.Hidden;
+            }
+        }
+        _active = tab;
+        // 切标签等于换了焦点目录：过滤条自动退出（PRD 3.2 退出条件）。
+        _window.DirectoryFilterController.OnFocusedFolderChanged();
+        // 双栏开关只搬当时激活那个标签的宿主；切到另一个标签时它的宿主
+        // 可能还留在另一个（此刻折叠的）容器里，直接显示会得到一块空白。
+        // 按当前模式归位，Contains 判断保证重复调用幂等。
+        _window.DualPaneController.MoveActiveHost(intoSplit: _window.DualPaneController.IsSecondPaneVisible);
+        UpdateTabCount();
+        _window.AddressOmniboxController.SyncNavigationBar();
+        _window.FileCommandCoordinator.UpdateStatusBar();
+        _window.SessionCoordinator.MarkSessionDirty();
+        StartupTiming.Mark($"tab-activate {tab.Title} materialized={tab.IsMaterialized} completed={tab.HasCompletedNavigation}");
+
+        if (!tab.HasCompletedNavigation)
+        {
+            ShowTabLoadingOverlay(tab);
+            if (!tab.IsMaterialized)
+            {
+                // 解析（实测 431ms）和建视图（277ms）互不依赖，让解析立刻
+                // 在后台起跑，别排在物化之后再串一遍。物化完成后的
+                // StartInitialNavigation 会直接复用这次预热的结果。
+                tab.PrewarmNavigation();
+                _window.Dispatcher.BeginInvoke(
+                    DispatcherPriority.Background,
+                    new Action(() => EnsureTabMaterialized(tab)));
+            }
+            else
+            {
+                _window.Dispatcher.BeginInvoke(
+                    DispatcherPriority.Background,
+                    new Action(tab.StartInitialNavigation));
+            }
+        }
+        else
+        {
+            HideTabLoadingOverlay();
+        }
+        // 激活的标签若在标签条可视区外（标签多、窗口窄），把它滚进来。
+        // 布局先刷新再取容器，否则 ItemContainerGenerator 还没生成对应项。
+        _window.Dispatcher.BeginInvoke(
+            DispatcherPriority.Loaded,
+            new Action(() => BringTabIntoView(tab)));
+    }
+
+    /// <summary>
+    /// 滚动标签条让指定标签进入可视区。TabStrip 在 ScrollViewer 内，
+    /// 容器 BringIntoView 会驱动外层 ScrollViewer 水平滚动（无滚动条，
+    /// Hidden 只是不显示条，滚动能力仍在）。
+    /// </summary>
+    private void BringTabIntoView(BrowserTab tab)
+    {
+        if (tab is null) return;
+        var index = _tabs.IndexOf(tab);
+        if (index < 0) return;
+        try
+        {
+            if (_window.TabStrip.ItemContainerGenerator.ContainerFromIndex(index)
+                is not FrameworkElement container) return;
+            container.BringIntoView();
+        }
+        catch (Exception)
+        {
+            // 生成器在布局中途可能抛出；滚动失败不影响激活本身。
+        }
+    }
+
+    /// <summary>
+    /// Alt+Left / Alt+Right step through the open tabs and wrap around.
+    /// </summary>
+    internal void CycleTabBy(int direction)
+    {
+        if (_tabs.Count < 2 || _active is null) return;
+        var index = _tabs.IndexOf(_active);
+        if (index < 0) return;
+        var next = (index + direction + _tabs.Count) % _tabs.Count;
+        if (next == index) return;
+        ActivateTab(_tabs[next]);
+    }
+
+    internal void CloseTab(BrowserTab tab)
+    {
+        var index = _tabs.IndexOf(tab);
+        if (index < 0) return;
+        if (tab.IsPinned) return;
+
+        var wasActive = ReferenceEquals(_active, tab);
+        var closedPath = tab.SessionPath;
+        _tabs.Remove(tab);
+        _window.DualPaneController.DetachTabHost(tab);
+        if (ReferenceEquals(_loadingTab, tab)) HideTabLoadingOverlay();
+        tab.Dispose();
+
+        if (_tabs.Count == 0)
+        {
+            if (!string.IsNullOrEmpty(closedPath)) _window.SessionCoordinator.RememberClosedPath(closedPath);
+            _window.SessionCoordinator.MarkSessionDirty();
+            _window.Close();
+            return;
+        }
+        if (wasActive) ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
+        if (!string.IsNullOrEmpty(closedPath)) _window.SessionCoordinator.RememberClosedPath(closedPath);
+        _window.SessionCoordinator.SaveCurrentSession();
+    }
+
+    internal void NewTab_Click(object sender, RoutedEventArgs e) => AddTab(AppSettings.Current.NewTabPath);
+
+    internal void TabStripBackground_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        // Only the bare strip background belongs to this handler; tabs, the
+        // menu and the new-tab button bubble their own visuals.
+        if (!ReferenceEquals(e.OriginalSource, _window.TabBar)) return;
+
+        if (e.ClickCount == 2)
+        {
+            _window.WindowState = _window.WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+            e.Handled = true;
+            return;
+        }
+
+        // TabBar now spans the whole title bar so the caption buttons stay on
+        // screen, which leaves WPF-UI's TitleBar with no HTCAPTION area to drag
+        // (it treats the entire Header as content). Arm a drag on the bare
+        // background only; tabs, the menu and the new-tab button keep theirs.
+        _titleBarDragStart = e.GetPosition(_window);
+        _isTitleBarDragArmed = true;
+    }
+
+    private bool TryStartTitleBarDrag(System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_isTitleBarDragArmed) return false;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _isTitleBarDragArmed = false;
+            return false;
+        }
+
+        var position = e.GetPosition(_window);
+        var moved =
+            Math.Abs(position.X - _titleBarDragStart.X) >= SystemParameters.MinimumHorizontalDragDistance
+            || Math.Abs(position.Y - _titleBarDragStart.Y) >= SystemParameters.MinimumVerticalDragDistance;
+        if (!moved) return true;
+
+        _isTitleBarDragArmed = false;
+        DragTitleBarWindow();
+        return true;
+    }
+
+    private void DragTitleBarWindow()
+    {
+        if (_window.WindowState == WindowState.Maximized)
+        {
+            // DragMove keeps a maximized window in place; restore it under the
+            // cursor first, the way a native caption drag does.
+            var cursor = Mouse.GetPosition(_window);
+            var horizontalRatio = _window.ActualWidth > 0 ? cursor.X / _window.ActualWidth : 0.5;
+            var screen = _window.PointToScreen(cursor);
+            var dpi = VisualTreeHelper.GetDpi(_window);
+            _window.WindowState = WindowState.Normal;
+            _window.Left = (screen.X / dpi.DpiScaleX) - (_window.Width * horizontalRatio);
+            _window.Top = (screen.Y / dpi.DpiScaleY) - 16;
+        }
+
+        try
+        {
+            _window.DragWindow();
+        }
+        catch (InvalidOperationException)
+        {
+            // The button was released between the move and the drag call.
+        }
+    }
+
+    // ui:TitleBar shows the window system menu on every right click bubbling up
+    // to it, which swallows the per-tab context menu declared in the tab
+    // template. Stop the event at the tab strip so the menu wins.
+    internal void TabStrip_RightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    internal void TabStrip_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (TryStartTitleBarDrag(e)) return;
+
+        if (_dragTab is null || e.LeftButton != MouseButtonState.Pressed) return;
+        // Pinned tabs keep their slot, so they are not draggable.
+        if (_dragTab.IsPinned) return;
+        var delta = e.GetPosition(_window).X - _dragStart.X;
+        if (!_isDraggingTab)
+        {
+            if (Math.Abs(delta) < SystemParameters.MinimumHorizontalDragDistance) return;
+            _isDraggingTab = true;
+        }
+
+        var from = _tabs.IndexOf(_dragTab);
+        if (from < 0) return;
+        var tabWidth = 164d;
+        if (_window.TabStrip.ItemContainerGenerator.ContainerFromItem(_dragTab) is FrameworkElement container)
+            tabWidth = Math.Max(40, container.ActualWidth - 2 * TabScoopWidth - 12);
+        var target = from + (int)Math.Floor(delta / tabWidth);
+        // Never drag an unpinned tab into the pinned block.
+        target = Math.Max(_tabs.Count(t => t.IsPinned), Math.Min(_tabs.Count - 1, target));
+        if (target == from) return;
+
+        _tabs.Move(from, target);
+        _dragStart = e.GetPosition(_window);
+    }
+
+    internal void TabStrip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _isTitleBarDragArmed = false;
+        if (_dragTab is null) return;
+        var tab = _dragTab;
+        _dragTab = null;
+        _isDraggingTab = false;
+        _window.SessionCoordinator.MarkSessionDirty();
+    }
+
+    internal void TabItem_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        if (e.ChangedButton == MouseButton.Left)
+        {
+            ActivateTab(tab);
+            _dragTab = tab;
+            _dragStart = e.GetPosition(_window);
+            _isDraggingTab = false;
+        }
+        if (e.ChangedButton == MouseButton.Middle)
+        {
+            CloseTab(tab);
+            e.Handled = true;
+        }
+        else if (e.ChangedButton == MouseButton.Left)
+        {
+            ActivateTab(tab);
+        }
+    }
+
+    // The tab strip lives inside ui:TitleBar, whose own right-click handling
+    // wins over the implicit ContextMenu channel, so open the menu explicitly.
+    internal void TabItem_RightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { ContextMenu: { } menu } element) return;
+        menu.PlacementTarget = element;
+        menu.IsOpen = true;
+        e.Handled = true;
+    }
+
+    internal void TabClose_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: BrowserTab tab }) CloseTab(tab);
+    }
+
+    // Pinned tabs form a block at the front: pinning appends to that block,
+    // unpinning drops the tab right after it.
+    internal void TabPin_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        var from = _tabs.IndexOf(tab);
+        if (from < 0) return;
+
+        var pinnedCount = _tabs.Count(t => t.IsPinned);
+        var target = tab.IsPinned ? pinnedCount - 1 : pinnedCount;
+        if (target != from) _tabs.Move(from, target);
+        _window.SessionCoordinator.MarkSessionDirty();
+    }
+
+    internal void TabCloseOthers_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        foreach (var other in _tabs.Where(t => !ReferenceEquals(t, tab)).ToList())
+        {
+            CloseTab(other);
+        }
+    }
+
+    internal void TabCloseRight_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        var index = _tabs.IndexOf(tab);
+        for (var i = _tabs.Count - 1; i > index; i--)
+        {
+            CloseTab(_tabs[i]);
+        }
+    }
+
+    internal void TabDuplicate_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        AddTab(tab.CurrentPath);
+    }
+
+    // Open a folder as a tab, reusing an existing tab that already shows it.
+    internal void OpenFolderTab(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath)) return;
+        var normalized = folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var existing = _tabs.FirstOrDefault(t =>
+        {
+            var parsing = t.CurrentPath;
+            if (string.IsNullOrEmpty(parsing)) return false;
+            parsing = parsing.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(parsing, normalized, StringComparison.OrdinalIgnoreCase);
+        });
+        if (existing is { })
+        {
+            ActivateTab(existing);
+            return;
+        }
+        AddTab(folderPath);
+    }
+}
+

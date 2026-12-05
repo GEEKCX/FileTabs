@@ -32,6 +32,7 @@ public enum ShortcutAction
     MoveToOtherPane,
     QuickLook,
     CommandPalette,
+    FilterCurrentDirectory,
 }
 
 /// <summary>可序列化的组合键：修饰键位掩码 + WPF Key 名。无 WPF 依赖的部分由 ShortcutDescriber 处理。</summary>
@@ -86,6 +87,7 @@ public static class ShortcutDescriber
             [ShortcutAction.MoveToOtherPane] = new(ModifierKeys.Control | ModifierKeys.Shift, Key.M),
             [ShortcutAction.QuickLook] = new(ModifierKeys.Control, Key.Q),
             [ShortcutAction.CommandPalette] = new(ModifierKeys.Control | ModifierKeys.Shift, Key.P),
+            [ShortcutAction.FilterCurrentDirectory] = new(ModifierKeys.Control | ModifierKeys.Shift, Key.F),
         };
 
     /// <summary>展示顺序，设置页按此排列。</summary>
@@ -104,6 +106,7 @@ public static class ShortcutDescriber
         ShortcutAction.CommandPalette,
         ShortcutAction.History,
         ShortcutAction.Search,
+        ShortcutAction.FilterCurrentDirectory,
         ShortcutAction.AddressBar,
         ShortcutAction.SaveWorkspace,
         ShortcutAction.OpenWorkspace,
@@ -117,7 +120,8 @@ public static class ShortcutDescriber
         ShortcutAction.CloseTab => "关闭当前标签页",
         ShortcutAction.ReopenClosedTab => "重开最近关闭的标签页",
         ShortcutAction.History => "打开历史记录",
-        ShortcutAction.Search => "聚焦 Everything 搜索",
+        ShortcutAction.Search => "聚焦全盘搜索（无 Everything 时回退本地）",
+        ShortcutAction.FilterCurrentDirectory => "过滤当前目录",
         ShortcutAction.AddressBar => "编辑地址栏",
         ShortcutAction.SaveWorkspace => "保存当前标签组为工作区",
         ShortcutAction.OpenWorkspace => "打开 / 切换工作区",

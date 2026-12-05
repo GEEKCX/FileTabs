@@ -9,7 +9,8 @@ namespace FileTabs.Tests;
 /// 2) 全部 XAML 里的 {DynamicResource FileTabs.*} 都能在 App.xaml 找到声明
 ///    （WPF 的 DynamicResource 缺键不会报错，只会静默变成透明/默认色）；
 /// 3) 除白名单外，任何代码都不能直接访问 ExplorerBrowser.Items /
-///    SelectedItems（每次访问都会全量物化 IShellItemArray，热路径 338ms）。
+///    SelectedItems（每次访问都会全量物化 IShellItemArray，热路径 338ms）；
+/// 4) MainWindow.xaml.cs 非空行数不超过红线，且各数据文件只由其所属领域写入。
 /// 这里直接读源码文本，不需要 WPF 窗口，也不依赖构建顺序。
 /// </summary>
 public sealed partial class SourceGuardTests
@@ -75,15 +76,72 @@ public sealed partial class SourceGuardTests
     [Fact]
     public void CommandPaletteReuse_GoesThroughTheTestedDecision()
     {
-        var main = ReadSource("Views", "MainWindow.xaml.cs");
+        // 命令面板的实现随领域迁到了 ShortcutRouter，MainWindow 里只剩一行胶水。
+        var router = ReadSource("Controllers", "ShortcutRouter.cs");
         // 回退风险：旧条件只在 IsLoaded 为真时复用，于是"已 Show 但未 Loaded"
         // 期间的第二次快捷键会新建第二个面板。抽取后必须走纯判定。
-        Assert.DoesNotContain("_commandPalette is { IsLoaded: true }", main);
-        Assert.Contains("CommandPaletteLogic.DecideOpen(", main);
+        Assert.DoesNotContain("_commandPalette is { IsLoaded: true }", router);
+        Assert.Contains("CommandPaletteLogic.DecideOpen(", router);
 
         var logic = ReadSource("Models", "CommandPaletteLogic.cs");
         Assert.Contains("ActivateWhenLoaded", logic);
         Assert.Contains("ActivateNow", logic);
+    }
+
+    /// <summary>MainWindow.xaml.cs 非空源码行的红线（PRD 第十章：&lt;= 1,500 行）。</summary>
+    private const int MainWindowLineBudget = 1_500;
+
+    [Fact]
+    public void MainWindow_StaysWithinTheLineBudget()
+    {
+        var nonEmpty = File.ReadAllLines(Path.Combine(Root, "Views", "MainWindow.xaml.cs"))
+            .Count(line => !string.IsNullOrWhiteSpace(line));
+
+        Assert.True(nonEmpty <= MainWindowLineBudget,
+            $"MainWindow.xaml.cs 有 {nonEmpty} 个非空行，超过 {MainWindowLineBudget} 行上限。" +
+            "窗口只保留 XAML 事件胶水、WndProc 与装配；新逻辑请归入对应领域：" +
+            "标签/拖放 → TabStripController、TabDropCoordinator；双栏 → DualPaneController；" +
+            "地址栏 → AddressOmniboxController；导航历史 → NavigationHistory；" +
+            "书签 → BookmarkController；快捷键与命令面板 → ShortcutRouter；" +
+            "会话/工作区 → SessionCoordinator；搜索 → OmniboxSearchCoordinator；" +
+            "文件命令 → FileCommandCoordinator；扩展开关 → ExtensionToolbarCoordinator。");
+    }
+
+    [Fact]
+    public void DomainPersistenceWrites_StayInsideTheirOwner()
+    {
+        // PRD 3.1d：只有对应领域能触发它负责的持久化写入。写入点一旦扩散到
+        // 窗口或别的领域，"谁覆盖了谁"的问题就会回来（多窗口时尤其如此）。
+        AssertOnlyCaller("AppStorage.SaveBookmarks(",
+            Path.Combine("Controllers", "BookmarkController.cs"));
+        AssertOnlyCaller("AppStorage.SaveSession(",
+            Path.Combine("Controllers", "SessionCoordinator.cs"));
+        AssertOnlyCaller("AppStorage.SaveSessionAsync(",
+            Path.Combine("Controllers", "SessionCoordinator.cs"));
+        AssertOnlyCaller("AppStorage.SaveRecentLocationsAsync(",
+            Path.Combine("Controllers", "NavigationHistory.cs"));
+    }
+
+    /// <summary>某个写入调用只能出现在指定文件里；AppStorage 自己的定义不算调用。</summary>
+    private static void AssertOnlyCaller(string call, params string[] allowedCallers)
+    {
+        var callers = new List<string>();
+        foreach (var file in EnumerateSourceFiles("*.cs"))
+        {
+            if (Path.GetFileName(file) == "AppStorage.cs") continue;
+            var hit = File.ReadAllLines(file).Any(line =>
+                !line.TrimStart().StartsWith("//", StringComparison.Ordinal)
+                && line.Contains(call, StringComparison.Ordinal));
+            if (hit) callers.Add(Path.GetRelativePath(Root, file));
+        }
+
+        var unexpected = callers
+            .Where(caller => !allowedCallers.Contains(caller, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        Assert.True(unexpected.Count == 0,
+            $"{call} 只允许 {string.Join(", ", allowedCallers)} 调用，但出现在：" +
+            string.Join(", ", unexpected));
+        Assert.NotEmpty(callers);
     }
 
     [Fact]

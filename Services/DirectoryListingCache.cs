@@ -1,18 +1,99 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
+using System.IO.Enumeration;
 
 namespace FileTabs;
 
 /// <summary>One item of a directory listing.</summary>
-public sealed record DirectoryListingEntry(string FullName, string Name, bool IsFolder);
+public sealed record DirectoryListingEntry(string FullName, string Name, bool IsFolder)
+{
+    /// <summary>
+    /// 文件属性位。较早的调用方（补全）不关心它，默认 0 表示"不带任何
+    /// 隐藏/系统标记"；当前目录过滤靠它把原生视图里看不见的条目排除掉。
+    /// </summary>
+    public FileAttributes Attributes { get; init; }
 
-/// <summary>
-/// Result of a directory scan. <see cref="Complete"/> is false when the
+    /// <summary>字节数与修改时间，供过滤结果行展示；不取也为默认值。</summary>
+    public long Size { get; init; }
+
+    public DateTimeOffset? Modified { get; init; }
+}
+
+/// <summary>Result of a directory scan. <see cref="Complete"/> is false when the
 /// scanner stopped at a cap or hit an error, so a partial listing is never
 /// cached as if it were the whole folder.
 /// </summary>
 public readonly record struct DirectoryListingScan(
     IReadOnlyList<DirectoryListingEntry> Entries, bool Complete);
+
+/// <summary>
+/// 目录条目扫描：直接用 <see cref="FileSystemEnumerable{TResult}"/>，避免每项
+/// 分配 FileInfo / DirectoryInfo 对象；带条目数与耗时上限，触顶或出错时返回
+/// 已扫到的部分并标记"不完整"。必须在后台线程调用（网络目录可能阻塞数秒）。
+/// </summary>
+public static class DirectoryListingScanner
+{
+    public static DirectoryListingScan Scan(
+        string directory, int maxEntries, long maxMilliseconds, CancellationToken token)
+    {
+        ThreadGuard.AssertBackground(nameof(DirectoryListingScanner.Scan));
+
+        var entries = new List<DirectoryListingEntry>();
+        // A capped scan must not be cached as if it were the full listing:
+        // an entry past the cutoff would then stay invisible for the cache
+        // lifetime, and every rescan would stop at the same place.
+        var truncated = false;
+        try
+        {
+            var stopwatch = Stopwatch.StartNew();
+            var scanned = 0;
+            var enumerable = new FileSystemEnumerable<DirectoryListingEntry>(
+                directory,
+                static (ref FileSystemEntry entry) => new DirectoryListingEntry(
+                    entry.ToFullPath(),
+                    entry.FileName.ToString(),
+                    entry.IsDirectory)
+                {
+                    Attributes = entry.Attributes,
+                    Size = entry.IsDirectory ? 0 : entry.Length,
+                    Modified = entry.LastWriteTimeUtc == DateTimeOffset.UnixEpoch
+                        ? null
+                        : entry.LastWriteTimeUtc,
+                });
+
+            foreach (var item in enumerable)
+            {
+                token.ThrowIfCancellationRequested();
+                if (scanned >= maxEntries)
+                {
+                    truncated = true;
+                    break;
+                }
+                scanned++;
+                if ((scanned & 0x7F) == 0 && stopwatch.ElapsedMilliseconds >= maxMilliseconds)
+                {
+                    truncated = true;
+                    break;
+                }
+                entries.Add(item);
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException
+            or IOException
+            or System.Security.SecurityException
+            or ArgumentException
+            or NotSupportedException)
+        {
+            // A protected or disconnected directory should never break typing.
+            // A partial listing is still useful for this keystroke, but must
+            // not be cached as complete.
+            truncated = true;
+        }
+
+        return new DirectoryListingScan(entries, Complete: !truncated);
+    }
+}
 
 /// <summary>
 /// Short-lived cache of complete directory listings, built like

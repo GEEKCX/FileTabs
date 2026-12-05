@@ -1,0 +1,158 @@
+name: release
+
+# 推送 v* 标签即发布：便携版 + 安装包 + SHA-256 校验和 + latest.json
+# （应用内 UpdateService 读取）+ WinGet 清单 zip。
+# 不打标签时也可手动 run，输入版本号（如 2.0.0）。
+"on":
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, without the leading v (e.g. 2.0.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF.Substring('refs/tags/v'.Length)
+          } else {
+            # 输入走环境变量，避免 ${{ }} 在 PowerShell 双引号内先于校验执行。
+            $version = $env:INPUT_VERSION
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Version '$version' is not Major.Minor.Patch."
+          }
+          "value=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Publishing v$version"
+
+      - name: Test
+        run: dotnet test tests/FileTabs.Tests/FileTabs.Tests.csproj -c Release
+
+      - name: Publish portable single file
+        shell: pwsh
+        run: |
+          $out = "out/portable"
+          dotnet publish FileTabs.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:PublishReadyToRun=true -p:EnableCompressionInSingleFile=false `
+            -p:DebugType=none -p:Version=${{ steps.version.outputs.value }} `
+            --output $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path out/assets | Out-Null
+          Copy-Item "$out/FileTabs.exe" `
+            "out/assets/FileTabs-${{ steps.version.outputs.value }}-win-x64.exe"
+
+      - name: Publish installer payload
+        shell: pwsh
+        run: |
+          $out = "bin/Release/net10.0-windows/win-x64/publish-dir"
+          dotnet publish FileTabs.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=false -p:PublishReadyToRun=true `
+            -p:DebugType=none -p:Version=${{ steps.version.outputs.value }} `
+            --output $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "/DMyAppVersion=${{ steps.version.outputs.value }}" installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "installer/FileTabs-${{ steps.version.outputs.value }}-setup.exe" `
+            "out/assets/FileTabs-${{ steps.version.outputs.value }}-setup.exe"
+
+      - name: Checksums and update manifest
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.value }}"
+          $assets = @{}
+          $lines = @()
+          Get-ChildItem "out/assets/*.exe" | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$hash  $($_.Name)"
+            $key = if ($_.Name -like "*-setup.exe") { "installer" } else { "portable" }
+            $assets[$key] = [ordered]@{
+              url = "https://github.com/${{ github.repository }}/releases/download/v$version/$($_.Name)"
+              size = $_.Length
+              sha256 = $hash
+            }
+          }
+          if (-not $assets.ContainsKey("installer") -or -not $assets.ContainsKey("portable")) {
+            throw "Release must contain both the installer and the portable exe."
+          }
+          $lines | Set-Content "out/assets/FileTabs-$version-checksums.sha256" -Encoding ascii
+
+          # 应用内更新的静态清单；字段名必须与 Services/UpdateService.cs 一致。
+          $manifest = [ordered]@{
+            version = $version
+            notes = "See https://github.com/${{ github.repository }}/releases/tag/v$version"
+            page = "https://github.com/${{ github.repository }}/releases/tag/v$version"
+            assets = $assets
+          }
+          $manifest | ConvertTo-Json -Depth 5 |
+            Set-Content "out/assets/latest.json" -Encoding utf8NoBOM
+
+      - name: WinGet manifests
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.value }}"
+          $dir = "out/winget/manifests/g/GEEKCX/FileTabs/$version"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $hash = (Get-FileHash "out/assets/FileTabs-$version-setup.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @"
+          PackageIdentifier: GEEKCX.FileTabs
+          PackageVersion: $version
+          DefaultLocale: en-US
+          ManifestType: version
+          ManifestVersion: 1.6.0
+          "@ | Set-Content "$dir/GEEKCX.FileTabs.yaml" -Encoding utf8NoBOM
+          @"
+          PackageIdentifier: GEEKCX.FileTabs
+          PackageVersion: $version
+          InstallerType: inno
+          InstallerUrl: https://github.com/${{ github.repository }}/releases/download/v$version/FileTabs-$version-setup.exe
+          InstallerSha256: $($hash.ToUpperInvariant())
+          ManifestType: installer
+          ManifestVersion: 1.6.0
+          "@ | Set-Content "$dir/GEEKCX.FileTabs.installer.yaml" -Encoding utf8NoBOM
+          @"
+          PackageIdentifier: GEEKCX.FileTabs
+          PackageVersion: $version
+          PackageLocale: en-US
+          Publisher: GEEKCX
+          PackageName: FileTabs
+          License: MIT
+          ShortDescription: Native Windows multi-tab file manager built on the Shell view.
+          ManifestType: defaultLocale
+          ManifestVersion: 1.6.0
+          "@ | Set-Content "$dir/GEEKCX.FileTabs.locale.en-US.yaml" -Encoding utf8NoBOM
+          Compress-Archive -Path "out/winget/*" -DestinationPath "out/assets/FileTabs-$version-winget.zip"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.value }}
+          name: FileTabs v${{ steps.version.outputs.value }}
+          generate_release_notes: true
+          files: out/assets/*

@@ -17,11 +17,13 @@ public partial class CommandPaletteWindow : Window
     private readonly Action<CommandPaletteItem> _activate;
 
     public CommandPaletteWindow(
-        IReadOnlyList<CommandPaletteItem> items, Action<CommandPaletteItem> activate)
+        IReadOnlyList<CommandPaletteItem> items, Action<CommandPaletteItem> activate,
+        string? initialQuery = null)
     {
         _items = items;
         _activate = activate;
         InitializeComponent();
+        if (!string.IsNullOrEmpty(initialQuery)) QueryBox.Text = initialQuery;
         RefreshResults();
         Loaded += (_, _) => QueryBox.Focus();
     }

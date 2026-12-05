@@ -129,6 +129,21 @@ public sealed class AppSettings
 
     public bool SearchSortByName { get; set; }
 
+    /// <summary>
+    /// "以后不再提示安装 Everything"：勾选后本地扫描引导条不再出现。
+    /// 旧 settings.json 没有这个字段，读入即默认 false，不影响 v1 兼容。
+    /// </summary>
+    public bool DismissEverythingHint { get; set; }
+
+    /// <summary>启动后静默检查更新（每 24 小时一次）。</summary>
+    public bool AutoCheckUpdates { get; set; } = true;
+
+    /// <summary>最近一次成功检查更新的 UTC 时间；空 = 从未检查过。</summary>
+    public DateTime? LastUpdateCheckUtc { get; set; }
+
+    /// <summary>用户点了「跳过此版本」的版本号（如 "2.1.0"）；空 = 没跳过。</summary>
+    public string? SkippedUpdateVersion { get; set; }
+
     public bool ShowPreviewPane { get; set; }
 
     public bool ShowDetailsPane { get; set; } = true;

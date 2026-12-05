@@ -25,6 +25,9 @@ public sealed class EverythingSearchResult
         if (size < 1024L * 1024 * 1024) return $"{size / 1024.0 / 1024:F1} MB";
         return $"{size / 1024.0 / 1024 / 1024:F2} GB";
     }
+
+    /// <summary>本地搜索与当前目录过滤的结果行共用同一套大小文案。</summary>
+    internal static string DescribeSize(long size) => FormatSize(size);
 }
 
 /// <summary>
@@ -105,6 +108,11 @@ public static class EverythingClient
     [DllImport("Everything64.dll", ExactSpelling = true)]
     private static extern void Everything_CleanUp();
 
+    /// <summary>
+    /// Everything 是否在线。SDK DLL 不在程序目录旁（精简/便携部署）与
+    /// Everything 未启动一样，都是"不可用"：调用方据此降级到本地搜索，
+    /// 这里绝不让 <see cref="DllNotFoundException"/> 冒到 UI 线程。
+    /// </summary>
     public static bool IsAvailable()
     {
         lock (Gate)
@@ -119,9 +127,20 @@ public static class EverythingClient
                 Everything_SetMatchPath(false);
                 return Everything_QueryW(true);
             }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
             finally
             {
-                Everything_CleanUp();
+                try
+                {
+                    Everything_CleanUp();
+                }
+                catch (DllNotFoundException)
+                {
+                    // DLL 都不在，没什么可清理的。
+                }
             }
         }
     }

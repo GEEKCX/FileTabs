@@ -1,7 +1,13 @@
 ; Inno Setup script for FileTabs per-user install.
+; Bilingual wizard: Simplified Chinese (default on Chinese Windows) and English.
+; CI passes the version with /DMyAppVersion=2.0.0; a local build falls back to
+; the value below, which must match <Version> in FileTabs.csproj.
+
+#ifndef MyAppVersion
+#define MyAppVersion "1.6.1"
+#endif
 
 #define MyAppName "FileTabs"
-#define MyAppVersion "1.6.1"
 #define MyAppPublisher "GEEKCX"
 #define MyAppExeName "FileTabs.exe"
 
@@ -19,11 +25,23 @@ OutputDir=installer
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; 安装向导语言选择：非中文系统自动落到 english，中文系统默认简体中文。
+ShowLanguageDialog=auto
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
+Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+; 英文与中文的自定义文案都显式给出，避免向导里出现半截英文/半截中文。
+english.CreateDesktopIcon=Create a &desktop shortcut
+chinesesimp.CreateDesktopIcon=创建桌面快捷方式(&D)
+english.AdditionalIcons=Additional shortcuts:
+chinesesimp.AdditionalIcons=附加快捷方式：
+english.LaunchProgram=Launch {#MyAppName}
+chinesesimp.LaunchProgram=启动 {#MyAppName}
 
 ; 安装版打包 publish-dir 整个目录（自包含、ReadyToRun），不再把单文件
 ; exe 放进安装包：单文件版每次冷启动都要把自己解压到临时目录，安装版

@@ -46,6 +46,39 @@ public class ShortcutBindingTests
     }
 
     [Fact]
+    public void Defaults_IncludeCurrentDirectoryFilterOnCtrlShiftF()
+    {
+        // PRD 7.1：Ctrl+Shift+F 打开当前目录实时过滤条，无 Everything 也可用。
+        AssertBinding(ShortcutDescriber.Defaults[ShortcutAction.FilterCurrentDirectory],
+            ModifierKeys.Control | ModifierKeys.Shift, Key.F);
+        Assert.Equal("过滤当前目录",
+            ShortcutDescriber.DisplayName(ShortcutAction.FilterCurrentDirectory));
+        Assert.Contains(ShortcutAction.FilterCurrentDirectory, ShortcutDescriber.DisplayOrder);
+
+        var bindings = ShortcutDescriber.Normalize(null);
+        Assert.Equal(ShortcutAction.FilterCurrentDirectory,
+            ShortcutDescriber.Resolve(bindings, ModifierKeys.Control | ModifierKeys.Shift, Key.F));
+        // 与 Ctrl+F（全盘搜索）等其它默认绑定互不冲突。
+        Assert.Null(ShortcutDescriber.FindConflict(
+            bindings, ShortcutAction.FilterCurrentDirectory,
+            ModifierKeys.Control | ModifierKeys.Shift, Key.F));
+        // 焦点落在原生 shell 视图里时，子类钩子按同一张绑定表认出这个组合键。
+        Assert.True(ShellShortcutRouting.HasBindingFor(bindings, 'F', shift: true));
+    }
+
+    [Fact]
+    public void OldSettingsWithoutTheFilterActionStillGetTheDefaultBinding()
+    {
+        // v1 的 settings.json 里没有这一项：读入后必须补上默认的 Ctrl+Shift+F，
+        // 而不是让过滤功能在升级后"没有快捷键"。
+        var settings = new AppSettings();
+        settings.Shortcuts!.Remove(ShortcutAction.FilterCurrentDirectory.ToString());
+        var binding = settings.GetShortcutBindings()[ShortcutAction.FilterCurrentDirectory];
+        Assert.Equal(Key.F, binding.WpfKey);
+        Assert.Equal(ModifierKeys.Control | ModifierKeys.Shift, binding.Modifiers);
+    }
+
+    [Fact]
     public void Format_ProducesReadableText()
     {
         Assert.Equal("Ctrl+Shift+T",

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -65,6 +66,7 @@ public partial class SettingsWindow : Window
             ? version.ToString(3)
             : "?");
         DataDirectoryText.Text = AppStorage.DataDirectory;
+        LoadUpdateSection();
     }
 
     private void FitToWorkArea()
@@ -270,6 +272,186 @@ public partial class SettingsWindow : Window
         MessageBox.Show(this,
             $"无法打开数据目录：{Environment.NewLine}{AppStorage.DataDirectory}",
             "FileTabs 设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    // ---------- 更新 ----------
+
+    private UpdateManifest? _pendingUpdate;
+    private string? _pendingAssetKey;
+    private bool _checkingUpdate;
+    private bool _downloadingUpdate;
+    private bool _suppressUpdateSettings;
+
+    private void LoadUpdateSection()
+    {
+        _suppressUpdateSettings = true;
+        try
+        {
+            AutoCheckUpdatesCheckBox.IsChecked = AppSettings.Current.AutoCheckUpdates;
+        }
+        finally
+        {
+            _suppressUpdateSettings = false;
+        }
+        UpdateStatusText.Text = AppSettings.Current.LastUpdateCheckUtc is { } last
+            ? $"上次检查：{last.ToLocalTime():yyyy-MM-dd HH:mm}"
+            : "尚未检查更新。";
+    }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_checkingUpdate || _downloadingUpdate) return;
+        _checkingUpdate = true;
+        CheckUpdateButton.IsEnabled = false;
+        UpdateStatusText.Text = "正在检查更新…";
+        try
+        {
+            var result = await UpdateService.CheckAsync(
+                UpdateService.DefaultFeedUrl,
+                UpdateService.CurrentVersion,
+                AppSettings.Current.SkippedUpdateVersion,
+                CancellationToken.None);
+            switch (result.Outcome)
+            {
+                case UpdateCheckOutcome.Available:
+                    _pendingUpdate = result.Manifest;
+                    _pendingAssetKey = UpdateService.PickAssetKey(
+                        result.Manifest!, preferInstaller: true);
+                    UpdateStatusText.Text =
+                        $"发现新版本 v{result.Manifest!.Version}（当前 v{UpdateService.CurrentVersion}）。" +
+                        (string.IsNullOrWhiteSpace(result.Manifest.Notes)
+                            ? string.Empty
+                            : Environment.NewLine + result.Manifest.Notes);
+                    InstallUpdateButton.Visibility = Visibility.Visible;
+                    SkipUpdateButton.Visibility = Visibility.Visible;
+                    break;
+                case UpdateCheckOutcome.UpToDate:
+                    RememberCheckTime();
+                    ClearPendingUpdate();
+                    UpdateStatusText.Text = $"已是最新版本（v{UpdateService.CurrentVersion}）。";
+                    break;
+                case UpdateCheckOutcome.Skipped:
+                    RememberCheckTime();
+                    ClearPendingUpdate();
+                    UpdateStatusText.Text =
+                        $"v{result.Manifest?.Version} 已被跳过；可在 GitHub Releases 手动下载。";
+                    break;
+                default:
+                    UpdateStatusText.Text =
+                        $"无法连接更新源（{result.Error}）。请检查网络，或手动访问 GitHub Releases。";
+                    break;
+            }
+        }
+        finally
+        {
+            _checkingUpdate = false;
+            CheckUpdateButton.IsEnabled = true;
+        }
+    }
+
+    private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_downloadingUpdate || _pendingUpdate is null || _pendingAssetKey is null) return;
+        if (!_pendingUpdate.Assets.TryGetValue(_pendingAssetKey, out var asset)) return;
+
+        var isInstaller = _pendingAssetKey == "installer";
+        // 远端 Version 不可信：只取数字+点的部分，防止把分隔符塞进下载文件名。
+        var match = Regex.Match(_pendingUpdate.Version, @"^\d+(\.\d+)*$");
+        var safeVersion = match.Success ? match.Value : "unknown";
+        var fileName = $"FileTabs-{safeVersion}" +
+                       (isInstaller ? "-setup.exe" : "-win-x64.exe");
+        var size = asset.Size > 0
+            ? $"{(double)asset.Size / (1024 * 1024):F1} MB"
+            : "未知大小";
+        var confirm = MessageBox.Show(this,
+            $"下载 v{_pendingUpdate.Version}（{size}）并校验 SHA-256。" + Environment.NewLine +
+            (isInstaller
+                ? "校验通过后会启动安装程序，FileTabs 将退出。"
+                : "校验通过后会打开下载目录；替换正在运行的 exe 前请先退出 FileTabs。"),
+            "下载并安装更新", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.OK) return;
+
+        _downloadingUpdate = true;
+        CheckUpdateButton.IsEnabled = false;
+        InstallUpdateButton.IsEnabled = false;
+        var progress = new Progress<double>(value =>
+            UpdateStatusText.Text = $"正在下载… {value:P0}");
+        try
+        {
+            // PRD 3.3 失败路径：哈希不一致时服务已经删除临时文件，这里只报错。
+            var download = await UpdateService.DownloadAsync(
+                asset, UpdateService.DownloadDirectory, fileName, progress, CancellationToken.None);
+            if (!download.Success || download.Path is null)
+            {
+                UpdateStatusText.Text =
+                    $"下载或校验失败：{download.Error}。已阻止安装，请从官方 Releases 重新下载。";
+                return;
+            }
+
+            // TOCTOU：下载时的哈希在下载与启动之间可能失效（共享临时目录），
+            // 启动前必须用清单里的哈希再校验一次，不一致就删除并绝不执行。
+            if (!UpdateService.Sha256Matches(download.Path, asset.Sha256))
+            {
+                try { File.Delete(download.Path); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                UpdateStatusText.Text =
+                    "启动前复检 SHA-256 失败：文件可能已被替换，已删除并阻止安装。请从官方 Releases 重新下载。";
+                return;
+            }
+
+            if (!UpdateService.TryLaunch(download.Path))
+            {
+                UpdateStatusText.Text = $"校验通过，但无法启动 {download.Path}，请手动运行。";
+                return;
+            }
+
+            if (isInstaller)
+            {
+                UpdateStatusText.Text = "校验通过，正在启动安装程序…";
+                Application.Current?.Shutdown();
+            }
+            else
+            {
+                UpdateStatusText.Text = "校验通过，已打开下载目录。";
+            }
+        }
+        finally
+        {
+            _downloadingUpdate = false;
+            CheckUpdateButton.IsEnabled = true;
+            InstallUpdateButton.IsEnabled = true;
+        }
+    }
+
+    private void SkipUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate is null) return;
+        AppSettings.Current.SkippedUpdateVersion = _pendingUpdate.Version;
+        AppStorage.SaveSettings(AppSettings.Current);
+        ClearPendingUpdate();
+        UpdateStatusText.Text = $"已跳过 v{_pendingUpdate.Version}；下一个版本仍会照常提醒。";
+    }
+
+    private void AutoCheckUpdates_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUpdateSettings) return;
+        AppSettings.Current.AutoCheckUpdates = AutoCheckUpdatesCheckBox.IsChecked == true;
+        AppStorage.SaveSettings(AppSettings.Current);
+    }
+
+    private void ClearPendingUpdate()
+    {
+        _pendingUpdate = null;
+        _pendingAssetKey = null;
+        InstallUpdateButton.Visibility = Visibility.Collapsed;
+        SkipUpdateButton.Visibility = Visibility.Collapsed;
+    }
+
+    private static void RememberCheckTime()
+    {
+        AppSettings.Current.LastUpdateCheckUtc = DateTime.UtcNow;
+        AppStorage.SaveSettings(AppSettings.Current);
     }
 
     private void RestoreBackup_Click(object sender, RoutedEventArgs e)
