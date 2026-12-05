@@ -12,6 +12,7 @@ installer/
 buildtmp/
 *.png
 !icon/FileTabs-icon-256.png
+!docs/screenshots/*.png
 .alma-snapshots
 .deja/
 verify-droppoint/

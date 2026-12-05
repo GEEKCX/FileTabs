@@ -2,6 +2,8 @@
 
 文件领域的 Chrome：原生 Explorer 视图 + Chrome 式标签 / 工作区 / 命令面板 / Everything 搜索 / 会话恢复。（Windows 10/11 x64）
 
+[English](./README.en.md)
+
 > A multi-tab wrapper around the real Windows Explorer shell view, with named workspaces and Everything-powered global search. Windows 10/11 x64.
 
 ## 下载
@@ -17,7 +19,9 @@
 
 ## 截图
 
-<!-- 截图位：后续补主界面 / 双栏 / 命令面板截图 -->
+![FileTabs 主界面：多标签与原生文件列表](./docs/screenshots/01-main.png)
+
+*截图中的文件与文件夹均为模拟数据，不含任何真实用户信息。*
 
 ## 文档
 
