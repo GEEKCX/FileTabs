@@ -4,7 +4,7 @@
 ; the value below, which must match <Version> in FileTabs.csproj.
 
 #ifndef MyAppVersion
-#define MyAppVersion "1.6.2"
+#define MyAppVersion "1.6.3"
 #endif
 
 #define MyAppName "FileTabs"
@@ -31,7 +31,10 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
-Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+; 简体中文语言包来自 Inno Setup 官方仓库 Files/Languages/ChineseSimplified.isl，
+; 随仓库提交到根目录 languages/。路径按 ISCC 的工作目录解析（本仓库与 CI 都在
+; 仓库根运行 ISCC），与 [Files] 里 bin\Release\... 的写法保持一致。
+Name: "chinesesimp"; MessagesFile: "languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
