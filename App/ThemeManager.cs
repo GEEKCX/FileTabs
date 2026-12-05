@@ -47,6 +47,11 @@ public static class ThemeManager
     // 启动时若目标本来就是浅色，直接跳过整树 DynamicResource 重算。
     private static bool _currentDark;
 
+    // SetPreferredAppMode is process-wide and must be applied once, before
+    // shell HWNDs are created. Re-applying it for every view only invalidates
+    // menu themes without repainting an existing shell list.
+    private static bool? _preferredAppModeDark;
+
     public static void Apply(AppTheme theme)
     {
         var dark = theme switch
@@ -55,6 +60,17 @@ public static class ThemeManager
             AppTheme.Dark => true,
             _ => IsSystemDark(),
         };
+
+        // The shell view reads the process-wide preferred app mode when its
+        // HWND tree is created. Setting it here (before any BrowserTab is
+        // materialized at startup) is what makes the file list dark; later
+        // per-window opt-ins cannot repaint an already-created shell list.
+        if (_preferredAppModeDark != dark)
+        {
+            _preferredAppModeDark = dark;
+            SetPreferredAppMode(dark ? PreferredAppModeAllowDark : PreferredAppModeDefault);
+            FlushMenuThemes();
+        }
 
         if (dark == _currentDark)
         {
@@ -139,30 +155,17 @@ public static class ThemeManager
 
     /// <summary>
     /// Toggle the embedded shell view (Explorer file list) between light and
-    /// dark. Uses undocumented but stable uxtheme ordinal 135 plus
-    /// the compatible explorer theme; DirectUI needs the per-window opt-in.
-    /// The preferred app mode and menu flush are process-wide, so they only
-    /// run when the light/dark state actually changes; navigation re-applies
-    /// the per-window parts alone.
+    /// dark. The process-wide preferred app mode is set by Apply(); this only
+    /// re-applies the per-window opt-in after a navigation rebuilds the tree.
     /// </summary>
     public static void ApplyShellTheme(IntPtr shellHwnd)
     {
         var dark = IsDarkActive();
         if (shellHwnd == IntPtr.Zero) return;
 
-        if (_preferredAppModeDark != dark)
-        {
-            _preferredAppModeDark = dark;
-            SetPreferredAppMode(dark ? PreferredAppModeAllowDark : PreferredAppModeDefault);
-            FlushMenuThemes();
-        }
         AllowDarkModeForWindow(shellHwnd, dark);
         SetWindowTheme(shellHwnd, dark ? "DarkMode_Explorer" : "Explorer", null);
     }
-
-    // SetPreferredAppMode is process-wide; remember the last value so a view
-    // rebuild does not invalidate every menu theme in the process again.
-    private static bool? _preferredAppModeDark;
 
     /// <summary>
     /// Make WinForms content (the ExplorerBrowser control host) blend into the
