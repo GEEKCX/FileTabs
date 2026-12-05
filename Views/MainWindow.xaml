@@ -653,15 +653,32 @@
                                 ClearButtonEnabled="True"
                                 VerticalContentAlignment="Center"
                                 ToolTip="Everything search"
+                                Background="{DynamicResource FileTabs.FieldFillBrush}"
+                                BorderBrush="{DynamicResource FileTabs.DividerBrush}"
+                                BorderThickness="1"
+                                Foreground="{DynamicResource FileTabs.ChromeTextBrush}"
                                 SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
                                 SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
                                 SelectionOpacity="1"
                                 TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown"
                                 LostKeyboardFocus="SearchBox_LostKeyboardFocus">
+                        <!-- Wpf.Ui 4.3.0 的 TextBox 默认模板在内部 DynamicResource
+                             这些键；这里只在本控件范围内放可写 SolidColorBrush，
+                             代码在启动/主题切换时把 FileTabs 蓝灰调色板的 Color
+                             同步进来，不污染全局资源。 -->
+                        <ui:TextBox.Resources>
+                            <SolidColorBrush x:Key="TextControlBackground"/>
+                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver"/>
+                            <SolidColorBrush x:Key="TextControlBackgroundFocused"/>
+                            <SolidColorBrush x:Key="TextControlElevationBorderBrush"/>
+                            <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush"/>
+                            <SolidColorBrush x:Key="TextControlPlaceholderForeground"/>
+                        </ui:TextBox.Resources>
                         <ui:TextBox.Icon>
                             <!-- ui:TextBox.Icon 只接受 WPF-UI 的 IconElement，
                                  PackIconLucide 不是它的类型，故此处保留 SymbolIcon。 -->
-                            <ui:SymbolIcon Symbol="Search20" FontSize="14"/>
+                            <ui:SymbolIcon Symbol="Search20" FontSize="14"
+                                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
                         </ui:TextBox.Icon>
                     </ui:TextBox>
                     <!-- 窄窗口时藏起搜索框，只留这个搜索图标。 -->

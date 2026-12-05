@@ -107,6 +107,8 @@ public partial class MainWindow : FluentWindow
         Activated += (_, _) => FileCommandCoordinator.UpdatePasteButton();
 
         Loaded += (_, _) => Startup();
+        ThemeManager.ThemeApplied += RefreshSearchBoxThemeBrushes;
+        Closed += (_, _) => ThemeManager.ThemeApplied -= RefreshSearchBoxThemeBrushes;
         ToolbarMenu.Opened += (_, _) => SyncToolbarMenuState();
         SizeChanged += (_, _) => OmniboxSearchCoordinator.UpdateSearchLayout();
         // 扩展图标只在开关变化时重建，窗口缩放这里只算可见数量。
@@ -522,6 +524,7 @@ public partial class MainWindow : FluentWindow
         }
         StartupTiming.Mark("theme-apply-begin");
         ThemeManager.Apply(parsedTheme);
+        RefreshSearchBoxThemeBrushes();
         StartupTiming.Mark("theme-apply-end");
         foreach (var tab in AllTabs())
         {
@@ -532,6 +535,35 @@ public partial class MainWindow : FluentWindow
             tab.ApplyPreviewPaneVisibility(AppSettings.Current.ShowPreviewPane);
         }
         OmniboxSearchCoordinator.ApplySearchSort();
+    }
+
+    /// <summary>
+    /// Wpf.Ui 4.3.0 的 TextBox 模板在内部用 DynamicResource 读取
+    /// TextControl* 画刷；主题切换时把 FileTabs 蓝灰调色板的颜色写进
+    /// SearchBox 的局部资源，使搜索栏与地址栏保持同一色系。
+    /// </summary>
+    private void RefreshSearchBoxThemeBrushes()
+    {
+        var res = SearchBox.Resources;
+        var appResources = System.Windows.Application.Current.Resources;
+        var field = (SolidColorBrush)appResources["FileTabs.FieldFillBrush"];
+        var hover = (SolidColorBrush)appResources["FileTabs.FieldHoverBrush"];
+        var divider = (SolidColorBrush)appResources["FileTabs.DividerBrush"];
+        var muted = (SolidColorBrush)appResources["FileTabs.ChromeMutedTextBrush"];
+        SetLocalBrush(res, "TextControlBackground", field.Color);
+        SetLocalBrush(res, "TextControlBackgroundPointerOver", hover.Color);
+        SetLocalBrush(res, "TextControlBackgroundFocused", field.Color);
+        SetLocalBrush(res, "TextControlElevationBorderBrush", divider.Color);
+        SetLocalBrush(res, "ControlStrokeColorDefaultBrush", divider.Color);
+        SetLocalBrush(res, "TextControlPlaceholderForeground", muted.Color);
+    }
+
+    private static void SetLocalBrush(ResourceDictionary resources, string key, System.Windows.Media.Color color)
+    {
+        if (resources[key] is SolidColorBrush brush && !brush.IsFrozen)
+        {
+            brush.Color = color;
+        }
     }
 
     private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e)
