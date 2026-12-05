@@ -32,7 +32,7 @@ public sealed partial class SourceGuardTests
     {
         var declared = Collect(ReadSource("App.xaml"),
             @"x:Key=""(FileTabs\.[A-Za-z]+Brush)""");
-        var applied = Collect(ReadSource("ThemeManager.cs"),
+        var applied = Collect(ReadSource("App", "ThemeManager.cs"),
             @"SetBrush\(""(FileTabs\.[A-Za-z]+Brush)""");
 
         Assert.NotEmpty(declared);
@@ -75,13 +75,13 @@ public sealed partial class SourceGuardTests
     [Fact]
     public void CommandPaletteReuse_GoesThroughTheTestedDecision()
     {
-        var main = ReadSource("MainWindow.xaml.cs");
+        var main = ReadSource("Views", "MainWindow.xaml.cs");
         // 回退风险：旧条件只在 IsLoaded 为真时复用，于是"已 Show 但未 Loaded"
         // 期间的第二次快捷键会新建第二个面板。抽取后必须走纯判定。
         Assert.DoesNotContain("_commandPalette is { IsLoaded: true }", main);
         Assert.Contains("CommandPaletteLogic.DecideOpen(", main);
 
-        var logic = ReadSource("CommandPaletteLogic.cs");
+        var logic = ReadSource("Models", "CommandPaletteLogic.cs");
         Assert.Contains("ActivateWhenLoaded", logic);
         Assert.Contains("ActivateNow", logic);
     }
@@ -114,11 +114,11 @@ public sealed partial class SourceGuardTests
 
         // 白名单之所以成立，是因为 ShellViewQuery 提供了 O(1) 的计数字段
         // 替代全量物化；这段实现被删掉时上面的白名单就失效了，必须报错。
-        var shellQuery = ReadSource("ShellViewQuery.cs");
+        var shellQuery = ReadSource("Services", "ShellViewQuery.cs");
         Assert.Contains("ItemCount", shellQuery);
         Assert.Contains("IFolderView", shellQuery);
         // 宿主仍然持有 ExplorerBrowser 本身（白名单的第一项）。
-        Assert.Contains("ExplorerBrowser", ReadSource("BrowserTab.cs"));
+        Assert.Contains("ExplorerBrowser", ReadSource("Controls", "BrowserTab.cs"));
     }
 
     [GeneratedRegex(@"\bbrowser\.(Items|SelectedItems)\b|\.SelectedItems\b(?!\s*\()")]
