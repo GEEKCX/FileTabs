@@ -62,6 +62,13 @@ Windows 多标签文件管理器——直接承载 **Windows 原生 Explorer 视
 
 上表为默认值，全部可在「设置 → 快捷键」中重新绑定。设置页点击对应组合键后直接按下新按键，Esc 取消、Backspace 清除绑定；可选按键为字母 A-Z、F5 和左右方向键，需搭配 Ctrl / Alt / Shift。修改后确定即生效，无需重启。
 
+## 定位与路线图
+
+FileTabs 的定位是「文件领域的 Chrome」：原生 Explorer 视图之上叠加标签、工作区、命令面板、Everything 搜索与会话恢复，交互范式借鉴 Chrome，文件语义完全交给 Windows Shell。
+
+- [产品定位、竞品对比与三期路线图](./docs/chrome-style-positioning-and-roadmap.md)
+- [地址栏（面包屑 / 计数 / 响应式档位）专项研究](./docs/arke-addressbar-study.md)
+
 ## 依赖
 
 - **Windows 10 / 11 x64**
