@@ -7,6 +7,16 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.6.4] - 2026-12-07
+
+### Added
+
+- **搜索筛选新增「程序」分类**：地址栏右侧搜索面板新增「程序」类型芯片，使用与 Everything 官方「可执行文件」筛选一致的扩展名集合（`bat;cmd;exe;msi;msp;scr`），Everything 检索与本地目录回退搜索共用同一规则。
+
+### Changed
+
+- **中英文 README 与展示素材更新**：补齐双栏截图、功能轮播动图 `demo.gif`、Win11 原生资源管理器对比说明以及 Windows SmartScreen 安全提示。
+
 ## [1.6.3] - 2026-12-05
 
 ### Fixed
