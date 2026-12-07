@@ -31,13 +31,14 @@ File lists, system and third-party context menus (Git, 7-Zip, cloud drives, etc.
 
 ## Why FileTabs
 
-Most third-party file managers redraw the file list themselves, which often means slower context menus, missing shell extensions, or broken thumbnails and cloud-status overlays. FileTabs takes the opposite approach:
+Windows 11 Explorer now includes basic tabs, yet still lacks **a browser-style bookmarks bar, session restore, dual panes, named workspaces, a command palette, and fast search**. Meanwhile, most third-party managers redraw the file list from scratch, trading away shell extensions, context-menu speed, or thumbnail fidelity. FileTabs combines the best of both — keeping the real Windows Explorer view intact while adding the workflow Win11 tabs still miss:
 
 | Area | Windows Explorer | Custom-drawn managers | FileTabs |
 |---|---|---|---|
 | **File list & shell extensions** | 100% native | Re-implemented; often slower or incomplete | **Real `IExplorerBrowser` view, zero fidelity loss** |
-| **Tabs & session restore** | Basic Win11 tabs; lost on close | Varies | **Pin, drag-reorder, `Ctrl+Shift+T`, crash-safe restore** |
-| **Workspaces & keyboard flow** | None | Varies | **Named workspaces + `Ctrl+Shift+P` palette + rebindable shortcuts** |
+| **Bookmarks bar & dual panes** | Sidebar Quick Access only; no dual panes | Mostly sidebar favorites | **Browser-style top bookmarks bar (files & folders) + synced dual panes** |
+| **Tabs & session restore** | Basic Win11 tabs; lost on close, no pin/reopen | Varies | **Pin, drag-reorder, `Ctrl+Shift+T` reopen & crash-safe session restore** |
+| **Workspaces & keyboard flow** | None | Varies | **Named workspaces + unified omnibox + `Ctrl+Shift+P` palette + rebindable shortcuts** |
 | **Search & filtering** | Slow system search | Varies | **Everything instant index + local fallback search + live folder filter** |
 | **Install & privileges** | Built-in | Some require UAC | **Per-user no-UAC installer or portable single-file EXE** |
 
