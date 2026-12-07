@@ -1,79 +1,155 @@
-# FileTabs
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./icon/FileTabs-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./icon/FileTabs-banner-light.svg" />
+    <img alt="FileTabs — Native Multi-Tab File Manager for Windows" src="./icon/FileTabs-banner-light.svg" width="520" />
+  </picture>
 
-**文件领域的 Chrome** —— 在 Windows 原生 Explorer 视图之上，叠加标签、工作区、命令面板与全盘搜索。
-Windows 10/11 x64 · [English](./README.en.md)
+  <p><strong>把 Chrome 的多标签工作流装进真正的 Windows 原生资源管理器</strong></p>
 
-> 文件列表、右键菜单、缩略图、预览窗格全部来自 Windows 本身，不是重新画的一套界面。
-> 你在 Chrome 里习惯的操作方式，这里都能用——只是对象是本地文件。
+  <p>
+    <a href="https://github.com/GEEKCX/FileTabs/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/GEEKCX/FileTabs?style=flat-square&color=0078D4" /></a>
+    <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square" />
+    <img alt="Runtime" src="https://img.shields.io/badge/.NET-10-512BD4?style=flat-square" />
+    <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/GEEKCX/FileTabs?style=flat-square" /></a>
+  </p>
 
-## 截图
+  <p>
+    <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="https://github.com/GEEKCX/FileTabs/releases">下载安装包</a> · <a href="./CHANGELOG.md">更新日志</a>
+  </p>
+</div>
+
+---
+
+FileTabs 是面向 Windows 10/11 的原生多标签文件管理器。它不重新绘制文件列表，而是直接承载 Windows 原生的 `IExplorerBrowser` Shell 视图，再在其上补齐**多标签、书签栏、双栏、统一地址栏（Omnibox）、命名工作区、命令面板、全盘搜索与会话恢复**。
+
+文件列表、系统与第三方右键菜单（Git / 7-Zip / 网盘等）、缩略图、预览窗格、拖放语义与 OneDrive 按需文件状态全部来自 Windows 本身——你在浏览器里习惯的标签、书签与键盘操作，现在直接作用于原生本地文件。
 
 ![FileTabs 主界面：多标签、书签栏与原生文件列表](./docs/screenshots/01-main.png)
 
-*截图中的文件与文件夹均为模拟数据，不含任何真实用户信息。*
+*截图中展示的目录与文件均为模拟数据，不含任何真实用户信息。*
 
-## 核心亮点
+## 为什么选择 FileTabs
 
-- **原生 Shell 视图**：不做自绘列表。系统右键菜单、文件关联、缩略图、拖放语义、预览窗格 100% 保真——这是它和所有"重新实现一个文件管理器"的工具最根本的区别。
-- **Chrome 式工作流**：标签页可固定、拖拽排序、关闭其他 / 右侧；`Ctrl+Shift+T` 重开误关标签；命名工作区一键切换整组标签；`Ctrl+Shift+P` 命令面板键盘直达。
-- **Everything 全盘搜索**：`Ctrl+F` 聚焦搜索，2 秒超时保护；按文件类型（文档 / 图片 / 视频 / 音频 / 压缩包 / 文件夹）和范围（此电脑 / 当前文件夹 / 盘符）过滤；结果可打开所在文件夹、复制完整路径。没装 Everything 时其余功能照常可用。
+大多数第三方文件管理器会重写一套文件列表控件，代价是右键菜单变慢、第三方 Shell 扩展缺失、缩略图或云盘图标不一致。FileTabs 选择相反的路线：
 
-## 功能一览
+| 维度 | 原生 Explorer | 自绘列表文件管理器 | FileTabs |
+|---|---|---|---|
+| **文件列表与右键菜单** | 100% 原生 | 自绘模拟，扩展常打折或延迟 | **直接承载原生 Shell 视图，零损失** |
+| **多标签与会话恢复** | Win11 仅基础标签，关窗即失 | 多数支持 | **固定 / 拖拽 / `Ctrl+Shift+T` / 崩溃自动恢复** |
+| **工作区与键盘流** | 无 | 视产品而定 | **命名工作区 + `Ctrl+Shift+P` 命令面板 + 全快捷键可重绑** |
+| **搜索与过滤** | 索引慢、语法弱 | 各异 | **Everything 毫秒检索 + 无 Everything 本地回退 + 当前目录实时过滤** |
+| **安装与权限** | 系统自带 | 部分需管理员权限 | **免 UAC 用户级安装 / 单文件便携版，卸载自动还原系统关联** |
 
-**浏览与导航**
-- 多标签 + 双栏并排浏览，每标签独立保存视图状态、滚动位置与历史
-- 面包屑导航 + `Ctrl+L` 地址栏编辑；按文件夹记住详细信息和列表等视图选择
-- 书签栏：拖入文件 / 文件夹即可，点击直达、支持新标签打开与重命名
-- 会话恢复：退出后标签原样还原，崩溃时同步保存会话并提供恢复入口
+## 核心功能
 
-**效率工具**（6 个内置扩展，默认全部关闭，按需开启）
-- 目录模板：用 `{名称}` / `{序号}` / `{日期}` 变量批量生成目录树
-- 批量重命名：模板化改名，执行前逐项预览重名、非法字符与目标冲突
-- 目录清单：把当前目录导出为 CSV / Markdown / JSON
-- 目录清理：扫描空文件夹、最大的 N 个文件、长期未修改文件，删除统一进回收站
-- QuickLook：`Ctrl+Q` 浮层预览图片 / 文本，云端占位文件不会被误触发下载
-- DropPoint：`Shift+CapsLock` 唤起临时托盘点，跨窗口拖文件到微信 / 浏览器上传等目标
+### 浏览器式多标签与双栏
+- **完整标签体验**：支持固定标签、拖拽排序、复制标签、关闭其他 / 右侧标签，以及 `Ctrl+Shift+T` 重开误关标签；每个标签独立保存视图模式、滚动位置与访问历史。
+- **双栏并排与联动**：一键开启双栏视图，支持可选的同步导航，按 `Ctrl+Shift+C` / `Ctrl+Shift+M` 直接将选中项复制或移动到另一窗格。
+- **按文件夹记忆视图**：每个目录独立记住详细信息、列表、图标等视图设置，未记录目录交回系统默认模板。
+- **书签栏与会话恢复**：直接拖入文件或文件夹即可收藏；退出时原样保留所有标签，异常崩溃前同步落盘并提供恢复入口。
 
-**其他**
-- 命令面板、快速回收站、双栏同步浏览、只读集成 API、浅色 / 深色 / 跟随系统主题、单实例 + 常驻托盘
+### 统一地址栏（Omnibox）与双引擎搜索
+- **一个输入框三种意图（`Ctrl+L`）**：输入路径（支持盘符、UNC、环境变量与 `shell:` 命名空间）直接跳转；输入 `>` 开头直接筛选并执行命令；输入普通关键词直接触发搜索。
+- **当前目录实时过滤（`Ctrl+Shift+F`）**：大目录下键入关键字即时筛选，无需离开当前视图。
+- **Everything 深度集成 + 离线回退（`Ctrl+F`）**：安装了 [Everything](https://www.voidtools.com/) 时走毫秒级全盘索引（带 2 秒超时保护，支持按文档 / 图片 / 视频 / 音频 / 压缩包 / 文件夹与范围筛选）；**未安装 Everything 时自动回退至异步本地目录搜索**，零外部依赖即可正常使用。
+
+### 扩展开关中心（默认全关，按需开启）
+工具栏右上角「扩展」面板收录 6 个内置效率工具，默认全部关闭以保持界面克制；开启后工具类扩展以非模态单实例小窗运行，不加载任何第三方 DLL：
+
+- **目录模板**：使用 `{名称}` / `{序号}` / `{日期}` / `{月份}` 变量批量生成标准化目录树。
+- **批量重命名**：模板化改名，执行前逐项预览并拦截重名、非法字符与冲突，支持撤销。
+- **目录清单**：后台扫描当前目录并导出为 CSV、Markdown 或 JSON。
+- **目录清理**：一键找出空文件夹、体积最大的 N 个文件与长期未修改文件，删除统一进回收站。
+- **QuickLook（`Ctrl+Q`）**：浮层预览图片与文本，自动识别 OneDrive 云端占位文件，不会误触发按需下载。
+- **DropPoint（`Shift+CapsLock`）**：在光标所在屏幕唤起临时拖放中转点，方便跨窗口拖拽到微信、浏览器上传框等目标。
+
+### 性能、视觉与系统细节
+- **原生深浅色主题**：支持浅色 / 深色 / 跟随系统，进程级深色模式在 Shell 句柄创建前生效，文件列表与外壳配色保持统一。
+- **大目录与低开销优化**：热路径直接通过 `IFolderView` O(1) 查询，避免大目录全选卡顿；后台扫描自动降 IO 优先级，隐藏到托盘 60 秒后自动释放闲置缓存与工作集；批量删除优先走快速回收站路径。
+- **自动更新与校验**：应用内检查 GitHub Releases 更新，下载与启动前双重校验 SHA-256 哈希。
 
 ## 常用快捷键
 
-| 按键 | 功能 |
+| 快捷键 | 功能 |
 |---|---|
-| `Ctrl+T` / `Ctrl+W` | 新建 / 关闭标签 |
+| `Ctrl+T` / `Ctrl+W` | 新建 / 关闭当前标签 |
 | `Ctrl+Shift+T` | 重开最近关闭的标签 |
-| `Ctrl+Left` / `Ctrl+Right` | 切换左右标签 |
+| `Ctrl+Left` / `Ctrl+Right` | 切换到左侧 / 右侧标签 |
 | `Alt+Left` / `Alt+Right` | 当前标签后退 / 前进 |
-| `Ctrl+F` / `Ctrl+L` | 全盘搜索 / 编辑地址栏 |
-| `Ctrl+S` / `Ctrl+O` | 保存 / 切换工作区 |
-| `Ctrl+Shift+P` | 命令面板 |
+| `Ctrl+L` | 聚焦统一地址栏（路径 / `>` 命令 / 搜索） |
+| `Ctrl+F` / `Ctrl+Shift+F` | 全局搜索 / 过滤当前目录 |
+| `Ctrl+Shift+P` | 打开命令面板 |
+| `Ctrl+S` / `Ctrl+O` | 保存 / 切换命名工作区 |
+| `Ctrl+H` | 浏览历史 |
 | `Ctrl+Shift+C` / `Ctrl+Shift+M` | 复制 / 移动选中项到另一窗格（双栏） |
-| `Ctrl+Q` | 快速预览 |
+| `Ctrl+Q` | QuickLook 快速预览（开启扩展后） |
+| `Shift+CapsLock` | 唤起 DropPoint 拖放中转（开启扩展后） |
+| `Ctrl+R` / `F5` | 原生刷新当前焦点窗格 |
 
-全部可在「设置 → 快捷键」中重新绑定。完整表格见[详细文档](./docs/README-detailed.md#快捷键)。
+全部窗口级快捷键均可在 **设置 → 快捷键** 中重新绑定并即时生效。
 
-## 下载
+## 安装与下载
 
-从 [Releases](https://github.com/GEEKCX/FileTabs/releases) 下载：
+从 [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases) 获取最新版本（支持 Windows 10 / 11 x64）：
 
-- **安装版（推荐）**：`FileTabs-x.y.z-setup.exe`，per-user 安装、无 UAC 弹窗，卸载时自动恢复原生 Explorer 的文件夹打开方式。
-- **便携版**：`FileTabs-x.y.z-win-x64.exe`，单文件免安装、自带 .NET 运行时。
+- **安装版（推荐）**：`FileTabs-x.y.z-setup.exe`
+  中英双语向导，用户级安装到 `%LOCALAPPDATA%\Programs\FileTabs`（无 UAC 弹窗），目录式 ReadyToRun 发布冷启动更快，卸载时自动恢复原生 Explorer 的文件夹打开关联。
+- **便携版**：`FileTabs-x.y.z-win-x64.exe`
+  单文件免安装、自带 .NET 运行时，解压即用。
 
-## 数据与安全
+> **可选依赖**：如需毫秒级全盘检索，建议同时运行 [Everything](https://www.voidtools.com/)；不安装也能使用本地目录搜索及全部其余功能。
 
-数据保存在 `%APPDATA%\FileTabs`（设置 → 数据与恢复 → 打开数据目录可直接打开）。每次保存保留上一版 `.bak`，主文件损坏时自动回退并把坏文件另存为 `.bad`。集成 API 为**只读 + 导航**，不提供删除 / 移动 / 重命名等写操作。详见[详细文档](./docs/README-detailed.md#数据与恢复)。
+## 外部集成 API（只读 + 导航）
 
-## 文档
+FileTabs 提供基于 CLI / 命名管道 / `WM_COPYDATA` 的集成接口，便于 PowerShell、AutoHotkey 或个人工作流脚本查询当前标签与工作区，或跳转到指定目录。协议刻意限定为**只读 + 导航**，不提供删除、移动、重命名等写操作。
 
-- [产品定位与三期路线图](./docs/chrome-style-positioning-and-roadmap.md)
-- [地址栏研究](./docs/arke-addressbar-study.md)
+```powershell
+# 查询当前窗口标签、工作区与双栏状态
+FileTabs.exe --api '{"v":1,"cmd":"state"}'
+
+# 在新标签打开目录（已打开同路径则直接切换）
+FileTabs.exe --api '{"v":1,"cmd":"open","path":"D:\Projects"}'
+```
+
+完整协议与字段说明见 [集成 API 文档](./docs/integration.md)。
+
+## 数据安全与恢复
+
+所有配置与会话数据均保存在本机 `%APPDATA%\FileTabs`（可在 **设置 → 数据与恢复** 中一键打开），不上传云端、无需账号：
+
+- **原子写与 `.bak` 备份**：每次保存自动保留上一版 `.bak`；读取时若主文件缺失或损坏，自动回退 `.bak` 并将坏文件另存为 `.bad`。
+- **崩溃兜底**：UI 线程异常会先同步保存当前会话，再弹出恢复对话框，支持一键重启恢复。
+
+详见 [数据与恢复说明](./docs/README-detailed.md#数据与恢复)。
+
+## 从源码构建
+
+环境要求：Windows 10/11 x64、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
+
+```powershell
+# 编译 Debug
+dotnet build FileTabs.csproj
+
+# 运行单元测试
+dotnet test tests/FileTabs.Tests/FileTabs.Tests.csproj
+
+# 发布 Release（Portable / Installer）
+.\publish.ps1
+```
+
+更多构建选项、Inno Setup 打包与内置性能基准（`FileTabs.exe --bench`）说明，请查阅 [详细文档](./docs/README-detailed.md#构建)。
+
+## 文档索引
+
+- [详细功能、构建与性能基准](./docs/README-detailed.md)
+- [产品定位、竞品对比与路线图](./docs/chrome-style-positioning-and-roadmap.md)
+- [外部工具集成 API 协议](./docs/integration.md)
+- [地址栏专项研究](./docs/arke-addressbar-study.md)
 - [扩展开关中心 PRD](./docs/extensions-switch-center-prd.md)
-- [集成 API 协议](./docs/integration.md)
-- [完整功能 / 构建 / 性能基准 / 致谢](./docs/README-detailed.md)
+- [更新日志（CHANGELOG）](./CHANGELOG.md)
 
-## 技术栈
+## 技术栈与许可
 
-C# / .NET 10 · WPF + WinForms（承载 `ExplorerBrowser`）· Windows API Code Pack · WPF-UI · Everything SDK · MIT 许可
-
-构建与性能基准见[详细文档](./docs/README-detailed.md#构建)。
+- **技术栈**：C# / .NET 10 · WPF + WinForms（宿主 `IExplorerBrowser`）· Windows API Code Pack · [WPF-UI](https://wpfui.lepo.co/) · [Lucide](https://lucide.dev/) · [Everything SDK](https://www.voidtools.com/)
+- **开源许可**：[MIT License](./LICENSE)

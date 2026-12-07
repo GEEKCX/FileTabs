@@ -1,79 +1,155 @@
-# FileTabs
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./icon/FileTabs-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./icon/FileTabs-banner-light.svg" />
+    <img alt="FileTabs — Native Multi-Tab File Manager for Windows" src="./icon/FileTabs-banner-light.svg" width="520" />
+  </picture>
 
-**The Chrome of file management** — the real Windows Explorer shell view, with tabs, workspaces, a command palette, and full-disk search layered on top.
-Windows 10/11 x64 · [简体中文](./README.md)
+  <p><strong>Chrome-style multi-tab workflow layered directly on top of the real Windows Explorer</strong></p>
 
-> File lists, context menus, thumbnails, and preview panes all come from Windows itself. Nothing is redrawn from scratch.
-> Everything you like about Chrome's workflow works here — the only difference is that the objects are local files.
+  <p>
+    <a href="https://github.com/GEEKCX/FileTabs/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/GEEKCX/FileTabs?style=flat-square&color=0078D4" /></a>
+    <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square" />
+    <img alt="Runtime" src="https://img.shields.io/badge/.NET-10-512BD4?style=flat-square" />
+    <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/GEEKCX/FileTabs?style=flat-square" /></a>
+  </p>
 
-## Screenshot
+  <p>
+    <a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/GEEKCX/FileTabs/releases">Downloads</a> · <a href="./CHANGELOG.md">Changelog</a>
+  </p>
+</div>
+
+---
+
+FileTabs is a native multi-tab file manager for Windows 10/11. Instead of re-implementing a custom file list from scratch, it hosts the real Windows `IExplorerBrowser` shell view and adds **tabs, a bookmarks bar, dual panes, a unified omnibox, named workspaces, a command palette, fast search, and crash-safe session restore** on top.
+
+File lists, system and third-party context menus (Git, 7-Zip, cloud drives, etc.), thumbnails, preview panes, drag-and-drop semantics, and OneDrive placeholder states all come directly from Windows itself — bringing browser-grade tab, bookmark, and keyboard ergonomics to native local files.
 
 ![FileTabs main window: tabs, bookmarks bar, and native file list](./docs/screenshots/01-main.png)
 
-*All files and folders in the screenshot are simulated. No real user data is shown.*
+*All files and folders shown in the screenshot are simulated mock data.*
 
-## Highlights
+## Why FileTabs
 
-- **Native shell view** — no custom-drawn file list. System context menus, file associations, thumbnails, drag-and-drop semantics, and preview panes are preserved 100%. This is the fundamental difference from tools that reimplement a file manager from scratch.
-- **Chrome-style workflow** — pin, drag-reorder, and close-other/right tabs; `Ctrl+Shift+T` restores an accidentally closed tab; named workspaces switch whole tab sets in one keystroke; `Ctrl+Shift+P` opens the command palette.
-- **Everything-powered search** — `Ctrl+F` focuses search with a 2-second timeout guard; filter by file type (documents / images / video / audio / archives / folders) and scope (This PC / current folder / drive); results can open their containing folder or copy the full path. Other features work fine without Everything installed.
+Most third-party file managers redraw the file list themselves, which often means slower context menus, missing shell extensions, or broken thumbnails and cloud-status overlays. FileTabs takes the opposite approach:
 
-## Features
+| Area | Windows Explorer | Custom-drawn managers | FileTabs |
+|---|---|---|---|
+| **File list & shell extensions** | 100% native | Re-implemented; often slower or incomplete | **Real `IExplorerBrowser` view, zero fidelity loss** |
+| **Tabs & session restore** | Basic Win11 tabs; lost on close | Varies | **Pin, drag-reorder, `Ctrl+Shift+T`, crash-safe restore** |
+| **Workspaces & keyboard flow** | None | Varies | **Named workspaces + `Ctrl+Shift+P` palette + rebindable shortcuts** |
+| **Search & filtering** | Slow system search | Varies | **Everything instant index + local fallback search + live folder filter** |
+| **Install & privileges** | Built-in | Some require UAC | **Per-user no-UAC installer or portable single-file EXE** |
 
-**Browsing & navigation**
-- Multiple tabs plus dual panes; each tab keeps its own view state, scroll position, and history
-- Breadcrumb navigation + `Ctrl+L` address editing; per-folder view memory restores details/list/icon layouts
-- Bookmarks bar: drag in any file or folder, click to open, with open-in-new-tab and rename actions
-- Session restore: tabs come back exactly as you left them; crashes save the session synchronously with a recovery prompt
+## Key Features
 
-**Productivity tools** (6 built-in extensions, all off by default — enable only what you need)
-- Folder templates: batch-generate directory trees with `{name}` / `{index}` / `{date}` variables
-- Batch rename: template-based renaming with a preview that checks duplicates, illegal characters, and target conflicts
-- Folder inventory: export the current directory to CSV, Markdown, or JSON
-- Folder cleanup: scan for empty folders, the largest N files, and long-untouched files; deletions go to the Recycle Bin
-- QuickLook: `Ctrl+Q` overlay preview for images and text; cloud placeholder files are never accidentally downloaded
-- DropPoint: `Shift+CapsLock` summons a temporary tray point for cross-window drag-and-drop (e.g. into WeChat or a browser upload)
+### Browser-Style Tabs & Dual Panes
+- **Full tab workflow**: Pin, drag-reorder, duplicate, close others / to the right, and reopen closed tabs with `Ctrl+Shift+T`. Each tab remembers its own view state, scroll position, and navigation history.
+- **Dual panes & sync**: Toggle side-by-side browsing in one click, enable optional synchronized navigation, and copy or move selections across panes with `Ctrl+Shift+C` / `Ctrl+Shift+M`.
+- **Per-folder view memory**: Automatically remembers Details / List / Icon choices per directory while leaving unvisited folders to Windows defaults.
+- **Bookmarks bar & session restore**: Drag any file or folder onto the bookmarks bar for one-click access. Tabs restore cleanly on relaunch, and crashes flush the session synchronously with a recovery dialog.
 
-**And more**
-- Command palette, fast recycle bin, synchronized dual panes, read-only integration API, light/dark/system themes, single-instance behavior with a system-tray icon
+### Unified Omnibox & Dual-Engine Search
+- **One bar, three intents (`Ctrl+L`)**: Type a path (drive paths, UNC, environment variables, or `shell:` namespaces) to navigate; prefix with `>` to filter and run commands; type plain keywords to search immediately.
+- **Live current-folder filter (`Ctrl+Shift+F`)**: Narrow down large directories on the fly without leaving the view.
+- **Everything integration + offline fallback (`Ctrl+F`)**: Uses [Everything](https://www.voidtools.com/) for millisecond full-disk search with a 2-second timeout guard and file-type/scope filters. **When Everything isn't installed, FileTabs automatically falls back to asynchronous local directory search** — no external dependency required.
 
-## Keyboard shortcuts
+### Extensions Switch Center (All Off by Default)
+Open the **Extensions** menu in the top-right toolbar to toggle 6 built-in productivity tools. They run as lightweight non-modal utility windows with zero third-party DLL loading:
 
-| Key | Action |
+- **Folder Templates**: Batch-generate directory trees using `{name}`, `{index}`, `{date}`, and `{month}` placeholders.
+- **Batch Rename**: Template-based renaming with live preview, conflict/illegal-character checks, and one-step undo.
+- **Folder Inventory**: Export the current directory (optionally recursive) to CSV, Markdown, or JSON in the background.
+- **Folder Cleanup**: Scan for empty folders, the largest N files, and stale files; all deletions go safely to the Recycle Bin.
+- **QuickLook (`Ctrl+Q`)**: Instant overlay preview for images and text files, with OneDrive cloud-placeholder guards so online-only files are never accidentally downloaded.
+- **DropPoint (`Shift+CapsLock`)**: Summon a temporary drag-and-drop shelf on the active monitor to stage files across apps (browsers, chat clients, etc.).
+
+### Performance, Theme & Polish
+- **Consistent dark & light themes**: Light, Dark, and System modes — process-level dark mode is initialized before shell HWNDs are created so native file lists match the window frame.
+- **Built for large directories**: Hot paths query `IFolderView` directly in O(1) without materializing full `ShellObject` collections; background scans run at lowered I/O priority; hiding to the system tray trims idle caches and working set after 60 seconds; bulk deletes use an accelerated Recycle Bin fast path when eligible.
+- **Verified in-app updates**: Checks GitHub Releases and validates SHA-256 checksums both after download and before launching the installer.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
 |---|---|
-| `Ctrl+T` / `Ctrl+W` | New / close tab |
+| `Ctrl+T` / `Ctrl+W` | New / close current tab |
 | `Ctrl+Shift+T` | Reopen recently closed tab |
-| `Ctrl+Left` / `Ctrl+Right` | Previous / next tab |
+| `Ctrl+Left` / `Ctrl+Right` | Switch to previous / next tab |
 | `Alt+Left` / `Alt+Right` | Back / forward in current tab |
-| `Ctrl+F` / `Ctrl+L` | Global search / edit address bar |
-| `Ctrl+S` / `Ctrl+O` | Save / switch workspace |
-| `Ctrl+Shift+P` | Command palette |
+| `Ctrl+L` | Focus unified omnibox (path / `>` command / search) |
+| `Ctrl+F` / `Ctrl+Shift+F` | Global search / filter current directory |
+| `Ctrl+Shift+P` | Open command palette |
+| `Ctrl+S` / `Ctrl+O` | Save / switch named workspace |
+| `Ctrl+H` | Navigation history |
 | `Ctrl+Shift+C` / `Ctrl+Shift+M` | Copy / move selection to the other pane (dual pane) |
-| `Ctrl+Q` | Quick Look preview |
+| `Ctrl+Q` | QuickLook preview (when enabled) |
+| `Shift+CapsLock` | Summon DropPoint shelf (when enabled) |
+| `Ctrl+R` / `F5` | Native refresh on the focused pane |
 
-Every shortcut is rebindable under **Settings → Shortcuts**. See the [detailed doc](./docs/README-detailed.md#快捷键) for the full table (Chinese).
+Every window shortcut can be rebound under **Settings → Shortcuts** and takes effect immediately.
 
-## Download
+## Download & Install
 
-Grab a build from [Releases](https://github.com/GEEKCX/FileTabs/releases):
+Download the latest release for Windows 10/11 x64 from [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases):
 
-- **Installer (recommended):** `FileTabs-x.y.z-setup.exe` — per-user install, no UAC prompt, and uninstall restores the native Explorer folder-open association.
-- **Portable:** `FileTabs-x.y.z-win-x64.exe` — a single self-contained executable with the .NET runtime included; no install needed.
+- **Installer (recommended):** `FileTabs-x.y.z-setup.exe`
+  Bilingual (English / Simplified Chinese) per-user wizard installing to `%LOCALAPPDATA%\Programs\FileTabs` with no UAC prompt. Uses a directory ReadyToRun layout for faster cold start and restores native Explorer folder associations on uninstall.
+- **Portable:** `FileTabs-x.y.z-win-x64.exe`
+  Single self-contained executable with the .NET runtime bundled — no installation required.
 
-## Data & safety
+> **Optional:** Install [Everything](https://www.voidtools.com/) for instant full-disk indexing. Without it, local recursive search and all other features still work out of the box.
 
-App data lives in `%APPDATA%\FileTabs` (open it from **Settings → Data & Recovery → Open data directory**). Every save keeps a `.bak` of the previous version; if the main file is corrupted, FileTabs falls back to the backup and preserves the bad file as `.bad`. The integration API is **read-only + navigation** — no delete, move, or rename commands. See the [detailed doc](./docs/README-detailed.md#数据与恢复) (Chinese).
+## Read-Only Integration API
+
+FileTabs exposes a local CLI / named pipe / `WM_COPYDATA` JSON protocol for PowerShell, AutoHotkey, or external automation tools. By design, the protocol is strictly **read-only + navigation** — no delete, move, or rename commands exist.
+
+```powershell
+# Inspect open tabs, workspaces, and dual-pane state
+FileTabs.exe --api '{"v":1,"cmd":"state"}'
+
+# Open a folder in a new tab (or focus it if already open)
+FileTabs.exe --api '{"v":1,"cmd":"open","path":"D:\Projects"}'
+```
+
+See the [Integration API documentation](./docs/integration.md) (Chinese) for the full specification.
+
+## Data & Safety
+
+All local state is stored under `%APPDATA%\FileTabs` (accessible via **Settings → Data & Recovery**) with no accounts or cloud telemetry:
+
+- **Atomic writes & `.bak` fallback**: Every save preserves the previous file as `.bak`. If a file is missing or corrupted on load, FileTabs automatically restores `.bak` and archives the damaged file as `.bad`.
+- **Crash recovery**: Unhandled UI exceptions flush the current tab session before offering a one-click restart-and-recover dialog.
+
+See [Data & Recovery details](./docs/README-detailed.md#数据与恢复) (Chinese).
+
+## Build from Source
+
+Requires Windows 10/11 x64 and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+
+```powershell
+# Build Debug
+dotnet build FileTabs.csproj
+
+# Run unit tests
+dotnet test tests/FileTabs.Tests/FileTabs.Tests.csproj
+
+# Publish Release (Portable / Installer)
+.\publish.ps1
+```
+
+For full build instructions, Inno Setup packaging, and built-in benchmarks (`FileTabs.exe --bench`), see the [detailed documentation](./docs/README-detailed.md#构建) (Chinese).
 
 ## Documentation
 
-- [Positioning and roadmap](./docs/chrome-style-positioning-and-roadmap.md)
-- [Address bar study](./docs/arke-addressbar-study.md)
-- [Extensions switch center PRD](./docs/extensions-switch-center-prd.md)
-- [Integration API protocol](./docs/integration.md)
-- [Full features, build, benchmarks, credits](./docs/README-detailed.md) (Chinese)
+- [Detailed features, build & benchmarks](./docs/README-detailed.md) (Chinese)
+- [Product positioning & roadmap](./docs/chrome-style-positioning-and-roadmap.md) (Chinese)
+- [Integration API protocol](./docs/integration.md) (Chinese)
+- [Address bar study](./docs/arke-addressbar-study.md) (Chinese)
+- [Extensions switch center PRD](./docs/extensions-switch-center-prd.md) (Chinese)
+- [Changelog](./CHANGELOG.md)
 
-## Tech stack
+## Tech Stack & License
 
-C# / .NET 10 · WPF + WinForms (hosts `ExplorerBrowser`) · Windows API Code Pack · WPF-UI · Everything SDK · MIT license
-
-Build instructions and benchmarks are in the [detailed doc](./docs/README-detailed.md#构建) (Chinese).
+- **Stack:** C# / .NET 10 · WPF + WinForms (`IExplorerBrowser` host) · Windows API Code Pack · [WPF-UI](https://wpfui.lepo.co/) · [Lucide](https://lucide.dev/) · [Everything SDK](https://www.voidtools.com/)
+- **License:** [MIT License](./LICENSE)
