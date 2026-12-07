@@ -15,7 +15,7 @@
   </p>
 
   <p>
-    <a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/GEEKCX/FileTabs/releases">Downloads</a> · <a href="./CHANGELOG.md">Changelog</a>
+    <a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">Downloads (v1.6.4)</a> · <a href="./CHANGELOG.md">Changelog</a>
   </p>
 </div>
 
@@ -103,12 +103,13 @@ Every window shortcut can be rebound under **Settings → Shortcuts** and takes 
 
 ## Download & Install
 
-Download the latest release for Windows 10/11 x64 from [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases):
+Download the latest release for Windows 10/11 x64 from [GitHub Releases (v1.6.4)](https://github.com/GEEKCX/FileTabs/releases/latest):
 
-- **Installer (recommended):** `FileTabs-x.y.z-setup.exe`
+- **Installer (recommended):** [`FileTabs-1.6.4-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.6.4/FileTabs-1.6.4-setup.exe)
   Bilingual (English / Simplified Chinese) per-user wizard installing to `%LOCALAPPDATA%\Programs\FileTabs` with no UAC prompt. Uses a directory ReadyToRun layout for faster cold start and restores native Explorer folder associations on uninstall.
-- **Portable:** `FileTabs-x.y.z-win-x64.exe`
+- **Portable:** [`FileTabs-1.6.4-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.6.4/FileTabs-1.6.4-win-x64.exe)
   Single self-contained executable with the .NET runtime bundled — no installation required.
+- **Checksums:** [`FileTabs-1.6.4-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.6.4/FileTabs-1.6.4-checksums.sha256)
 
 > **Optional:** Install [Everything](https://www.voidtools.com/) for instant full-disk indexing. Without it, local recursive search and all other features still work out of the box.
 >

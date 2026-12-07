@@ -15,7 +15,7 @@
   </p>
 
   <p>
-    <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="https://github.com/GEEKCX/FileTabs/releases">下载安装包</a> · <a href="./CHANGELOG.md">更新日志</a>
+    <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">下载安装包（v1.6.4）</a> · <a href="./CHANGELOG.md">更新日志</a>
   </p>
 </div>
 
@@ -103,12 +103,13 @@ Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常�
 
 ## 安装与下载
 
-从 [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases) 获取最新版本（支持 Windows 10 / 11 x64）：
+从 [GitHub Releases（最新 v1.6.4）](https://github.com/GEEKCX/FileTabs/releases/latest) 获取最新版本（支持 Windows 10 / 11 x64）：
 
-- **安装版（推荐）**：`FileTabs-x.y.z-setup.exe`
+- **安装版（推荐）**：[`FileTabs-1.6.4-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.6.4/FileTabs-1.6.4-setup.exe)
   中英双语向导，用户级安装到 `%LOCALAPPDATA%\Programs\FileTabs`（无 UAC 弹窗），目录式 ReadyToRun 发布冷启动更快，卸载时自动恢复原生 Explorer 的文件夹打开关联。
-- **便携版**：`FileTabs-x.y.z-win-x64.exe`
-  单文件免安装、自带 .NET 运行时，解压即用。
+- **便携版**：[`FileTabs-1.6.4-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.6.4/FileTabs-1.6.4-win-x64.exe)
+  单文件免安装、自带 .NET 运行时，下载即用。
+- **校验文件**：[`FileTabs-1.6.4-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.6.4/FileTabs-1.6.4-checksums.sha256)
 
 > **可选依赖**：如需毫秒级全盘检索，建议同时运行 [Everything](https://www.voidtools.com/)；不安装也能使用本地目录搜索及全部其余功能。
 >
