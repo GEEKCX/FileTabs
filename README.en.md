@@ -25,9 +25,20 @@ FileTabs is a native multi-tab file manager for Windows 10/11. Instead of re-imp
 
 File lists, system and third-party context menus (Git, 7-Zip, cloud drives, etc.), thumbnails, preview panes, drag-and-drop semantics, and OneDrive placeholder states all come directly from Windows itself — bringing browser-grade tab, bookmark, and keyboard ergonomics to native local files.
 
+![FileTabs preview: tabs, top bookmarks bar, dual panes, and native Explorer view](./docs/screenshots/demo.gif)
+
+*All files and folders shown in the preview and screenshots are simulated mock data.*
+
+<details>
+<summary>View full-resolution screenshots (Main window / Dual panes)</summary>
+
+#### Main Window: Tabs, Bookmarks Bar & Native Shell View
 ![FileTabs main window: tabs, bookmarks bar, and native file list](./docs/screenshots/01-main.png)
 
-*All files and folders shown in the screenshot are simulated mock data.*
+#### Dual Panes & Extensions Toolbar
+![FileTabs dual-pane view with bookmarks bar and enabled extensions](./docs/screenshots/02-dual-pane.png)
+
+</details>
 
 ## Why FileTabs
 
@@ -100,6 +111,8 @@ Download the latest release for Windows 10/11 x64 from [GitHub Releases](https:/
   Single self-contained executable with the .NET runtime bundled — no installation required.
 
 > **Optional:** Install [Everything](https://www.voidtools.com/) for instant full-disk indexing. Without it, local recursive search and all other features still work out of the box.
+>
+> **Windows SmartScreen notice:** FileTabs is an independent open-source project without a paid code-signing certificate yet. On first launch, Windows Defender SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway** to proceed. Every release includes `checksums.sha256` for verification, or you can build from source directly.
 
 ## Read-Only Integration API
 
