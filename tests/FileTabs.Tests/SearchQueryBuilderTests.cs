@@ -19,6 +19,14 @@ public sealed class SearchQueryBuilderTests
     }
 
     [Fact]
+    public void ExecutableFilterUsesEverythingExecutableExtensions()
+    {
+        Assert.Equal(
+            "setup ext:bat;cmd;exe;msi;msp;scr",
+            SearchQueryBuilder.Build("setup", "executable", null));
+    }
+
+    [Fact]
     public void FolderFilterUsesFolderClause()
     {
         Assert.Equal("a folder:", SearchQueryBuilder.Build("a", "folder", null));
@@ -64,6 +72,14 @@ public sealed class SearchQueryBuilderTests
     [InlineData("a.flac", false, "audio", true)]
     [InlineData("a.7z", false, "archive", true)]
     [InlineData("a.tar.gz", false, "archive", true)]
+    [InlineData("FileTabs.exe", false, "executable", true)]
+    [InlineData("setup.MSI", false, "executable", true)]
+    [InlineData("run.bat", false, "executable", true)]
+    [InlineData("build.cmd", false, "executable", true)]
+    [InlineData("patch.msp", false, "executable", true)]
+    [InlineData("saver.scr", false, "executable", true)]
+    [InlineData("readme.pdf", false, "executable", false)]
+    [InlineData("folder.exe", true, "executable", false)]
     [InlineData("noext", false, "document", false)]
     [InlineData("folder.pdf", true, "document", false)]
     [InlineData("folder", true, "folder", true)]

@@ -81,5 +81,6 @@ public static class SearchQueryBuilder
             ["video"] = ["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v"],
             ["audio"] = ["mp3", "flac", "wav", "aac", "m4a", "ogg", "wma"],
             ["archive"] = ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"],
+            ["executable"] = ["bat", "cmd", "exe", "msi", "msp", "scr"],
         };
 }

@@ -1381,6 +1381,10 @@
                                               Style="{StaticResource SearchFilterChip}"
                                               Checked="SearchTypeFilter_Changed"
                                               Unchecked="SearchTypeFilter_Changed"/>
+                                <ToggleButton x:Name="SearchTypeExecutable" Content="程序" Tag="executable"
+                                              Style="{StaticResource SearchFilterChip}"
+                                              Checked="SearchTypeFilter_Changed"
+                                              Unchecked="SearchTypeFilter_Changed"/>
                                 <ToggleButton x:Name="SearchTypeFolder" Content="文件夹" Tag="folder"
                                               Style="{StaticResource SearchFilterChip}"
                                               Checked="SearchTypeFilter_Changed"
