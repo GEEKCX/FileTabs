@@ -140,7 +140,12 @@ public partial class MainWindow : FluentWindow
         _sizeMoveWatchdog.Tick += (_, _) => HandleSizeMoveWatchdog();
         _captureService.NewExplorerWindow += OnExplorerWindowCaptured;
         _idleMemoryTrimmer = new IdleMemoryTrimmer(IdleMemoryTrimmer.TrimIdleMemory);
-        IsVisibleChanged += (_, _) => _idleMemoryTrimmer.SetVisible(IsVisible);
+        // WPF keeps IsVisible true while minimized, so IsVisibleChanged alone
+        // never schedules the trim. Low-memory machines often leave the window
+        // minimized for a long time, which is exactly when the shell view's
+        // pages can be handed back to the system.
+        IsVisibleChanged += (_, _) => UpdateIdleTrimmerVisibility();
+        StateChanged += (_, _) => UpdateIdleTrimmerVisibility();
         Closed += (_, _) => _idleMemoryTrimmer.Dispose();
         FileCommandCoordinator.UpdatePasteButton();
         RestoreWindowPlacement();
@@ -153,6 +158,10 @@ public partial class MainWindow : FluentWindow
         StartupTiming.Mark("first-render");
         StartupTiming.Flush();
     }
+
+    // 最小化时 WPF 仍报告 IsVisible=true；对空闲瘦身来说它等同于隐藏。
+    private void UpdateIdleTrimmerVisibility()
+        => _idleMemoryTrimmer?.SetVisible(IsVisible && WindowState != WindowState.Minimized);
 
     protected override void OnSourceInitialized(EventArgs e)
     {

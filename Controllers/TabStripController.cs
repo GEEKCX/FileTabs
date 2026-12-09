@@ -55,6 +55,8 @@ internal sealed class TabStripController
             UpdateTabWidth();
         };
         _tabLoadingWatchdog.Tick += (_, _) => HandleTabLoadingTimeout();
+        _tabHibernationTimer.Tick += (_, _) => HibernateIdleTabs();
+        _tabHibernationTimer.Start();
     }
 
     /// <summary>主标签栏的运行时集合；其它领域只读它，增删与激活一律走这里。</summary>
@@ -81,6 +83,9 @@ internal sealed class TabStripController
     private System.Windows.Point _titleBarDragStart;
     private bool _isTitleBarDragArmed;
     private readonly DispatcherTimer _tabLoadingWatchdog = new() { Interval = TimeSpan.FromSeconds(3) };
+    // 后台标签休眠：每 30 秒扫一次，非活动超过 2 分钟且不在最近 3 个里的
+    // 标签释放原生 shell 视图（每个标签数 MB），下次激活时重建。
+    private readonly DispatcherTimer _tabHibernationTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private BrowserTab? _loadingTab;
     private bool _loadingFallbackApplied;
 
@@ -405,6 +410,7 @@ internal sealed class TabStripController
             }
         }
         _active = tab;
+        tab.LastActivatedUtc = DateTime.UtcNow;
         // 切标签等于换了焦点目录：过滤条自动退出（PRD 3.2 退出条件）。
         _window.DirectoryFilterController.OnFocusedFolderChanged();
         // 双栏开关只搬当时激活那个标签的宿主；切到另一个标签时它的宿主
@@ -509,6 +515,42 @@ internal sealed class TabStripController
     }
 
     internal void NewTab_Click(object sender, RoutedEventArgs e) => AddTab(AppSettings.Current.NewTabPath);
+
+    /// <summary>
+    /// 后台标签休眠：释放非活动、已空闲超过阈值的标签的原生视图，内存从
+    /// 数 MB/标签回落到元数据级。路径与标题保留；再次激活走正常的物化 +
+    /// 预热流程重建，但滚动位置、选中项和导航历史不保留。
+    /// </summary>
+    private void HibernateIdleTabs()
+    {
+        if (_isClosing)
+        {
+            _tabHibernationTimer.Stop();
+            return;
+        }
+        if (_tabs.Count <= TabHibernationPolicy.KeepRecentCount) return;
+
+        var candidates = new TabHibernationPolicy.Candidate[_tabs.Count];
+        for (var index = 0; index < _tabs.Count; index++)
+        {
+            var tab = _tabs[index];
+            candidates[index] = new TabHibernationPolicy.Candidate(
+                tab.IsActive,
+                tab.IsMaterialized,
+                tab.HasCompletedNavigation,
+                tab.DropTargetHint is not null,
+                tab.LastActivatedUtc);
+        }
+
+        foreach (var index in TabHibernationPolicy.SelectForHibernation(candidates, DateTime.UtcNow))
+        {
+            var tab = _tabs[index];
+            if (ReferenceEquals(tab, _loadingTab)) continue;
+            _window.DualPaneController.DetachTabHost(tab);
+            tab.Hibernate();
+            AppStorage.Log($"Hibernated tab {tab.SessionPath}");
+        }
+    }
 
     internal void TabStripBackground_MouseDown(object sender, MouseButtonEventArgs e)
     {

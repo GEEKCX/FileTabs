@@ -22,10 +22,12 @@ public enum AppTheme
 /// </summary>
 public static class ThemeManager
 {
-    // uxtheme undocumented API constants. AllowDark follows IsDarkActive();
-    // Default restores the current system mode.
-    private const uint PreferredAppModeDefault = 0;
-    private const uint PreferredAppModeAllowDark = 1;
+    // uxtheme undocumented API constants. Force* pins the process-wide mode to
+    // the app theme instead of following the system: with AllowDark, Windows 10
+    // keeps the shell view light whenever the system theme is light, even if
+    // FileTabs itself was switched to dark.
+    private const uint PreferredAppModeForceDark = 2;
+    private const uint PreferredAppModeForceLight = 3;
 
     [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = false)]
     private static extern int SetPreferredAppMode(uint mode);
@@ -68,7 +70,7 @@ public static class ThemeManager
         if (_preferredAppModeDark != dark)
         {
             _preferredAppModeDark = dark;
-            SetPreferredAppMode(dark ? PreferredAppModeAllowDark : PreferredAppModeDefault);
+            SetPreferredAppMode(dark ? PreferredAppModeForceDark : PreferredAppModeForceLight);
             FlushMenuThemes();
         }
 

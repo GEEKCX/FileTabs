@@ -7,6 +7,17 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [Unreleased]
+
+### Added
+
+- **后台标签休眠**：非活动超过 2 分钟且不在最近 3 个里的标签释放原生 shell 视图，再次激活时自动重建；8 标签场景实测释放约 8–17MB 工作集（取决于 GC 时机）。滚动位置、选中项与导航历史不保留。
+
+### Fixed
+
+- Windows 10 下系统浅色 + 应用深色时，内嵌 shell 文件列表仍为浅色：改用 `ForceDark` / `ForceLight` 固定进程主题，不再依赖 `AllowDark`。
+- 窗口最小化时空闲瘦身不触发：WPF 最小化仍报告 `IsVisible=true`，现在同时监听 `StateChanged`。
+
 ## [1.6.4] - 2026-12-07
 
 ### Added

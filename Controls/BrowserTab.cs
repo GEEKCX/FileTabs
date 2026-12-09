@@ -227,6 +227,11 @@ public sealed class BrowserTab : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// 最近一次被激活的时间（UTC）。后台休眠按它做 LRU：最近几个不释放。
+    /// </summary>
+    public DateTime LastActivatedUtc { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
     /// 跨标签拖放悬停提示（"移动到 xxx"/"复制到 xxx"）；null 表示当前不是
     /// 拖放目标。放在标签对象上走绑定驱动模板里的高亮层，避免 code-behind
     /// 直接翻找模板内部元素。
@@ -734,6 +739,23 @@ public sealed class BrowserTab : INotifyPropertyChanged
         Browser = null;
         _initialNavigationDone = false;
         HasCompletedNavigation = false;
+    }
+
+    /// <summary>
+    /// 释放后台标签的原生视图，只保留位置/标题元数据；下次激活时重建。
+    /// 滚动位置、选中项和导航历史不会保留。
+    /// </summary>
+    public void Hibernate()
+    {
+        if (!IsMaterialized) return;
+        // 曾经因路径不可达退回"此电脑"的标签，休眠时把元数据指回原路径，
+        // 下次激活重试原位置，而不是把兜底位置当成标签本身。
+        if (_unavailablePath is not null)
+        {
+            _currentPath = _unavailablePath;
+            Title = _unavailableTitle ?? Title;
+        }
+        Dispose();
     }
 
     public void ApplyShellTheme()
