@@ -9,12 +9,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [1.6.5] - 2026-12-15
+
 ### Added
 
+- **关闭主窗口时隐藏到系统托盘**：设置页「启动」区块新增 `CloseToTray` 开关（默认关闭）；开启后点击关闭按钮仅隐藏窗口并保留后台常驻与资源管理器接管，托盘右键「退出 FileTabs」与 Windows 关机/注销均正常放行并落盘会话；若最后一个标签被关闭后从托盘唤起，自动补开默认新标签。
+- **外部软件定位文件高亮与 `/select` 命令行支持**：接管原生资源管理器窗口时保留单个目标文件选中态，复用 `ShellViewQuery.TrySelectItemByPath` 在标签页内自动选中、聚焦并滚动到该文件；命令行与单实例管道同步支持 `/select,"<file>"` 及直接传入文件路径。
 - **后台标签休眠**：非活动超过 2 分钟且不在最近 3 个里的标签释放原生 shell 视图，再次激活时自动重建；8 标签场景实测释放约 8–17MB 工作集（取决于 GC 时机）。滚动位置、选中项与导航历史不保留。
 
 ### Fixed
 
+- **外部软件「在资源管理器中打开」先弹原生窗口并卡顿数秒**：重构 `ExplorerCaptureService`——新增 `EVENT_SYSTEM_FOREGROUND` / `EVENT_OBJECT_UNCLOAKED` 三钩子在解析期间持续压制二次弹出、改用预热复用 `Shell.Application` 的专用 STA 线程与渐进退避轮询、识别到单选文件 0 宽限早停并提前发送 `WM_CLOSE`；同时补齐后台接管前景置顶与高优标签激活调度，并修复 `ShellViewQuery.ILFindLastID` 误从 `shlwapi.dll` 导入导致选中文件抛出 `EntryPointNotFoundException` 的缺陷。
 - Windows 10 下系统浅色 + 应用深色时，内嵌 shell 文件列表仍为浅色：改用 `ForceDark` / `ForceLight` 固定进程主题，不再依赖 `AllowDark`。
 - 窗口最小化时空闲瘦身不触发：WPF 最小化仍报告 `IsVisible=true`，现在同时监听 `StateChanged`。
 
