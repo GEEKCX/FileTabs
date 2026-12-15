@@ -326,7 +326,7 @@ internal static class ShellViewQuery
     private static extern int SHParseDisplayName(
         string name, IntPtr bindContext, out IntPtr pidl, uint attributesIn, out uint attributesOut);
 
-    [DllImport("shlwapi.dll", ExactSpelling = true)]
+    [DllImport("shell32.dll", ExactSpelling = true)]
     private static extern IntPtr ILFindLastID(IntPtr pidl);
 
     /// <summary>

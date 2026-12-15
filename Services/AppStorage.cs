@@ -189,6 +189,9 @@ public sealed class AppSettings
     /// <summary>Restore the previous tab session when the app starts.</summary>
     public bool RestoreLastSession { get; set; } = true;
 
+    /// <summary>点主窗口关闭按钮时隐藏到托盘而不是退出。</summary>
+    public bool CloseToTray { get; set; }
+
     /// <summary>Terminal used by the "open in terminal" action.</summary>
     public string Terminal { get; set; } = nameof(TerminalKind.WindowsTerminal);
 

@@ -45,6 +45,7 @@ public partial class SettingsWindow : Window
         _startWithWindowsOnOpen = StartupRegistration.IsEnabled();
         StartWithWindowsCheckBox.IsChecked = _startWithWindowsOnOpen;
         RestoreLastSessionCheckBox.IsChecked = AppSettings.Current.RestoreLastSession;
+        CloseToTrayCheckBox.IsChecked = AppSettings.Current.CloseToTray;
         ShowPreviewPaneCheckBox.IsChecked = AppSettings.Current.ShowPreviewPane;
         ShowNativeCommandBarCheckBox.IsChecked = AppSettings.Current.ShowNativeCommandBar;
         SearchSortByNameCheckBox.IsChecked = AppSettings.Current.SearchSortByName;
@@ -534,6 +535,7 @@ public partial class SettingsWindow : Window
         AppSettings.Current.CaptureExplorer = CaptureExplorerCheckBox.IsChecked == true;
         AppSettings.Current.FastRecycleEnabled = FastRecycleEnabledCheckBox.IsChecked == true;
         AppSettings.Current.RestoreLastSession = RestoreLastSessionCheckBox.IsChecked == true;
+        AppSettings.Current.CloseToTray = CloseToTrayCheckBox.IsChecked == true;
         AppSettings.Current.Terminal =
             (TerminalCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string
             ?? nameof(TerminalKind.WindowsTerminal);

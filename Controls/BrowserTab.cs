@@ -157,6 +157,14 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private bool _historyNavigationPending;
     private NavigationLogDirection _pendingHistoryDirection;
 
+    // 「在文件夹中显示」/ /select 的目标：视图就绪后在原生列表里选中它。
+    // 导航去别的文件夹或释放视图时作废，绝不对旧视图重放。
+    private string? _pendingRevealFolder;
+    private string? _pendingRevealItemPath;
+    private DispatcherTimer? _pendingRevealTimer;
+    private int _pendingRevealAttempts;
+    private const int PendingRevealMaxAttempts = 10;
+
     // 冷启动时 ShellObject.FromParsingName 实测要 431ms（::{
     // 20D04FE0-3AEA-1069-A2D8-08002B30309D}）。原来它要等 Materialize
     // （277ms 建 ExplorerBrowser）之后才发起，两段全额串行计入"看到文件
@@ -356,6 +364,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
             ContinuePaneRebuild(e.NewLocation);
             SelectionStateChanged?.Invoke(this, EventArgs.Empty);
             NavigationCompleted?.Invoke(this, EventArgs.Empty);
+            // 放在 NavigationCompleted 之后：订阅方（TabStripController）在
+            // 那里把宿主设为可见，选中后 FocusShellView 才能真正拿到焦点。
+            TryApplyPendingReveal();
             NavigationStateChanged?.Invoke(this, EventArgs.Empty);
             ResumePendingHistoryNavigation();
         };
@@ -364,6 +375,13 @@ public sealed class BrowserTab : INotifyPropertyChanged
             _isNavigating = true;
             // 新一轮导航：重置"已报过项"的标志，否则第二次进目录时不会通知。
             _itemsPresented = false;
+            // 待选目标只对当初的文件夹有效；切去别处就作废，别在回来时
+            // 对着一个完全不同的导航周期重放。
+            if (_pendingRevealFolder is { } pendingFolder &&
+                !PathMatchesFolder(_currentPath, pendingFolder))
+            {
+                ClearPendingReveal();
+            }
             NavigationStateChanged?.Invoke(this, EventArgs.Empty);
         };
         browser.NavigationFailed += (_, _) =>
@@ -411,12 +429,15 @@ public sealed class BrowserTab : INotifyPropertyChanged
         // browser.Items 触发全目录 ShellObject 物化（System32 实测 338ms）。
         browser.ViewEnumerationComplete += (_, _) =>
         {
-            if (_itemsPresented || ItemsPresented is null) return;
+            // 没有订阅者也没有待选目标时不必读视图计数。
+            if (_itemsPresented ||
+                (ItemsPresented is null && _pendingRevealItemPath is null)) return;
             try
             {
                 if (ShellViewQuery.GetItemCount(browser) > 0)
                 {
                     _itemsPresented = true;
+                    TryApplyPendingReveal();
                     ItemsPresented?.Invoke(this, EventArgs.Empty);
                 }
             }
@@ -723,11 +744,109 @@ public sealed class BrowserTab : INotifyPropertyChanged
         }));
     }
 
+    /// <summary>
+    /// 记住要在该文件夹里选中的文件。视图已就绪就立刻应用；否则等
+    /// NavigationComplete / ViewEnumerationComplete 后重试。
+    /// </summary>
+    public void QueueReveal(string folderPath, string? itemPath)
+    {
+        var folder = NormalizeFolderForComparison(folderPath);
+        if (folder.Length == 0 || string.IsNullOrWhiteSpace(itemPath))
+        {
+            ClearPendingReveal();
+            return;
+        }
+        _pendingRevealFolder = folder;
+        _pendingRevealItemPath = NormalizeNavigationPath(itemPath);
+        _pendingRevealAttempts = 0;
+        if (IsMaterialized && HasCompletedNavigation &&
+            PathMatchesFolder(CurrentPath, folder))
+        {
+            TryApplyPendingReveal();
+        }
+    }
+
+    /// <summary>
+    /// 在原生列表里选中待选文件。视图条目可能比导航完成晚一拍，失败时用
+    /// 短定时器重试；重试上限后放弃，只记日志，不弹窗。
+    /// </summary>
+    public void TryApplyPendingReveal()
+    {
+        var itemPath = _pendingRevealItemPath;
+        var folder = _pendingRevealFolder;
+        if (string.IsNullOrEmpty(itemPath) || folder is null) return;
+        if (!PathMatchesFolder(CurrentPath, folder))
+        {
+            // 已经不在目标文件夹里了，旧目标不再适用。
+            ClearPendingReveal();
+            return;
+        }
+        if (Browser is not { IsHandleCreated: true } browser || browser.IsDisposed) return;
+
+        if (ShellViewQuery.TrySelectItemByPath(browser, itemPath))
+        {
+            AppStorage.Log($"Revealed '{itemPath}' in '{folder}'.");
+            ClearPendingReveal();
+            FocusShellView();
+            return;
+        }
+        StartPendingRevealTimer();
+    }
+
+    private void StartPendingRevealTimer()
+    {
+        if (_pendingRevealAttempts >= PendingRevealMaxAttempts)
+        {
+            AppStorage.Log(
+                $"Reveal gave up after {PendingRevealMaxAttempts} retries: " +
+                $"'{_pendingRevealItemPath}'.");
+            ClearPendingReveal();
+            return;
+        }
+        _pendingRevealAttempts++;
+        _pendingRevealTimer ??= CreatePendingRevealTimer();
+        _pendingRevealTimer.Stop();
+        _pendingRevealTimer.Start();
+    }
+
+    private DispatcherTimer CreatePendingRevealTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            TryApplyPendingReveal();
+        };
+        return timer;
+    }
+
+    private void ClearPendingReveal()
+    {
+        _pendingRevealFolder = null;
+        _pendingRevealItemPath = null;
+        _pendingRevealAttempts = 0;
+        _pendingRevealTimer?.Stop();
+    }
+
+    private static string NormalizeFolderForComparison(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        return NormalizeNavigationPath(path)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+
+    private static bool PathMatchesFolder(string? currentPath, string folderPath)
+        => string.Equals(
+            NormalizeFolderForComparison(currentPath),
+            folderPath,
+            StringComparison.OrdinalIgnoreCase);
+
     public void Dispose()
     {
         _navigationGeneration++;
         _isNavigating = false;
         _historyNavigationPending = false;
+        ClearPendingReveal();
         // 预热 Task 可能还握着 COM 对象；丢弃引用，别让它跟死的视图纠缠，
         // 已在跑的那次解析自己会收尾。
         _prewarmedParse = null;

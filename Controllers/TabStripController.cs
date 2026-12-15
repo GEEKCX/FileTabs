@@ -229,7 +229,9 @@ internal sealed class TabStripController
         ActivateTab(tab);
     }
 
-    internal void EnsureTabMaterialized(BrowserTab tab)
+    internal void EnsureTabMaterialized(
+        BrowserTab tab,
+        DispatcherPriority navigationPriority = DispatcherPriority.Background)
     {
         if (tab.IsMaterialized || _isClosing) return;
         if (!ReferenceEquals(_active, tab)) return;
@@ -245,7 +247,7 @@ internal sealed class TabStripController
                 host.Visibility = Visibility.Hidden;
             }
             _window.Dispatcher.BeginInvoke(
-                DispatcherPriority.Background,
+                navigationPriority,
                 new Action(tab.StartInitialNavigation));
         }
         catch (Exception ex)
@@ -333,24 +335,38 @@ internal sealed class TabStripController
     }
 
     /// <summary>
-    /// Entry point for command-line / pipe handoff: open this path in a new
-    /// tab (or activate an existing one), bring window to front. Safe to call
-    /// from any thread via Dispatcher.BeginInvoke in the caller.
+    /// Entry point for command-line / pipe handoff and native Explorer
+    /// takeover: open this folder in a new tab (or activate an existing one),
+    /// optionally selecting <paramref name="revealPath"/> once the view is
+    /// ready. <paramref name="prioritizeActivation"/> lifts the initial
+    /// materialization/navigation off the Background queue so a takeover is
+    /// not stuck behind idle work. Safe to call from any thread via
+    /// Dispatcher.BeginInvoke in the caller.
     /// </summary>
-    public void OpenPathInNewTab(string path)
+    public void OpenPathInNewTab(
+        string path, string? revealPath = null, bool prioritizeActivation = false)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
         if (!_window.Dispatcher.CheckAccess())
         {
-            _ = _window.Dispatcher.BeginInvoke(() => OpenPathInNewTab(path));
+            _ = _window.Dispatcher.BeginInvoke(
+                () => OpenPathInNewTab(path, revealPath, prioritizeActivation));
             return;
         }
-        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
-        _window.Activate();
+        _window.EnsureWindowVisibleAndForeground();
         // 正斜杠路径（JSON 客户端常见）也要与已开标签的规范路径比较，
         // 否则会对同一个目录重复开标签。
         var normalized = BrowserTab.NormalizeNavigationPath(path)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // TrimEnd turns "C:\" into "C:", which shell parsing treats as the
+        // drive-relative current directory. Keep the root separator when the
+        // tab is actually created; comparisons still use the trimmed form.
+        var targetPath = normalized.Length == 2 && normalized[1] == ':'
+            ? normalized + Path.DirectorySeparatorChar
+            : normalized;
+        var priority = prioritizeActivation
+            ? DispatcherPriority.Loaded
+            : DispatcherPriority.Background;
         var existing = _tabs.FirstOrDefault(t =>
         {
             var parsing = t.CurrentPath;
@@ -360,11 +376,16 @@ internal sealed class TabStripController
         });
         if (existing is not null)
         {
-            ActivateTab(existing);
+            ActivateTab(existing, priority);
+            existing.QueueReveal(normalized, revealPath);
         }
         else
         {
-            AddTab(normalized);
+            // 待选目标必须在激活前挂上：激活会立刻调度物化与首导航，
+            // 等到之后再挂就会错过 ViewEnumerationComplete。
+            var tab = CreateTab(targetPath);
+            tab.QueueReveal(normalized, revealPath);
+            ActivateTab(tab, priority);
         }
     }
 
@@ -393,7 +414,9 @@ internal sealed class TabStripController
         _active.NavigateTo(path);
     }
 
-    internal void ActivateTab(BrowserTab tab)
+    internal void ActivateTab(
+        BrowserTab tab,
+        DispatcherPriority navigationPriority = DispatcherPriority.Background)
     {
         _window.AddressOmniboxController.CancelBreadcrumbInteraction();
         _window.BodyRow.Height = new GridLength(1, GridUnitType.Star);
@@ -433,13 +456,13 @@ internal sealed class TabStripController
                 // StartInitialNavigation 会直接复用这次预热的结果。
                 tab.PrewarmNavigation();
                 _window.Dispatcher.BeginInvoke(
-                    DispatcherPriority.Background,
-                    new Action(() => EnsureTabMaterialized(tab)));
+                    navigationPriority,
+                    new Action(() => EnsureTabMaterialized(tab, navigationPriority)));
             }
             else
             {
                 _window.Dispatcher.BeginInvoke(
-                    DispatcherPriority.Background,
+                    navigationPriority,
                     new Action(tab.StartInitialNavigation));
             }
         }

@@ -378,6 +378,36 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
         Assert.True(loaded.SyncSecondPane);
     }
 
+    [Fact]
+    public void CloseToTrayDefaultsOffAndRoundTrips()
+    {
+        ClearDataDirectory();
+
+        Assert.False(new AppSettings().CloseToTray);
+
+        AppStorage.SaveSettings(new AppSettings { CloseToTray = true });
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.True(loaded.CloseToTray);
+    }
+
+    [Fact]
+    public void CloseToTrayShouldHideDecisionCoversAllBranches()
+    {
+        // 关闭到托盘关闭：普通关闭直接退出。
+        Assert.False(MainWindow.ShouldHideToTray(
+            closeToTray: false, forceExit: false, isSessionEnding: false));
+        // 开启时普通点关闭按钮：隐藏到托盘。
+        Assert.True(MainWindow.ShouldHideToTray(
+            closeToTray: true, forceExit: false, isSessionEnding: false));
+        // 托盘右键「退出」必须放行。
+        Assert.False(MainWindow.ShouldHideToTray(
+            closeToTray: true, forceExit: true, isSessionEnding: false));
+        // 系统关机/注销必须放行。
+        Assert.False(MainWindow.ShouldHideToTray(
+            closeToTray: true, forceExit: false, isSessionEnding: true));
+    }
+
     // ---------- 未知字段往返（任务二） ----------
 
     [Fact]

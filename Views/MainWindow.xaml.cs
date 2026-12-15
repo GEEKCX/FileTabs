@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.IO.Enumeration;
@@ -62,6 +63,9 @@ public partial class MainWindow : FluentWindow
     // restored. Set before the one allowed save/shutdown.
     internal bool SkipDataSaveOnExit { get; set; }
 
+    private bool _forceExit;
+    private bool _isSessionEnding;
+
     /// <summary>正在把持久化的外观设置镜像到控件：此时勾选处理器不得回写设置或重建 shell 视图。</summary>
     internal bool IsApplyingAppearanceSettings { get; private set; }
 
@@ -123,8 +127,7 @@ public partial class MainWindow : FluentWindow
         SizeChanged += (_, _) => TrackNormalWindowBounds();
         LocationChanged += (_, _) => TrackNormalWindowBounds();
         StateChanged += (_, _) => TrackNormalWindowBounds();
-        Closing += (_, _) => SessionCoordinator.FlushSessionBeforeClose();
-        Closing += (_, _) => SaveWindowPlacement();
+        Closing += OnMainWindowClosing;
         Closed += (_, _) => _captureService.Dispose();
         Closed += (_, _) => IsClosing = true;
         Closed += (_, _) => FileCommandCoordinator.CancelFolderSizeSummary();
@@ -151,6 +154,34 @@ public partial class MainWindow : FluentWindow
         RestoreWindowPlacement();
         StartupTiming.Mark("mainwindow-ctor-end");
     }
+
+    /// <summary>是否只隐藏到托盘：托盘退出与系统关机/注销必须放行。</summary>
+    internal static bool ShouldHideToTray(bool closeToTray, bool forceExit, bool isSessionEnding)
+        => closeToTray && !forceExit && !isSessionEnding;
+
+    private void OnMainWindowClosing(object? sender, CancelEventArgs e)
+    {
+        // 缩托盘期间进程仍存活，但断电/强杀同样会丢数据，所以两条路径都先落盘。
+        SessionCoordinator.FlushSessionBeforeClose();
+        SaveWindowPlacement();
+        if (!ShouldHideToTray(AppSettings.Current.CloseToTray, _forceExit, _isSessionEnding))
+        {
+            return;
+        }
+        e.Cancel = true;
+        (System.Windows.Application.Current as App)?.DropPoints.EnsurePersistentTray();
+        Hide();
+    }
+
+    /// <summary>托盘「退出 FileTabs」等主动退出路径调用：绕过缩托盘，真正关闭窗口。</summary>
+    internal void ForceClose()
+    {
+        _forceExit = true;
+        Close();
+    }
+
+    /// <summary>系统关机/注销时调用：放行关闭，避免 CloseToTray 阻断关机。</summary>
+    internal void AllowExit() => _isSessionEnding = true;
 
     protected override void OnContentRendered(EventArgs e)
     {
@@ -617,6 +648,36 @@ public partial class MainWindow : FluentWindow
     /// <summary>命令行 / 管道交来的路径：在新标签打开，或激活已有的同路径标签。</summary>
     public void OpenPathInNewTab(string path) => TabStripController.OpenPathInNewTab(path);
 
+    /// <summary>文件夹 + 要在其中选中的文件（/select、原生资源管理器接管）。</summary>
+    public void OpenPathInNewTab(string path, string? revealPath)
+        => TabStripController.OpenPathInNewTab(path, revealPath, prioritizeActivation: true);
+
+    /// <summary>
+    /// 后台接管（捕获外部 Explorer、CLI/管道）时把窗口真正带到前台。
+    /// 静默启动的实例从未显示过，只 Activate 会激活一个不可见的窗口；
+    /// 最小化时 Activate 也不会还原。
+    /// </summary>
+    internal void EnsureWindowVisibleAndForeground(bool ensureTab = false)
+    {
+        if (IsClosing) return;
+        if (ensureTab && TabStripController.Tabs.Count == 0)
+        {
+            TabStripController.AddTab(AppSettings.Current.NewTabPath);
+        }
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        if (IsActive) return;
+        // 发起打开动作的软件通常正持有前台锁，Activate 会被拒绝；先借用当前前台
+        // 线程输入队列切前景，再用短暂 Topmost 翻转兜底 z-order。
+        ExplorerCaptureService.BringToForeground(new WindowInteropHelper(this).Handle);
+        Activate();
+        if (IsActive) return;
+        Topmost = true;
+        Topmost = false;
+        Activate();
+    }
+
     /// <summary>来自本程序自己 shell 视图的文件夹激活：当前标签原地导航。</summary>
     public void NavigateActiveTabInPlace(string path) => TabStripController.NavigateActiveTabInPlace(path);
 
@@ -625,33 +686,24 @@ public partial class MainWindow : FluentWindow
 
     // ---------- native Explorer takeover ----------
 
-    private void OnExplorerWindowCaptured(int hwnd, string path)
+    private void OnExplorerWindowCaptured(int hwnd, ExplorerCaptureTarget target)
     {
-        if (!AppSettings.Current.CaptureExplorer || IsClosing) return;
-
-        // The service already hid the external window; here we only need to
-        // add/reuse a tab and close it. Marshalled to the UI thread.
-        Dispatcher.BeginInvoke(() =>
+        // The service already hid and closed the external window. Marshalled
+        // to the UI thread; Send priority so the tab starts before idle work.
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
         {
+            if (!AppSettings.Current.CaptureExplorer || IsClosing) return;
             try
             {
-                TabStripController.OpenPathInNewTab(path);
-                ExplorerCaptureService.CloseWindow(hwnd);
+                TabStripController.OpenPathInNewTab(
+                    target.FolderPath, target.RevealPath, prioritizeActivation: true);
             }
             catch (Exception ex)
             {
-                AppStorage.Log($"Capture {path} failed: {ex.Message}");
-                // Give the window back if the tab could not be opened.
-                _ = ShowWindow(new IntPtr(hwnd), 5 /* SW_SHOW */);
+                AppStorage.Log($"Capture {target.FolderPath} (hwnd={hwnd}) failed: {ex.Message}");
             }
-        });
+        }));
     }
-
-    // Win32 helpers for the takeover flow: hide then close the external window.
-    private const int SW_HIDE = 0;
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
 
     private void ApplyCaptureExplorerSetting()
     {

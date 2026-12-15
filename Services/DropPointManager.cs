@@ -80,6 +80,11 @@ public sealed class DropPointManager : IDisposable
     /// </summary>
     private void ExitApplication()
     {
+        if (_mainWindow is MainWindow main)
+        {
+            main.ForceClose();
+            return;
+        }
         if (_mainWindow is WpfWindow window)
         {
             window.Close();
@@ -130,6 +135,11 @@ public sealed class DropPointManager : IDisposable
     private void ShowMainWindow()
     {
         if (_mainWindow is not { } window) return;
+        if (_mainWindow is MainWindow main)
+        {
+            main.EnsureWindowVisibleAndForeground(ensureTab: true);
+            return;
+        }
         if (!window.IsVisible) window.Show();
         if (window.WindowState == System.Windows.WindowState.Minimized)
         {

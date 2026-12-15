@@ -97,7 +97,11 @@ public partial class App : Application
                 if (timedOut) return;
                 Current?.Dispatcher.BeginInvoke(() =>
                 {
-                    if (Current?.MainWindow is { } window)
+                    if (Current?.MainWindow is MainWindow main)
+                    {
+                        main.EnsureWindowVisibleAndForeground(ensureTab: true);
+                    }
+                    else if (Current?.MainWindow is { } window)
                     {
                         // 静默启动的实例从未显示过，只 Activate 会激活一个
                         // 不可见的窗口。
@@ -123,6 +127,8 @@ public partial class App : Application
         // save its own empty tab list over it on exit.
         var main = new MainWindow();
         this.MainWindow = main;
+        // 关机/注销时放行主窗口关闭，避免「关闭到托盘」阻断系统会话结束。
+        SessionEnding += (_, _) => (MainWindow as MainWindow)?.AllowExit();
         StartupTiming.Mark("mainwindow-created");
         // 登录自启或显式 --silent 启动都留在后台：窗口照常构建、会话照常恢复，
         // 但不显示，直到有人要它（打开文件夹、Win+E 被接管、或再次启动 exe）。
@@ -166,19 +172,34 @@ public partial class App : Application
         _ = Task.Run(() => PipeServerLoopAsync(_pipeCts.Token));
         StartupTiming.Mark("pipe-started");
 
-        // Handle the path we ourselves were started with.
+        // Handle the path we ourselves were started with. /select and a bare
+        // file path open the containing folder and select the file.
         if (e.Args.Length > 0)
         {
-            string path = NormalizeShellPath(e.Args[0]);
-            if (Directory.Exists(path))
+            if (InstanceMessage.TryParseSelectArguments(
+                    e.Args, out var selectFolder, out var selectFile))
             {
-                Dispatcher.BeginInvoke(() =>
+                _ = Dispatcher.BeginInvoke(() =>
                 {
                     if (Current?.MainWindow is MainWindow main)
                     {
-                        main.OpenPathInNewTab(path);
+                        main.OpenPathInNewTab(selectFolder, selectFile);
                     }
                 });
+            }
+            else
+            {
+                string path = NormalizeShellPath(e.Args[0]);
+                if (Directory.Exists(path))
+                {
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (Current?.MainWindow is MainWindow main)
+                        {
+                            main.OpenPathInNewTab(path);
+                        }
+                    });
+                }
             }
         }
 
@@ -394,11 +415,19 @@ public partial class App : Application
     private static void TrySendPathToRunningInstance(string[] args)
     {
         if (args.Length == 0) return;
-        string path = NormalizeShellPath(args[0]);
-        if (!Directory.Exists(path)) return;
-        string message = IsLaunchedByOwnShellView()
-            ? InstanceMessage.ForInPlaceNavigation(path)
-            : InstanceMessage.ForNewTab(path);
+        string message;
+        if (InstanceMessage.TryParseSelectArguments(args, out var folder, out var file))
+        {
+            message = InstanceMessage.ForSelect(folder, file);
+        }
+        else
+        {
+            string path = NormalizeShellPath(args[0]);
+            if (!Directory.Exists(path)) return;
+            message = IsLaunchedByOwnShellView()
+                ? InstanceMessage.ForInPlaceNavigation(path)
+                : InstanceMessage.ForNewTab(path);
+        }
         try
         {
             using var client = new NamedPipeClientStream(".", InstanceMessage.PipeName, PipeDirection.Out);
@@ -494,6 +523,23 @@ public partial class App : Application
                             main.HandleApiJson(payload);
                         }
                     }));
+                    continue;
+                }
+                // 「打开文件夹并选中文件」：捕获接管与 /select 的第二实例都走这里。
+                if (InstanceMessage.TryParseSelect(line, out var selectFolder, out var selectFile))
+                {
+                    var folder = NormalizeShellPath(selectFolder);
+                    var file = selectFile is null ? null : NormalizeShellPath(selectFile);
+                    if (Directory.Exists(folder))
+                    {
+                        _ = Dispatcher.BeginInvoke(() =>
+                        {
+                            if (Current?.MainWindow is MainWindow main)
+                            {
+                                main.OpenPathInNewTab(folder, file);
+                            }
+                        });
+                    }
                     continue;
                 }
                 if (InstanceMessage.TryParse(line, out var receivedPath, out var navigateInPlace))

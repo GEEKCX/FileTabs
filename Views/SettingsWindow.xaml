@@ -222,6 +222,12 @@
                                   Content="启动时恢复上次打开的标签页"
                                   Style="{StaticResource SettingsCheckBox}"
                                   Margin="0,8,0,0"/>
+                        <CheckBox x:Name="CloseToTrayCheckBox"
+                                  Content="关闭主窗口时隐藏到系统托盘"
+                                  Style="{StaticResource SettingsCheckBox}"
+                                  Margin="0,8,0,0"/>
+                        <TextBlock Text="点关闭按钮时保留后台常驻，以继续接管资源管理器窗口；从托盘图标右键「退出 FileTabs」可彻底退出。"
+                                   Style="{StaticResource SettingsHint}"/>
                     </StackPanel>
                 </Border>
 
