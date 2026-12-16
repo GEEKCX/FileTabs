@@ -9,6 +9,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [1.6.6] - 2026-12-16
+
+### Fixed
+
+- **Ctrl+C / Ctrl+V 复制粘贴间歇性失效**：`BrowserTab.FocusShellView()` 枚举子窗口时命中的是外层 `DirectUIHWND`（浏览器框架，含导航窗格），而不是 `SHELLDLL_DefView` 之下的内层 `DirectUIHWND`（文件列表）；焦点落在框架窗口时 shell 会吞掉按键，点击工具栏按钮、外部软件定位文件或导航后按 Win 默认快捷键复制粘贴没有任何反应。现在新增 `ShellFocusTarget` 按窗口树层级优先选内层文件列表窗口，内层不存在时才回退外层与宿主 HWND。
+- **外部软件定位文件不选中/重复重试**：`ShellViewQuery.INativeFolderView` 的 COM vtable 缺少 `GetSelectionMarkedItem`、`GetFocusedItem`、`GetItemPosition` 三个槽位，`TrySelectItemByPath` 实际调用到了 `GetAutoArrange`，导致定位后文件未被选中并触发日志中的 `Reveal gave up after 10 retries`。已按 `IFolderView` 完整顺序修正 vtable 并改调 `SelectAndPositionItems`。
+
 ## [1.6.5] - 2026-12-15
 
 ### Added

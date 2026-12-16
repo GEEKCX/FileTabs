@@ -1246,10 +1246,11 @@ public sealed class BrowserTab : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 把键盘焦点还给当前标签的 shell 视图。真正接收键盘输入的是
-    /// DirectUIHWND 子窗口，宿主 HWND 自己不处理按键，所以聚焦目标是它；
-    /// 找不到时退回宿主 HWND。WPF 工具栏按钮被点过后必须走这里归还焦点，
-    /// 否则 Ctrl+C/X/V 在视图里全部失效。
+    /// 把键盘焦点还给当前标签的 shell 视图。真正接收文件键盘输入的是
+    /// SHELLDLL_DefView 之下的内层 DirectUIHWND；外层 DirectUIHWND 是浏览器
+    /// 框架，聚焦它时 Ctrl+C/V 会被吞掉，所以用 ShellFocusTarget 挑内层。
+    /// 找不到内层时退回外层，再没有退回宿主 HWND。WPF 工具栏按钮被点过后
+    /// 必须走这里归还焦点，否则 Ctrl+C/X/V 在视图里全部失效。
     /// </summary>
     public void FocusShellView()
     {
@@ -1257,15 +1258,19 @@ public sealed class BrowserTab : INotifyPropertyChanged
         // HWND 补发消息。
         LastFocusedShellHandle = IntPtr.Zero;
         if (Browser is not { IsHandleCreated: true } browser || !HasCompletedNavigation) return;
-        var target = IntPtr.Zero;
+        var windows = new List<ShellFocusTarget.Window>();
         _ = EnumChildWindows(browser.Handle, (hwnd, _) =>
         {
             Span<char> buffer = stackalloc char[32];
             var len = GetClassName(hwnd, ref MemoryMarshal.GetReference(buffer), buffer.Length);
-            if (len <= 0 || !buffer[..len].SequenceEqual(ShellViewClassName)) return true;
-            target = hwnd;
-            return false; // 找到即停，不需要完整遍历
+            if (len > 0)
+            {
+                windows.Add(new ShellFocusTarget.Window(
+                    hwnd, new string(buffer[..len]), GetParent(hwnd)));
+            }
+            return true; // 必须完整遍历：外层 DirectUIHWND 先被枚举到，内层在后面
         }, IntPtr.Zero);
+        var target = ShellFocusTarget.Choose(windows);
         if (target == IntPtr.Zero) target = browser.Handle;
         LastFocusedShellHandle = target;
         _ = SetFocus(target);
@@ -1276,8 +1281,6 @@ public sealed class BrowserTab : INotifyPropertyChanged
     /// 按键。视图不可用时为 Zero，调用方必须据此放弃转发。
     /// </summary>
     public IntPtr LastFocusedShellHandle { get; private set; }
-
-    private const string ShellViewClassName = "DirectUIHWND";
 
     private void ReleaseShellSubclasses()
     {
@@ -1445,6 +1448,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hwnd, ref char className, int maxCount);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetParent(IntPtr hwnd);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetFocus(IntPtr hwnd);

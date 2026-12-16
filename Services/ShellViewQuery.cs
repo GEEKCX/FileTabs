@@ -282,7 +282,7 @@ internal static class ShellViewQuery
 
     /// <summary>
     /// 在原生列表里选中、聚焦并滚动到指定文件系统条目。O(1)：把条目自己的
-    /// pidl 直接交给 <c>IFolderView.SelectAndFocusItems</c>，不枚举视图，
+    /// pidl 直接交给 <c>IFolderView.SelectAndPositionItems</c>，不枚举视图，
     /// 选中之后仍然由原生视图持有选择状态，右键菜单与拖放的保真度不变。
     /// 条目不在当前视图里（被隐藏、属于别的文件夹）时返回 false。
     /// </summary>
@@ -302,11 +302,12 @@ internal static class ShellViewQuery
             {
                 return false;
             }
-            // SelectAndFocusItems 要的是"指向子 pidl 的指针数组"，不是 pidl 本身。
+            // SelectAndPositionItems 要的是"指向子 pidl 的指针数组"，不是 pidl 本身；
+            // 第三个参数 apt 传 null 表示沿用条目当前位置。
             childArray = Marshal.AllocHGlobal(IntPtr.Size);
             Marshal.WriteIntPtr(childArray, ILFindLastID(pidl));
-            return view.SelectAndFocusItems(
-                1, childArray,
+            return view.SelectAndPositionItems(
+                1, childArray, IntPtr.Zero,
                 SvsiSelection | SvsiDeselectOthers | SvsiEnsureVisible | SvsiFocused) == 0;
         }
         finally
@@ -411,13 +412,23 @@ internal static class ShellViewQuery
         void Item(int iItemIndex, out IntPtr ppidl);
         [PreserveSig] int ItemCount(uint uFlags, out int pcItems);
         [PreserveSig] int Items(uint uFlags, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
-        // IFolderView 的后续槽位：没用到的方法也要占位，vtable 顺序才对得上。
-        void GetSpacing();
-        void GetDefaultSpacing();
-        void GetAutoArrange();
-        void PutAutoArrange();
+        // 以下方法按 IFolderView vtable 顺序占位：少一个槽位后面全体错位，
+        // 曾把 SelectAndPositionItems 调成 GetAutoArrange，选中静默失败。
+        [PreserveSig] int GetSelectionMarkedItem(out int piItem);
+        [PreserveSig] int GetFocusedItem(out int piItem);
+        [PreserveSig] int GetItemPosition(IntPtr pidl, out Point32 ppt);
+        [PreserveSig] int GetSpacing(out Point32 ppt);
+        [PreserveSig] int GetDefaultSpacing(out Point32 ppt);
+        [PreserveSig] int GetAutoArrange();
         [PreserveSig] int SelectItem(int iItemIndex, uint dwFlags);
-        [PreserveSig] int SelectAndFocusItems(uint cidl, IntPtr childPidlArray, uint dwFlags);
+        [PreserveSig] int SelectAndPositionItems(uint cidl, IntPtr apidl, IntPtr apt, uint dwFlags);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point32
+    {
+        public int X;
+        public int Y;
     }
 
     [ComImport]
