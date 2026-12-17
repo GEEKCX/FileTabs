@@ -192,3 +192,37 @@ jobs:
           name: FileTabs v${{ steps.version.outputs.value }}
           body_path: out/release-notes.md
           files: out/assets/*
+
+      # README 里的下载标注和资产链接带版本号，发布后同步回 master；
+      # 放在发布之后，README 推送失败不会拖累已产出的 Release。
+      - name: Sync README download links
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.value }}"
+          $changed = $false
+          foreach ($file in @("README.md", "README.en.md")) {
+            $path = Join-Path (Get-Location) $file
+            $text = Get-Content -Path $path -Raw -Encoding UTF8
+            # 只动 release 相关写法：vX.Y.Z 与 FileTabs-X.Y.Z- 前缀，
+            # 避免误改正文里的其他数字。
+            $updated = $text -replace 'v\d+\.\d+\.\d+', "v$version"
+            $updated = $updated -replace 'FileTabs-\d+\.\d+\.\d+-', "FileTabs-$version-"
+            if ($updated -ne $text) {
+              [IO.File]::WriteAllText($path, $updated, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "updated $file"
+              $changed = $true
+            }
+          }
+          if (-not $changed) {
+            Write-Host "README download links already at v$version"
+            exit 0
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md README.en.md
+          git commit -m "docs: update README download links to v$version"
+          # 标签构建跑在分离 HEAD 上；先跟上 master 再推送，避免被并发提交挡住。
+          git pull --rebase origin master
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git push origin HEAD:master
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
