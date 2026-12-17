@@ -159,6 +159,14 @@ internal sealed class OmniboxSearchCoordinator
     internal void SearchFromOmnibox(string keyword)
     {
         if (string.IsNullOrWhiteSpace(keyword)) return;
+        // 关键词与搜索框现有内容相同时，赋值不会触发 TextChanged，搜索根本
+        // 不会启动（例如再次在地址栏输入同一个词回车）。这时主动开搜。
+        if (string.Equals(_window.SearchBox.Text, keyword, StringComparison.Ordinal))
+        {
+            FocusSearchBox();
+            StartSearch(delayMilliseconds: 0);
+            return;
+        }
         _window.SearchBox.Text = keyword;   // TextChanged → StartSearch
         FocusSearchBox();
     }
@@ -927,11 +935,16 @@ internal sealed class OmniboxSearchCoordinator
 
     private void CloseSearchPanel()
     {
+        // 取消在途搜索并让版本号失效：否则 worker 拿到结果或 2 秒超时
+        // 回调时仍满足 version/文本校验，会把刚关掉的面板重新打开。
+        _searchCts?.Cancel();
+        _searchCts = null;
+        CancelPendingSearch();
+        CancelLocalSearch();
         _window.SearchResultsPanel.Visibility = Visibility.Collapsed;
         _window.SearchPanelSplitter.Visibility = Visibility.Collapsed;
         _window.SearchResultsColumn.Width = new GridLength(0);
         _window.SearchResults.ItemsSource = null;
-        CancelLocalSearch();
         SetBackend(SearchBackend.None, null);
     }
 

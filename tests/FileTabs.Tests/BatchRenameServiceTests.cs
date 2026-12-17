@@ -72,6 +72,20 @@ public sealed class BatchRenameServiceTests : IDisposable
     }
 
     [Fact]
+    public void OriginalFileNameContainingPlaceholderBracesIsNotReExpanded()
+    {
+        // 回归：文件名本身可以含花括号；逐个 Replace 会把 {原文件名} 展开后
+        // 里面的 {序号} 再替换一次，预览和执行都会改成用户没输入的名字。
+        var file = CreateFile("report_{序号}.txt");
+
+        var plan = Plan([file], "{原文件名}");
+
+        Assert.False(plan.HasErrors);
+        Assert.Equal("report_{序号}.txt", plan.Items[0].NewName);
+        Assert.False(plan.Items[0].Changed);
+    }
+
+    [Fact]
     public void DuplicateTargetsAreRejected()
     {
         var a = CreateFile("a.txt");

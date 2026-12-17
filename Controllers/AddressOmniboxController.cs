@@ -343,12 +343,16 @@ internal sealed class AddressOmniboxController
 
     private void ExitAddressEdit()
     {
+        var hadFocus = _window.AddressBox.IsKeyboardFocusWithin;
         CancelBreadcrumbInteraction();
         _isAddressEditing = false;
         _addressOpenedByBreadcrumbClick = false;
         _window.BreadcrumbBar.Visibility = Visibility.Visible;
         _window.AddressBox.Visibility = Visibility.Collapsed;
         CloseAddressSuggestions();
+        // 折叠掉正持有键盘焦点的 TextBox 后，WPF 不会自动把焦点交给文件
+        // 视图，方向键与文件快捷键会全部失效直到用户再点一下。
+        if (hadFocus) _window.FileCommandCoordinator.FocusActiveShellView();
     }
 
     internal void BreadcrumbBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

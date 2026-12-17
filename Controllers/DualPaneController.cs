@@ -214,7 +214,15 @@ internal sealed class DualPaneController
         if (show)
         {
             ApplySecondPaneWidth(AppSettings.Current.SecondPaneWidthRatio);
-            EnsureSecondaryCreated();
+            if (!EnsureSecondaryCreated())
+            {
+                // 副窗格创建失败：回滚开关，保持单栏，不留下空白右半屏
+                // 和无法重试的"已开启"状态。
+                _secondPaneVisible = false;
+                if (_window.SecondPaneButton is { } revertButton) revertButton.IsChecked = false;
+                UpdateSyncPaneButton();
+                return;
+            }
             // 先让容器起来再搬宿主：搬的时候 host 的目标父级必须已处于
             // 可见状态，否则 WindowsFormsHost 会在折叠容器里建出 HWND，
             // 出现"切到双栏但左半边空白"。
@@ -253,9 +261,9 @@ internal sealed class DualPaneController
     /// 全部能力，但绝不 _tabs.Add：不进标签栏、不进 ActivateTab 的
     /// IsActive 循环、不进 BuildSessionData。
     /// </summary>
-    private void EnsureSecondaryCreated()
+    private bool EnsureSecondaryCreated()
     {
-        if (_secondary is not null) return;
+        if (_secondary is not null) return true;
         _secondaryInitialNavigationDone = false;
         var tab = new BrowserTab(AppSettings.Current.SecondPanePath);
         tab.SetShortcutResolver(_window.ShortcutRouter.IsShellWindowShortcut);
@@ -298,7 +306,7 @@ internal sealed class DualPaneController
             AppStorage.Log($"Second pane materialization failed: {ex}");
             tab.Dispose();
             _secondary = null;
-            return;
+            return false;
         }
         if (tab.Host is { } host)
         {
@@ -309,6 +317,7 @@ internal sealed class DualPaneController
         _window.Dispatcher.BeginInvoke(
             DispatcherPriority.Background,
             new Action(tab.StartInitialNavigation));
+        return true;
     }
 
     /// <summary>

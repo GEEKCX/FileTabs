@@ -86,4 +86,56 @@ public class ShellShortcutRoutingTests
     {
         Assert.False(ShellShortcutRouting.IsRoutableToWindow(modifiers));
     }
+
+    [Fact]
+    public void TextEditingClaimsArrow_KeepsCtrlAndAltArrowsInsideTextBoxes()
+    {
+        Assert.True(ShellShortcutRouting.TextEditingClaimsArrow(
+            textEditingFocus: true, Key.Left, ModifierKeys.Control));
+        Assert.True(ShellShortcutRouting.TextEditingClaimsArrow(
+            textEditingFocus: true, Key.Right, ModifierKeys.Control | ModifierKeys.Shift));
+        Assert.True(ShellShortcutRouting.TextEditingClaimsArrow(
+            textEditingFocus: true, Key.Left, ModifierKeys.Alt));
+        // 焦点不在文本框里时方向键仍归窗口。
+        Assert.False(ShellShortcutRouting.TextEditingClaimsArrow(
+            textEditingFocus: false, Key.Left, ModifierKeys.Control));
+        // 普通按键（如 Ctrl+W）不受影响。
+        Assert.False(ShellShortcutRouting.TextEditingClaimsArrow(
+            textEditingFocus: true, Key.W, ModifierKeys.Control));
+    }
+
+    [Theory]
+    [InlineData(ModifierKeys.Control, Key.T, true)]
+    [InlineData(ModifierKeys.Control | ModifierKeys.Shift, Key.T, true)]
+    [InlineData(ModifierKeys.Control, Key.F5, true)]
+    [InlineData(ModifierKeys.Alt, Key.Left, true)]
+    [InlineData(ModifierKeys.Control, Key.Right, true)]
+    [InlineData(ModifierKeys.Control | ModifierKeys.Shift, Key.Left, true)]
+    [InlineData(ModifierKeys.Control, Key.C, false)]   // 剪贴板保留键
+    [InlineData(ModifierKeys.Control, Key.V, false)]
+    [InlineData(ModifierKeys.Control, Key.X, false)]
+    [InlineData(ModifierKeys.Control, Key.A, false)]
+    [InlineData(ModifierKeys.Control, Key.Z, false)]
+    [InlineData(ModifierKeys.Control | ModifierKeys.Shift, Key.C, true)]
+    [InlineData(ModifierKeys.Shift, Key.T, false)]     // 只有 Shift 不会触发
+    [InlineData(ModifierKeys.Alt, Key.T, false)]       // Alt+字母两条路径都不分发
+    [InlineData(ModifierKeys.Control | ModifierKeys.Alt, Key.T, false)]
+    public void IsSupportedShortcutBinding_MatchesWhatRoutingCanDispatch(
+        ModifierKeys modifiers, Key key, bool expected)
+    {
+        Assert.Equal(expected, ShellShortcutRouting.IsSupportedShortcutBinding(modifiers, key));
+    }
+
+    [Fact]
+    public void IsSupportedShortcutBinding_RejectsUnroutableCombos()
+    {
+        Assert.False(ShellShortcutRouting.IsSupportedShortcutBinding(
+            ModifierKeys.Control | ModifierKeys.Alt, Key.Left));
+        Assert.False(ShellShortcutRouting.IsSupportedShortcutBinding(
+            ModifierKeys.Control | ModifierKeys.Windows, Key.T));
+        Assert.False(ShellShortcutRouting.IsSupportedShortcutBinding(
+            ModifierKeys.Alt, Key.F5));
+        Assert.False(ShellShortcutRouting.IsSupportedShortcutBinding(
+            ModifierKeys.Control, Key.Tab));
+    }
 }

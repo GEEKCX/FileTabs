@@ -132,6 +132,10 @@ public static class OmniboxInputClassifier
                 current = driveRoot!;
                 expanded = expanded.TrimStart(
                     Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                // 只输入一个 "\" 或 "/" 时，剥掉开头分隔符后什么都不剩；
+                // 它表示的就是当前盘符根。不提前返回的话下面 KeepDirectoryShape
+                // 会访问空串末尾而抛 IndexOutOfRangeException。
+                if (expanded.Length == 0) return driveRoot;
             }
             return KeepDirectoryShape(expanded, Path.GetFullPath(Path.Combine(current, expanded)));
         }

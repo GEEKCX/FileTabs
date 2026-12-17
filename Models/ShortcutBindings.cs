@@ -168,7 +168,10 @@ public static class ShortcutDescriber
             if (stored is not null
                 && stored.TryGetValue(action, out var value)
                 && value is { } binding
-                && binding.WpfKey != Key.None)
+                && (binding.WpfKey != Key.None
+                    // 用户按 Backspace 清空快捷键会存成 Key="None"；这是显式选择
+                    // “未设置”，不能当损坏数据还原成默认键。空串/未知键名才回退。
+                    || string.Equals(binding.Key, nameof(Key.None), StringComparison.OrdinalIgnoreCase)))
             {
                 result[action] = binding;
             }

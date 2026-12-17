@@ -156,6 +156,10 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private bool _selectionChangedPending;
     private bool _historyNavigationPending;
     private NavigationLogDirection _pendingHistoryDirection;
+    private int _historyResumeAttempts;
+    // 一次挂起的历史导航最多重试这么多次（每次间隔 50ms，约 1 秒）。
+    // 无上限的 BeginInvoke 递归会在 shell 迟迟不就绪时占满 UI 调度队列。
+    private const int MaxHistoryResumeAttempts = 20;
 
     // 「在文件夹中显示」/ /select 的目标：视图就绪后在原生列表里选中它。
     // 导航去别的文件夹或释放视图时作废，绝不对旧视图重放。
@@ -570,6 +574,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (location is null) return;
         var path = location.ParsingName;
         if (string.IsNullOrWhiteSpace(path)) return;
+        var previousPath = _currentPath;
+        var previousTitle = Title;
+        var previousKind = TabKind;
         _currentPath = path;
         Title = !string.IsNullOrWhiteSpace(location.Name) ? location.Name : CheapTitleFor(path);
         TabKind = KindFor(path);
@@ -580,7 +587,21 @@ public sealed class BrowserTab : INotifyPropertyChanged
         _navigationGeneration++;
         _isNavigating = true;
         NavigationStateChanged?.Invoke(this, EventArgs.Empty);
-        browser.Navigate(location);
+        try
+        {
+            browser.Navigate(location);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
+        {
+            // 导航失败必须回滚状态，否则 _isNavigating 永远为 true，
+            // 后续后退/前进只会排队，刷新/重导航也被提前 return 跳过。
+            AppStorage.Log($"NavigateToObject failed for {path}: {ex.Message}");
+            _currentPath = previousPath;
+            Title = previousTitle;
+            TabKind = previousKind;
+            _isNavigating = false;
+            NavigationStateChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     /// <summary>
@@ -715,33 +736,56 @@ public sealed class BrowserTab : INotifyPropertyChanged
     {
         _pendingHistoryDirection = direction;
         _historyNavigationPending = true;
+        _historyResumeAttempts = 0;
     }
 
     private void ResumePendingHistoryNavigation()
     {
-        if (!_historyNavigationPending || Browser is not { } browser || browser.IsDisposed) return;
+        if (!_historyNavigationPending || Browser is not { } browser || browser.IsDisposed)
+        {
+            _historyResumeAttempts = 0;
+            return;
+        }
         var direction = _pendingHistoryDirection;
         if (!CanNavigateHistory(direction))
         {
             _historyNavigationPending = false;
+            _historyResumeAttempts = 0;
             NavigationStateChanged?.Invoke(this, EventArgs.Empty);
             return;
         }
         if (browser.NavigateLogLocation(direction))
         {
             _historyNavigationPending = false;
+            _historyResumeAttempts = 0;
             _isNavigating = true;
             NavigationStateChanged?.Invoke(this, EventArgs.Empty);
             return;
         }
 
-        // The shell can still be unwinding. Give it one dispatcher turn before
-        // trying again instead of spinning on the UI thread.
-        browser.BeginInvoke(new Action(() =>
+        if (++_historyResumeAttempts > MaxHistoryResumeAttempts)
         {
+            // shell 一直不就绪：放弃这次挂起请求并记日志，不再无限重试。
+            _historyNavigationPending = false;
+            _historyResumeAttempts = 0;
+            AppStorage.Log($"Pending history navigation gave up after {MaxHistoryResumeAttempts} retries.");
+            NavigationStateChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        // The shell can still be unwinding. Wait 50ms before retrying instead
+        // of posting back-to-back dispatcher turns, which would starve input.
+        var timer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(50),
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
             if (browser.IsDisposed || !_historyNavigationPending) return;
             ResumePendingHistoryNavigation();
-        }));
+        };
+        timer.Start();
     }
 
     /// <summary>
@@ -846,6 +890,10 @@ public sealed class BrowserTab : INotifyPropertyChanged
         _navigationGeneration++;
         _isNavigating = false;
         _historyNavigationPending = false;
+        _historyResumeAttempts = 0;
+        // 休眠/关闭时若正在做窗格重建往返，不清掉的话重新激活后会把
+        // 旧浏览器里的 ShellObject 历史写进新视图的 NavigationLog。
+        ClearPaneRebuild();
         ClearPendingReveal();
         // 预热 Task 可能还握着 COM 对象；丢弃引用，别让它跟死的视图纠缠，
         // 已在跑的那次解析自己会收尾。
@@ -1327,6 +1375,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
             return IntPtr.Zero;
         }
 
+        var isRepeat = (lParam.ToInt64() & (1L << 30)) != 0;
+        var ctrlHeld = (GetKeyState(VkControl) & 0x8000) != 0;
+
         // Alt+方向键在 shell 视图里是系统键；bit 29 区分按住 Alt 的变体。
         // 上报原始虚拟键与修饰键，由窗口按可配置映射决定是前进后退还是切标签。
         if (msg == WmSysKeyDown && (lParam.ToInt64() & (1L << 29)) != 0)
@@ -1334,24 +1385,30 @@ public sealed class BrowserTab : INotifyPropertyChanged
             var vk = wParam.ToInt64();
             if (vk is VkLeft or VkRight)
             {
-                var modifiers = ModifierKeys.Alt;
-                if ((GetKeyState(VkControl) & 0x8000) != 0) modifiers |= ModifierKeys.Control;
-                if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
-                tab.ShortcutRequested?.Invoke((int)vk, modifiers);
+                if (!isRepeat)
+                {
+                    var modifiers = ModifierKeys.Alt;
+                    if (ctrlHeld) modifiers |= ModifierKeys.Control;
+                    if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
+                    tab.ShortcutRequested?.Invoke((int)vk, modifiers);
+                }
                 return IntPtr.Zero;
             }
         }
 
         // Ctrl + 方向键到达 shell 视图时是普通 WM_KEYDOWN（不是系统键）。
         // 同样转发给窗口，让默认 Ctrl+Left/Right 切标签生效。
-        if (msg == WmKeyDown && (GetKeyState(VkControl) & 0x8000) != 0)
+        if (msg == WmKeyDown && ctrlHeld)
         {
             var vk = wParam.ToInt64();
             if (vk is VkLeft or VkRight)
             {
-                var modifiers = ModifierKeys.Control;
-                if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
-                tab.ShortcutRequested?.Invoke((int)vk, modifiers);
+                if (!isRepeat)
+                {
+                    var modifiers = ModifierKeys.Control;
+                    if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
+                    tab.ShortcutRequested?.Invoke((int)vk, modifiers);
+                }
                 return IntPtr.Zero;
             }
         }
@@ -1360,13 +1417,28 @@ public sealed class BrowserTab : INotifyPropertyChanged
         // keyboard, so the window's PreviewKeyDown handler would never fire.
         // Report the key and swallow it, otherwise the shell runs its own
         // binding for the same chord as well.
-        if (msg == WmKeyDown && (GetKeyState(VkControl) & 0x8000) != 0)
+        if (msg == WmKeyDown && ctrlHeld)
         {
             var vk = (int)wParam.ToInt64();
             var shift = (GetKeyState(VkShift) & 0x8000) != 0;
             if ((tab._isWindowShortcut ?? DefaultWindowShortcut)(vk, shift))
             {
-                tab.ShellShortcutRequested?.Invoke(vk, shift);
+                if (!isRepeat)
+                {
+                    // 不能在自己的子类过程里同步执行：Ctrl+W 会 Dispose 当前
+                    // 标签（含本 HWND 的子类化/销毁），在消息处理中途拆掉
+                    // 正在执行的窗口不安全，也可能让焦点无处可去。
+                    var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                    if (dispatcher is not null)
+                    {
+                        dispatcher.BeginInvoke(new Action(() =>
+                            tab.ShellShortcutRequested?.Invoke(vk, shift)));
+                    }
+                    else
+                    {
+                        tab.ShellShortcutRequested?.Invoke(vk, shift);
+                    }
+                }
                 return IntPtr.Zero;
             }
         }

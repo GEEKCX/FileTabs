@@ -80,6 +80,19 @@ public sealed class OmniboxInputClassifierTests
     }
 
     [Fact]
+    public void BareSeparatorResolvesToCurrentDriveRoot()
+    {
+        // 回归：只输入 "\" 或 "/" 时剥掉分隔符后为空串，曾经在 KeepDirectoryShape 抛越界。
+        var backslash = Classify(@"\", @"D:\Data\A");
+        Assert.Equal(OmniboxIntent.Navigate, backslash.Intent);
+        Assert.Equal(@"D:\", backslash.Argument);
+
+        var slash = Classify("/", @"D:\Data\A");
+        Assert.Equal(OmniboxIntent.Navigate, slash.Intent);
+        Assert.Equal(@"D:\", slash.Argument);
+    }
+
+    [Fact]
     public void DotPrefixesResolveAgainstTheCurrentFolder()
     {
         Assert.Equal(Current + @"\sub", Classify(@".\sub").Argument);

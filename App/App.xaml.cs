@@ -25,6 +25,7 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private bool _ownsSingleInstanceMutex;
     private EventWaitHandle? _restoreSignal;
+    private RegisteredWaitHandle? _restoreSignalWait;
     private CancellationTokenSource? _pipeCts;
     private DropPointManager? _dropPoints;
     private bool _handlingUiException;
@@ -90,7 +91,7 @@ public partial class App : Application
         }
 
         _restoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, RestoreEventName);
-        ThreadPool.UnsafeRegisterWaitForSingleObject(
+        _restoreSignalWait = ThreadPool.UnsafeRegisterWaitForSingleObject(
             _restoreSignal,
             static (_, timedOut) =>
             {
@@ -121,14 +122,53 @@ public partial class App : Application
         base.OnStartup(e);
         StartupTiming.Mark("app-onstartup");
 
+        // 崩溃处理器必须在构造 MainWindow 之前挂上：窗口构造阶段（恢复
+        // 会话、解析设置）抛出的异常同样要进恢复对话框并落盘。
+        DispatcherUnhandledException += (_, args) =>
+        {
+            // A second exception raised while the recovery dialog is open must
+            // not start a nested dialog chain. Stop the process instead.
+            if (_handlingUiException)
+            {
+                AppStorage.LogCrash(
+                    "Second UI exception while recovering from a crash", args.Exception);
+                args.Handled = true;
+                Shutdown();
+                return;
+            }
+            _handlingUiException = true;
+            // The recovery handler owns the shutdown decision now; letting the
+            // default handler terminate first would skip the dialog.
+            args.Handled = true;
+            HandleUiException(args.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            var exception = args.ExceptionObject as Exception;
+            AppStorage.Log("Unhandled exception: " + (exception ?? args.ExceptionObject));
+            AppStorage.LogCrash(
+                $"Unhandled non-UI exception (terminating={args.IsTerminating})", exception);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            AppStorage.Log("Unobserved task exception: " + args.Exception);
+            AppStorage.LogCrash("Unobserved task exception", args.Exception);
+            args.SetObserved();
+        };
+
         // No StartupUri in App.xaml on purpose: only the first instance may
         // build a window. A second instance (the one the shell redirect spawns
         // for every folder open) would otherwise restore the session and then
         // save its own empty tab list over it on exit.
         var main = new MainWindow();
         this.MainWindow = main;
-        // 关机/注销时放行主窗口关闭，避免「关闭到托盘」阻断系统会话结束。
-        SessionEnding += (_, _) => (MainWindow as MainWindow)?.AllowExit();
+        // 关机/注销时先落盘再放行主窗口关闭，避免「关闭到托盘」阻断系统
+        // 会话结束，也避免 WM_ENDSESSION 路径不触发 Window.Closing 丢数据。
+        SessionEnding += (_, _) =>
+        {
+            if (MainWindow is MainWindow ending) ending.FlushForShutdown();
+            (MainWindow as MainWindow)?.AllowExit();
+        };
         StartupTiming.Mark("mainwindow-created");
         // 登录自启或显式 --silent 启动都留在后台：窗口照常构建、会话照常恢复，
         // 但不显示，直到有人要它（打开文件夹、Win+E 被接管、或再次启动 exe）。
@@ -202,39 +242,6 @@ public partial class App : Application
                 }
             }
         }
-
-        // Crash-report triage for a tool used as a primary file manager.
-        DispatcherUnhandledException += (_, args) =>
-        {
-            // A second exception raised while the recovery dialog is open must
-            // not start a nested dialog chain. Stop the process instead.
-            if (_handlingUiException)
-            {
-                AppStorage.LogCrash(
-                    "Second UI exception while recovering from a crash", args.Exception);
-                args.Handled = true;
-                Shutdown();
-                return;
-            }
-            _handlingUiException = true;
-            // The recovery handler owns the shutdown decision now; letting the
-            // default handler terminate first would skip the dialog.
-            args.Handled = true;
-            HandleUiException(args.Exception);
-        };
-        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
-        {
-            var exception = args.ExceptionObject as Exception;
-            AppStorage.Log("Unhandled exception: " + (exception ?? args.ExceptionObject));
-            AppStorage.LogCrash(
-                $"Unhandled non-UI exception (terminating={args.IsTerminating})", exception);
-        };
-        TaskScheduler.UnobservedTaskException += (_, args) =>
-        {
-            AppStorage.Log("Unobserved task exception: " + args.Exception);
-            AppStorage.LogCrash("Unobserved task exception", args.Exception);
-            args.SetObserved();
-        };
 
         // 注册表迁移与旧版重定向恢复均为一次性维护，放后台避免阻塞首帧。
         _ = Task.Run(() =>
@@ -384,9 +391,22 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        // Application.Shutdown() 不触发 Window.Closing；在这里补一次幂等
+        // 落盘并等队列写完，避免安装更新等退出路径丢会话/窗口位置。
+        try
+        {
+            if (MainWindow is MainWindow main) main.FlushForShutdown();
+            AppStorage.WaitForPendingWrites(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"OnExit flush failed: {ex.Message}");
+        }
         _dropPoints?.Dispose();
         _pipeCts?.Cancel();
         _pipeCts?.Dispose();
+        _restoreSignalWait?.Unregister(null);
+        _restoreSignal?.Dispose();
         // Only the creating instance owns the mutex; releasing it from the
         // short-lived second instance would throw.
         if (_ownsSingleInstanceMutex) _singleInstanceMutex?.ReleaseMutex();
@@ -568,6 +588,14 @@ public partial class App : Application
             catch (IOException)
             {
                 // Client disconnected unexpectedly; keep looping.
+            }
+            catch (Exception ex)
+            {
+                // 管道服务线程不能因非预期异常永久退出（否则第二个实例
+                // 与 shell 重定向从此打不开文件）；记日志后退避重试。
+                AppStorage.Log($"Pipe server error: {ex.GetType().Name}: {ex.Message}");
+                try { await Task.Delay(200, token); }
+                catch (OperationCanceledException) { break; }
             }
             finally
             {

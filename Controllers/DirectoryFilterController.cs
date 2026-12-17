@@ -158,6 +158,8 @@ internal sealed class DirectoryFilterController
     /// <summary>退出条件：清空输入、Esc、点关闭、切换目录。</summary>
     internal void Close()
     {
+        var hadFocus = _window.DirectoryFilterBox.IsKeyboardFocusWithin
+            || _window.DirectoryFilterResults.IsKeyboardFocusWithin;
         _filterDebounce.Stop();
         _listingCts?.Cancel();
         _listingCts = null;
@@ -180,6 +182,8 @@ internal sealed class DirectoryFilterController
         {
             _suppressTextChanged = false;
         }
+        // 隐藏掉正持有键盘焦点的过滤条/结果列表后，把焦点还给文件视图。
+        if (hadFocus) _window.FileCommandCoordinator.FocusActiveShellView();
     }
 
     /// <summary>
@@ -215,6 +219,11 @@ internal sealed class DirectoryFilterController
     private async Task LoadListingAsync(string folder)
     {
         _listingCts?.Cancel();
+        // 上一次加载的 150ms 进度计时器若还挂着，会在新加载期间把进度条
+        // 打开且没人再关掉（旧任务 finally 因 ReferenceEquals 不成立跳过）。
+        _listingProgressTimer?.Stop();
+        _listingProgressTimer = null;
+        _window.DirectoryFilterProgressBar.Visibility = Visibility.Collapsed;
         var cts = new CancellationTokenSource();
         _listingCts = cts;
 
@@ -223,10 +232,14 @@ internal sealed class DirectoryFilterController
         progressTimer.Tick += (_, _) =>
         {
             progressTimer.Stop();
+            if (!ReferenceEquals(_listingProgressTimer, progressTimer) || cts.IsCancellationRequested)
+            {
+                return;
+            }
             _window.DirectoryFilterProgressBar.Visibility = Visibility.Visible;
         };
-        progressTimer.Start();
         _listingProgressTimer = progressTimer;
+        progressTimer.Start();
 
         try
         {
@@ -235,7 +248,10 @@ internal sealed class DirectoryFilterController
             {
                 var scan = DirectoryListingCache.GetOrScan(
                     key, () => DirectoryListingScanner.Scan(
-                        folder, MaxFilterDirectoryScan, MaxFilterScanMilliseconds, cts.Token));
+                        // 共享扫描不带调用方 token：被新加载取代时旧 token 会取消，
+                        // 但它可能正被另一个调用方共享等待。扫描本身有 5 万项/1.5s 上限。
+                        folder, MaxFilterDirectoryScan, MaxFilterScanMilliseconds,
+                        CancellationToken.None));
                 // 排序也在后台线程做：回到 UI 线程只剩一次 O(n) 扫描。
                 return (scan.Complete, Entries: DirectoryFilterLogic.OrderForDisplay(scan.Entries));
             }, cts.Token);

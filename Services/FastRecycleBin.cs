@@ -323,8 +323,10 @@ public static class FastRecycleBin
     internal static FastRecycleOutcome TryRecycleCore(
         FastRecyclePlan plan,
         Action<string, byte[]>? writeMetadata = null,
-        Action? notify = null)
+        Action? notify = null,
+        Func<string, string, bool>? move = null)
     {
+        var moveItem = move ?? Move;
         if (!Directory.Exists(plan.RecycleRoot)) return FastRecycleOutcome.NotEligible;
         if (!Directory.Exists(plan.SourcePath) && !File.Exists(plan.SourcePath))
         {
@@ -369,8 +371,10 @@ public static class FastRecycleBin
             return FastRecycleOutcome.NotEligible;
         }
 
-        if (!Move(plan.SourcePath, rPath)) return FastRecycleOutcome.NotEligible;
-
+        // 先写 $I 再搬 $R：写失败时源文件还在原位，删掉半成品 $I 直接回退。
+        // 旧顺序（先搬后写）在写失败且搬回也失败时会留下无主 $R——回收站里
+        // 看不到、也无法还原，等于静默丢文件。新顺序两步之间崩溃最多留下
+        // 一个无主 $I（壳会忽略/清理），源数据不会丢。
         try
         {
             (writeMetadata ?? WriteAllBytes)(iPath, metadata);
@@ -381,8 +385,13 @@ public static class FastRecycleBin
         catch (Exception)
         {
             TryDeleteFile(iPath);
-            if (Move(rPath, plan.SourcePath)) return FastRecycleOutcome.RolledBack;
-            return FastRecycleOutcome.Unrecoverable;
+            return FastRecycleOutcome.NotEligible;
+        }
+
+        if (!moveItem(plan.SourcePath, rPath))
+        {
+            TryDeleteFile(iPath);
+            return FastRecycleOutcome.NotEligible;
         }
 
         try

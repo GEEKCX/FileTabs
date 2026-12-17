@@ -51,4 +51,39 @@ public static class ShellShortcutRouting
     public static bool IsRoutableToWindow(int modifiers)
         => (modifiers & 0x2) != 0                     // Ctrl (ModifierKeys.Control)
             && (modifiers & ~(0x2 | 0x4)) == 0;      // 只允许额外的 Shift(0x4)
+
+    /// <summary>
+    /// 焦点在可编辑文本控件里时，Ctrl/Alt+左右方向键是文本导航（按词移动、
+    /// 按词选择），窗口不能把它抢去切标签页或后退/前进。
+    /// </summary>
+    public static bool TextEditingClaimsArrow(
+        bool textEditingFocus, Key key, ModifierKeys modifiers)
+        => textEditingFocus
+            && (key is Key.Left or Key.Right)
+            && (modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0;
+
+    /// <summary>
+    /// 设置页可绑定的组合是否真的会被按键路由分发：Ctrl(+Shift)+字母/F5，
+    /// 或 Alt/Ctrl(+Shift)+左右方向键。Shift 单独、Ctrl+Alt、Win 组合在任何
+    /// 焦点下都不会触发；裸 Ctrl+C/V/X/A/Z 是 shell 的剪贴板/撤销键，硬性
+    /// 保留，绑定了也不会在 shell 焦点下生效。
+    /// </summary>
+    public static bool IsSupportedShortcutBinding(ModifierKeys modifiers, Key key)
+    {
+        if (modifiers.HasFlag(ModifierKeys.Windows)) return false;
+        var hasCtrl = modifiers.HasFlag(ModifierKeys.Control);
+        var hasAlt = modifiers.HasFlag(ModifierKeys.Alt);
+        var hasShift = modifiers.HasFlag(ModifierKeys.Shift);
+        if (key is Key.Left or Key.Right)
+        {
+            return hasCtrl ^ hasAlt; // 恰好 Ctrl 或 Alt，可叠加 Shift
+        }
+        if (key == Key.F5 || (key is >= Key.A and <= Key.Z))
+        {
+            if (!hasCtrl || hasAlt) return false;
+            if (!hasShift && (key is Key.C or Key.V or Key.X or Key.A or Key.Z)) return false;
+            return true;
+        }
+        return false;
+    }
 }

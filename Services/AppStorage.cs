@@ -21,14 +21,21 @@ public sealed class Bookmark
 
 public sealed class SessionData
 {
-    public List<string> Tabs { get; set; } = new();
+    // JSON 里的显式 null（"Tabs": null）会绕过属性初始化器直接赋 null；
+    // 读入后各处按非空列表使用，所以在 setter 里统一兜底成空列表。
+    private List<string> _tabs = new();
+    private List<string> _recentlyClosed = new();
+    private List<bool> _pinned = new();
+    private List<string> _titles = new();
+
+    public List<string> Tabs { get => _tabs; set => _tabs = value ?? new(); }
     public int ActiveIndex { get; set; }
-    public List<string> RecentlyClosed { get; set; } = new();
+    public List<string> RecentlyClosed { get => _recentlyClosed; set => _recentlyClosed = value ?? new(); }
     // Parallel to Tabs; kept separate so older session files still load.
-    public List<bool> Pinned { get; set; } = new();
+    public List<bool> Pinned { get => _pinned; set => _pinned = value ?? new(); }
     // Parallel to Tabs. Lazy-restored tabs need a title before their shell
     // view exists; older files have no titles and fall back to the path name.
-    public List<string> Titles { get; set; } = new();
+    public List<string> Titles { get => _titles; set => _titles = value ?? new(); }
     // 未知字段往返：更新的版本（或外部工具）写进来的字段不在这里显式
     // 建模，但保存时必须原样写回。object 用 string → JsonElement 保存，
     // AppStorageJsonContext 源生成器直接支持 JsonExtensionData。
@@ -38,8 +45,10 @@ public sealed class SessionData
 
 public sealed class Workspace
 {
+    private List<string> _tabs = new();
+
     public string Name { get; set; } = "";
-    public List<string> Tabs { get; set; } = new();
+    public List<string> Tabs { get => _tabs; set => _tabs = value ?? new(); }
     public int ActiveIndex { get; set; }
     public DateTime LastUsedAt { get; set; }
 }
@@ -74,8 +83,10 @@ public sealed class RenameHistoryItem
 /// </summary>
 public sealed class RenameHistory
 {
+    private List<RenameHistoryItem> _items = new();
+
     public DateTime At { get; set; }
-    public List<RenameHistoryItem> Items { get; set; } = new();
+    public List<RenameHistoryItem> Items { get => _items; set => _items = value ?? new(); }
 }
 
 /// <summary>
@@ -95,16 +106,17 @@ public sealed class ExtensionWindowSize
 /// </summary>
 public sealed class ExtensionSettings
 {
+    private Dictionary<string, bool> _enabled = new(StringComparer.Ordinal);
+    private Dictionary<string, int> _order = new(StringComparer.Ordinal);
+    private Dictionary<string, ExtensionWindowSize> _windowSizes = new(StringComparer.Ordinal);
+
     public int Version { get; set; } = ExtensionSettingsLogic.CurrentVersion;
 
-    public Dictionary<string, bool> Enabled { get; set; } =
-        new(StringComparer.Ordinal);
+    public Dictionary<string, bool> Enabled { get => _enabled; set => _enabled = value ?? new(StringComparer.Ordinal); }
 
-    public Dictionary<string, int> Order { get; set; } =
-        new(StringComparer.Ordinal);
+    public Dictionary<string, int> Order { get => _order; set => _order = value ?? new(StringComparer.Ordinal); }
 
-    public Dictionary<string, ExtensionWindowSize> WindowSizes { get; set; } =
-        new(StringComparer.Ordinal);
+    public Dictionary<string, ExtensionWindowSize> WindowSizes { get => _windowSizes; set => _windowSizes = value ?? new(StringComparer.Ordinal); }
 }
 
 /// <summary>
@@ -152,7 +164,12 @@ public sealed class AppSettings
     /// 按文件夹记住的视图模式，最多 500 条（新的在前）。没有记录的文件夹
     /// 交回 shell 自己的文件夹模板，不强行套用上一次的选择。
     /// </summary>
-    public List<FolderViewEntry> FolderViews { get; set; } = new();
+    public List<FolderViewEntry> FolderViews
+    {
+        get => _folderViews;
+        set => _folderViews = value ?? new();
+    }
+    private List<FolderViewEntry> _folderViews = new();
 
     /// <summary>Turn on the Explorer takeover (phase 1: window hook only).</summary>
     public bool CaptureExplorer { get; set; }
@@ -167,7 +184,12 @@ public sealed class AppSettings
     /// <summary>
     /// 扩展开关与排序。默认全空 = 6 个内置扩展全部关闭。
     /// </summary>
-    public ExtensionSettings Extensions { get; set; } = new();
+    public ExtensionSettings Extensions
+    {
+        get => _extensions;
+        set => _extensions = value ?? new();
+    }
+    private ExtensionSettings _extensions = new();
 
     /// <summary>
     /// 旧版 DropPoint 顶层开关，仅为兼容老 settings.json 而保留（读写往返）。
@@ -273,6 +295,13 @@ public sealed class AppSettings
         var settings = AppStorage.LoadSettings();
         return settings ?? new AppSettings();
     }
+}
+
+/// <summary>窗口位置哨兵判定：NaN 是"尚未保存"，旧版本还曾把 NaN 写成 (0,0)。</summary>
+public static class WindowPlacementLogic
+{
+    public static bool HasSavedPosition(double left, double top)
+        => double.IsFinite(left) && double.IsFinite(top) && (left != 0 || top != 0);
 }
 
 /// <summary>
@@ -413,10 +442,13 @@ public static class AppStorage
     {
         try
         {
-            WriteFileLocked(Path.Combine(DataDirectory, "session.json"),
-                JsonSerializer.Serialize(session, CompactJsonOptions));
+            var json = JsonSerializer.Serialize(session, CompactJsonOptions);
+            // 走与 SaveSessionAsync 相同的写队列并等待完成：如果后台泵里
+            // 还有旧快照在写，直接写盘会被它后落盘覆盖；排队则保证这份
+            // 最终内容最后写入。
+            GetWriteQueue("session.json").WriteAndWait(json, TimeSpan.FromSeconds(5));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             Log($"SaveSession failed: {ex.Message}");
         }
@@ -568,7 +600,9 @@ public static class AppStorage
     /// <summary>Lets the close path wait for an in-flight background write.</summary>
     public static void WaitForPendingWrites(TimeSpan timeout)
     {
-        foreach (var queue in WriteQueues.Values)
+        LatestWriteQueue[] queues;
+        lock (WriteQueues) queues = WriteQueues.Values.ToArray();
+        foreach (var queue in queues)
         {
             queue.WaitForIdle(timeout);
         }
@@ -695,19 +729,41 @@ public static class AppStorage
             lock (_gate)
             {
                 _pendingContent = content;
-                if (_running) return;
-                _running = true;
-                _pump = Task.Run(PumpAsync);
+                EnsurePumpLocked();
             }
+        }
+
+        /// <summary>
+        /// 把同步保存也排进同一条写队列并等它落盘：与后台泵共享顺序，
+        /// 避免"等超时后直接写盘、旧快照随后落盘覆盖最终内容"。
+        /// </summary>
+        public void WriteAndWait(string content, TimeSpan timeout)
+        {
+            Task pump;
+            lock (_gate)
+            {
+                _pendingContent = content;
+                EnsurePumpLocked();
+                pump = _pump;
+            }
+            WaitPump(pump, timeout);
         }
 
         public void WaitForIdle(TimeSpan timeout)
         {
             Task pump;
             lock (_gate) pump = _pump;
+            WaitPump(pump, timeout);
+        }
+
+        private void WaitPump(Task pump, TimeSpan timeout)
+        {
             try
             {
-                pump.Wait(timeout);
+                if (!pump.Wait(timeout))
+                {
+                    Log($"Background write to {Path.GetFileName(_path)} did not finish within {timeout.TotalSeconds:0.#}s.");
+                }
             }
             catch (AggregateException ex)
             {
@@ -715,28 +771,46 @@ public static class AppStorage
             }
         }
 
+        private void EnsurePumpLocked()
+        {
+            if (_running) return;
+            _running = true;
+            _pump = Task.Run(PumpAsync);
+        }
+
         private async Task PumpAsync()
         {
-            while (true)
+            try
             {
-                string? content;
-                lock (_gate)
+                while (true)
                 {
-                    content = _pendingContent;
-                    _pendingContent = null;
-                    if (content is null)
+                    string? content;
+                    lock (_gate)
                     {
-                        _running = false;
-                        return;
+                        content = _pendingContent;
+                        _pendingContent = null;
+                        if (content is null) return;
+                    }
+                    try
+                    {
+                        await Task.Run(() => WriteFileLocked(_path, content));
+                    }
+                    catch (Exception ex)
+                    {
+                        // 任何异常都不能让泵带着 _running=true 退出，否则后续
+                        // 写入永远排不进来。
+                        Log($"Background write to {Path.GetFileName(_path)} failed: {ex.Message}");
                     }
                 }
-                try
+            }
+            finally
+            {
+                lock (_gate)
                 {
-                    await Task.Run(() => WriteFileLocked(_path, content));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    Log($"Background write to {Path.GetFileName(_path)} failed: {ex.Message}");
+                    _running = false;
+                    // 退出瞬间可能有新内容刚好 Post 进来（看到 _running=true
+                    // 没起新泵），这里补拉一次。
+                    if (_pendingContent is not null) EnsurePumpLocked();
                 }
             }
         }
@@ -750,28 +824,27 @@ public static class AppStorage
             : new AppSettings();
     }
 
+    // 数据恢复流程把备份直接写回主文件后、进程重启前，任何内存态的延迟
+    // 写入（文件夹视图定时器、启动更新检查）都不能再覆盖恢复结果。
+    private static volatile bool _settingsWritesSuspended;
+
+    public static void SuspendSettingsWrites(bool suspended)
+        => _settingsWritesSuspended = suspended;
+
     public static void SaveSettings(AppSettings settings)
     {
-        // Window placement starts as NaN until the user's first move. It can
-        // also still be NaN while startup restores it, and System.Text.Json
-        // refuses to write NaN, so write 0 ("no saved position") instead.
-        var windowLeft = settings.WindowLeft;
-        var windowTop = settings.WindowTop;
-        if (!double.IsFinite(windowLeft)) settings.WindowLeft = 0;
-        if (!double.IsFinite(windowTop)) settings.WindowTop = 0;
+        if (_settingsWritesSuspended) return;
         try
         {
+            // JsonOptions 已开启 AllowNamedFloatingPointLiterals，NaN 哨兵可以
+            // 直接序列化为 "NaN" 并原样读回；不再临时改成 0，避免把窗口
+            // 位置改成屏幕左上角，也避免并发写入看到被改过的值。
             WriteFileAtomically(Path.Combine(DataDirectory, "settings.json"),
                 JsonSerializer.Serialize(settings, JsonOptions));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             Log($"SaveSettings failed: {ex.Message}");
-        }
-        finally
-        {
-            settings.WindowLeft = windowLeft;
-            settings.WindowTop = windowTop;
         }
     }
 
@@ -828,7 +901,15 @@ public static class AppStorage
         if (!File.Exists(file)) return false;
         try
         {
-            value = JsonSerializer.Deserialize<T>(File.ReadAllText(file), options);
+            var parsed = JsonSerializer.Deserialize<T>(File.ReadAllText(file), options);
+            // 文件内容就是 "null" 时反序列化成功但值为 null：这不是有效
+            // 数据，按损坏处理，否则会顶掉可读的 .bak 并把内存状态重置。
+            if (parsed is null)
+            {
+                error = new JsonException("JSON root is null.");
+                return false;
+            }
+            value = parsed;
             return true;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)

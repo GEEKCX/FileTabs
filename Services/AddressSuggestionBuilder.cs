@@ -234,8 +234,10 @@ internal static class AddressSuggestionBuilder
         // GetOrScan reuses a fresh listing across keystrokes and coalesces
         // concurrent scans of the same parent; incomplete scans are returned
         // to this caller but never stored for the next one.
+        // 共享扫描不能捕获本次请求的 token：调用方在下一次按键时取消旧请求，
+        // 会把正共享同一份扫描的其它调用方一起取消。扫描有 5000 项/150ms 上限。
         return DirectoryListingCache.GetOrScan(
-            key, () => ScanAddressDirectory(directory, token)).Entries;
+            key, () => ScanAddressDirectory(directory, CancellationToken.None)).Entries;
     }
 
     private static DirectoryListingScan ScanAddressDirectory(string directory, CancellationToken token)

@@ -471,4 +471,114 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
         // 没有未知字段时扩展字典为空（而不是抛异常或占位失败）。
         Assert.True(loaded.ExtensionData is null || loaded.ExtensionData.Count == 0);
     }
+
+    [Fact]
+    public void NullJsonRootIsTreatedAsCorruptAndFallsBackToBackup()
+    {
+        ClearDataDirectory();
+        var file = Path.Combine(AppStorage.DataDirectory, "session.json");
+        AppStorage.SaveSession(new SessionData { Tabs = [@"C:\Kept"] });
+        // 第二次保存把第一版轮换到 .bak；随后主文件被写成 JSON 根 null。
+        AppStorage.SaveSession(new SessionData { Tabs = [@"C:\Newest"] });
+        File.WriteAllText(file, "null");
+
+        var loaded = Assert.IsType<SessionData>(AppStorage.LoadSession());
+
+        Assert.Equal(new[] { @"C:\Kept" }, loaded.Tabs);
+        Assert.True(File.Exists(file + ".bad"));
+        Assert.StartsWith("{", File.ReadAllText(file).TrimStart());
+    }
+
+    [Fact]
+    public void NullValuedSessionPropertiesLoadAsEmptyLists()
+    {
+        ClearDataDirectory();
+        File.WriteAllText(Path.Combine(AppStorage.DataDirectory, "session.json"),
+            """{ "Tabs": null, "RecentlyClosed": null, "Pinned": null, "Titles": null }""");
+
+        var loaded = Assert.IsType<SessionData>(AppStorage.LoadSession());
+
+        Assert.NotNull(loaded.Tabs);
+        Assert.NotNull(loaded.RecentlyClosed);
+        Assert.NotNull(loaded.Pinned);
+        Assert.NotNull(loaded.Titles);
+        Assert.Empty(loaded.RecentlyClosed);
+        Assert.Empty(loaded.Tabs);
+    }
+
+    [Fact]
+    public void NullValuedSettingsPropertiesAreNormalized()
+    {
+        ClearDataDirectory();
+        File.WriteAllText(Path.Combine(AppStorage.DataDirectory, "settings.json"),
+            """{ "FolderViews": null, "Extensions": null, "Shortcuts": null }""");
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+
+        Assert.NotNull(loaded.FolderViews);
+        Assert.NotNull(loaded.Extensions);
+        Assert.NotNull(loaded.Extensions.Enabled);
+        Assert.False(loaded.IsExtensionEnabled("quick-look"));
+        Assert.Equal(ShortcutDescriber.Defaults.Count, loaded.GetShortcutBindings().Count);
+    }
+
+    [Fact]
+    public void SaveSettingsRoundTripsNaNWindowSentinel()
+    {
+        ClearDataDirectory();
+        var settings = new AppSettings { WindowLeft = double.NaN, WindowTop = double.NaN };
+
+        AppStorage.SaveSettings(settings);
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.True(double.IsNaN(loaded.WindowLeft));
+        Assert.True(double.IsNaN(loaded.WindowTop));
+        // 旧版本曾把 NaN 写成 (0,0)；两个哨兵都表示"没有保存的位置"。
+        Assert.False(WindowPlacementLogic.HasSavedPosition(loaded.WindowLeft, loaded.WindowTop));
+        Assert.False(WindowPlacementLogic.HasSavedPosition(0, 0));
+        Assert.True(WindowPlacementLogic.HasSavedPosition(100, 200));
+    }
+
+    [Fact]
+    public void SuspendedSettingsWritesAreDroppedUntilResumed()
+    {
+        ClearDataDirectory();
+        var file = Path.Combine(AppStorage.DataDirectory, "settings.json");
+        AppStorage.SaveSettings(new AppSettings { NewTabPath = @"C:\Before" });
+        var before = File.ReadAllText(file);
+
+        AppStorage.SuspendSettingsWrites(true);
+        try
+        {
+            AppStorage.SaveSettings(new AppSettings { NewTabPath = @"C:\During" });
+            Assert.Equal(before, File.ReadAllText(file));
+        }
+        finally
+        {
+            AppStorage.SuspendSettingsWrites(false);
+        }
+
+        AppStorage.SaveSettings(new AppSettings { NewTabPath = @"C:\After" });
+        Assert.Equal(@"C:\After",
+            Assert.IsType<AppSettings>(AppStorage.LoadSettings()).NewTabPath);
+    }
+
+    [Fact]
+    public void SynchronousSessionSaveLandsAfterQueuedAsyncWrites()
+    {
+        ClearDataDirectory();
+        for (var i = 0; i < 20; i++)
+        {
+            AppStorage.SaveSessionAsync(new SessionData { Tabs = [$@"C:\Async{i}"] });
+        }
+
+        AppStorage.SaveSession(new SessionData { Tabs = [@"C:\Final"] });
+
+        // 同步保存返回时最终内容必须已落盘，不会被更早排队的异步快照覆盖。
+        var loaded = Assert.IsType<SessionData>(AppStorage.LoadSession());
+        Assert.Equal(new[] { @"C:\Final" }, loaded.Tabs);
+        AppStorage.WaitForPendingWrites(TimeSpan.FromSeconds(2));
+        Assert.Equal(new[] { @"C:\Final" },
+            Assert.IsType<SessionData>(AppStorage.LoadSession()).Tabs);
+    }
 }

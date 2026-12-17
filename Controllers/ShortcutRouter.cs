@@ -120,12 +120,18 @@ internal sealed class ShortcutRouter
 
     internal void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // 按住不放产生的重复按键不再重复触发快捷键（否则按住 Ctrl+W 会连关多个标签）。
+        if (e.IsRepeat) return;
         // Alt / Ctrl + 方向键由统一映射处理；原生 shell 视图里同样组合会走
         // BrowserTab 的子类钩子并转发到 DispatchShortcut。
         var modifiers = e.KeyboardDevice.Modifiers;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var textEditingFocus = Keyboard.FocusedElement
+            is System.Windows.Controls.Primitives.TextBoxBase
+            or System.Windows.Controls.PasswordBox;
         if (key is Key.Left or Key.Right
-            && (modifiers.HasFlag(ModifierKeys.Alt) || modifiers.HasFlag(ModifierKeys.Control)))
+            && (modifiers.HasFlag(ModifierKeys.Alt) || modifiers.HasFlag(ModifierKeys.Control))
+            && !ShellShortcutRouting.TextEditingClaimsArrow(textEditingFocus, key, modifiers))
         {
             if (DispatchShortcut(modifiers, key,
                 modifiers.HasFlag(ModifierKeys.Shift)))

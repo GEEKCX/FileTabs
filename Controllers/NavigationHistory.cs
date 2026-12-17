@@ -75,18 +75,35 @@ internal sealed class NavigationHistory
     // History is rewritten on every navigation; throttle it so the UI thread
     // does not serialize the whole list for each folder change.
     private readonly DispatcherTimer _historySaveTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    // 后台读取 history.json 完成前，列表里只有本次启动后的 1-2 条导航；
+    // 这时写盘会把旧历史整体覆盖掉。
+    private volatile bool _historyLoaded;
+    private bool _dirtyBeforeLoad;
 
     internal void LoadRecentLocations()
     {
         // history.json 首帧不可见（仅历史面板与地址栏补全使用），放后台读取，
         // 避免阻塞首帧标签激活与导航。
         _ = Task.Run(() => AppStorage.LoadRecentLocations()
-            .Where(item => !string.IsNullOrWhiteSpace(item.Path))
+            .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.Path))
             .OrderByDescending(item => item.VisitedAt)
             .ToList())
             .ContinueWith(task =>
             {
-                if (task.IsFaulted || _isClosing) return;
+                if (task.IsFaulted)
+                {
+                    _window.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _historyLoaded = true;
+                        if (_dirtyBeforeLoad)
+                        {
+                            _dirtyBeforeLoad = false;
+                            FlushRecentLocations();
+                        }
+                    }));
+                    return;
+                }
+                if (_isClosing) return;
                 var loaded = task.Result;
                 _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                 {
@@ -107,6 +124,12 @@ internal sealed class NavigationHistory
                         }
                         _recentLocations.Sort((a, b) => b.VisitedAt.CompareTo(a.VisitedAt));
                     }
+                    _historyLoaded = true;
+                    if (_dirtyBeforeLoad)
+                    {
+                        _dirtyBeforeLoad = false;
+                        FlushRecentLocations();
+                    }
                     RefreshRecentLocationsDropdown();
                 }));
             }, TaskScheduler.Default);
@@ -124,6 +147,8 @@ internal sealed class NavigationHistory
             DateTime.Now - _recentLocations[0].VisitedAt < TimeSpan.FromSeconds(2))
         {
             _recentLocations[0] = new RecentLocation { Path = path, VisitedAt = DateTime.Now };
+            // 时间戳变了也要落盘，否则重启后这条记录的排序时间还是旧的。
+            if (!_historySaveTimer.IsEnabled) _historySaveTimer.Start();
             return;
         }
 
@@ -141,6 +166,11 @@ internal sealed class NavigationHistory
     private void FlushRecentLocations()
     {
         _historySaveTimer.Stop();
+        if (!_historyLoaded)
+        {
+            _dirtyBeforeLoad = true;
+            return;
+        }
         AppStorage.SaveRecentLocationsAsync(_recentLocations);
     }
 

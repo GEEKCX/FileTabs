@@ -193,6 +193,9 @@ internal sealed class BookmarkController
     internal void BookmarkRename_Click(object sender, RoutedEventArgs e)
     {
         if (MenuBookmark(sender) is not { } b) return;
+        // 书签重命名必须走书签分支；清掉可能残留的工具栏文件重命名目标，
+        // 否则 CommitRename 会把书签名字当成文件名去改文件。
+        _window.FileCommandCoordinator.ShellRenameTarget = null;
         _renameTarget = b;
         _window.RenameBox.Text = b.Name;
         // The toolbar file rename switches the popup to Bottom placement on
@@ -215,6 +218,16 @@ internal sealed class BookmarkController
     }
 
     internal void RenameOk_Click(object sender, RoutedEventArgs e) => CommitRename();
+
+    /// <summary>
+    /// 重命名弹窗被点空白处等轻关闭（StaysOpen=False）时不会走取消/确认
+    /// 处理函数；不清掉目标状态的话，下一次书签重命名会误改上次的文件。
+    /// </summary>
+    internal void OnRenamePopupClosed()
+    {
+        _renameTarget = null;
+        _window.FileCommandCoordinator.ShellRenameTarget = null;
+    }
 
     internal void RenameCancel_Click(object sender, RoutedEventArgs e)
     {
@@ -250,9 +263,10 @@ internal sealed class BookmarkController
         {
             b.Name = name;
             AppStorage.SaveBookmarks(_bookmarks);
-            // Force the item template to re-read Name.
+            // Force the item template to re-read Name. 期间书签可能已被删除，
+            // 越界会抛 ArgumentOutOfRangeException 让整个重命名崩溃。
             var index = _bookmarks.IndexOf(b);
-            _bookmarks[index] = b;
+            if (index >= 0) _bookmarks[index] = b;
         }
         var wasShellRename = _window.FileCommandCoordinator.ShellRenameTarget is not null;
         _window.RenamePopup.IsOpen = false;

@@ -532,7 +532,13 @@ internal sealed class TabStripController
             _window.Close();
             return;
         }
-        if (wasActive) ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
+        if (wasActive)
+        {
+            ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
+            // 被关标签的宿主已销毁，键盘焦点要还给新激活标签的 shell 视图，
+            // 否则关闭后方向键/快捷键全部失效，直到用户再点一下。
+            _window.FileCommandCoordinator.FocusActiveShellView();
+        }
         if (!string.IsNullOrEmpty(closedPath)) _window.SessionCoordinator.RememberClosedPath(closedPath);
         _window.SessionCoordinator.SaveCurrentSession();
     }

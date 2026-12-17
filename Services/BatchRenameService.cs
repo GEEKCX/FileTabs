@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace FileTabs;
 
@@ -26,6 +27,9 @@ public sealed record RenamePlan(IReadOnlyList<RenamePreviewItem> Items)
 /// </summary>
 public static class BatchRenameService
 {
+    private static readonly Regex PlaceholderPattern = new(
+        @"\{(原文件名|原名|扩展名|序号|日期)\}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL",
@@ -118,14 +122,19 @@ public static class BatchRenameService
         var originalBaseName = isDirectory ? oldName : Path.GetFileNameWithoutExtension(oldName);
         var extension = isDirectory ? "" : Path.GetExtension(oldName);
 
-        var newName = template
-            .Replace("{原文件名}", oldName, StringComparison.Ordinal)
-            .Replace("{原名}", originalBaseName, StringComparison.Ordinal)
+        // 单次扫描替换：逐个 Replace 会把"{原文件名}"里本来就含的花括号
+        // （文件名可以叫 report_{序号}.txt）再展开一次，把用户的名字改掉。
+        var sequenceText = sequence.ToString($"D{digits}", CultureInfo.InvariantCulture);
+        var newName = PlaceholderPattern.Replace(template, match => match.Groups[1].Value switch
+        {
+            "原文件名" => oldName,
+            "原名" => originalBaseName,
             // {扩展名} 不含点，模板里通常自己写点；保留扩展名时才自动补。
-            .Replace("{扩展名}", extension.TrimStart('.'), StringComparison.Ordinal)
-            .Replace("{序号}", sequence.ToString($"D{digits}", CultureInfo.InvariantCulture),
-                StringComparison.Ordinal)
-            .Replace("{日期}", date, StringComparison.Ordinal);
+            "扩展名" => extension.TrimStart('.'),
+            "序号" => sequenceText,
+            "日期" => date,
+            _ => match.Value,
+        });
 
         // 模板没显式处理扩展名时默认保留，避免批量改名把文件类型改丢。
         if (!isDirectory && preserveExtension &&

@@ -220,6 +220,10 @@ internal sealed class SessionCoordinator
     public void PrepareForDataRestore()
     {
         _window.SkipDataSaveOnExit = true;
+        // 文件夹视图定时器、启动更新检查等设置写入者也在嵌套消息循环
+        // 期间运行；不一起暂停的话会把刚恢复的 settings.json 覆盖回去。
+        _window.StopFolderViewSaveTimer();
+        AppStorage.SuspendSettingsWrites(true);
         StopSessionSaveTimer();
         _window.NavigationHistory.StopHistorySaveTimer();
         AppStorage.WaitForPendingWrites(TimeSpan.FromSeconds(2));
@@ -228,6 +232,7 @@ internal sealed class SessionCoordinator
     /// <summary>The user cancelled or the restore failed; resume normal saves.</summary>
     public void ResumeDataSavingAfterRestoreCancel()
     {
+        AppStorage.SuspendSettingsWrites(false);
         _window.SkipDataSaveOnExit = false;
         MarkSessionDirty();
     }
@@ -381,6 +386,9 @@ internal sealed class SessionCoordinator
         var stored = workspaces.FirstOrDefault(w => string.Equals(w.Name, match.Name, StringComparison.Ordinal));
         if (stored != null) stored.LastUsedAt = DateTime.Now;
         AppStorage.SaveWorkspaces(workspaces);
+        // 标签组已经整体换掉；不标记的话 300ms 节流定时器不会启动，
+        // 新标签组要等下一次导航或关闭才落盘。
+        MarkSessionDirty();
     }
 }
 

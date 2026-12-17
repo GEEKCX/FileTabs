@@ -68,27 +68,35 @@ public static class FolderSizeCache
     /// </summary>
     public static Task<long> GetOrComputeAsync(string folder, CancellationToken cancellationToken)
     {
+        // 已取消的请求不启动共享计算（否则后台仍会把结果写进缓存）。
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled<long>(cancellationToken);
+        }
         if (TryGet(folder) is { } cached) return Task.FromResult(cached);
         if (!CanCompute(folder)) return Task.FromResult(-1L);
 
-        var task = Pending.GetOrAdd(folder, f => ComputeInBackgroundAsync(f, cancellationToken));
+        // 合并后的共享计算不能用第一个调用方的 token：第一个调用方取消
+        // 时会把其它仍在等待同一目录的调用方一起取消。每个调用方只在
+        // 自己的 WaitAsync 上响应取消，共享计算本身跑完并写入缓存。
+        var task = Pending.GetOrAdd(folder, ComputeInBackgroundAsync);
         return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
     }
 
-    private static Task<long> ComputeInBackgroundAsync(string folder, CancellationToken cancellationToken)
+    private static Task<long> ComputeInBackgroundAsync(string folder)
     {
         return Task.Run(async () =>
         {
             var acquired = false;
             try
             {
-                await ConcurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await ConcurrencyGate.WaitAsync().ConfigureAwait(false);
                 acquired = true;
                 // 必须在 await 之后进入、在同步 ComputeSize 结束后退出：
                 // 线程池线程会被复用，Begin/End 跑在不同线程上会把原线程
                 // 永久留在后台模式。
                 using var background = BackgroundIoScope.Enter();
-                var size = ComputeSize(folder, cancellationToken);
+                var size = ComputeSize(folder);
                 Store(folder, size);
                 return size;
             }

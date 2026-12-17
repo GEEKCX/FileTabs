@@ -103,6 +103,8 @@ public partial class MainWindow : FluentWindow
         ExtensionToolbarCoordinator = new ExtensionToolbarCoordinator(this);
         DirectoryFilterController = new DirectoryFilterController(this);
         InitializeComponent();
+        // Popup 点空白处自动关闭时不经过取消按钮，需要在这里统一清掉重命名目标。
+        RenamePopup.Closed += (_, _) => BookmarkController.OnRenamePopupClosed();
         StartupTiming.Mark("mainwindow-xaml-loaded");
         TabStrip.ItemsSource = TabStripController.Tabs;
         BookmarkStrip.ItemsSource = BookmarkController.Items;
@@ -159,11 +161,26 @@ public partial class MainWindow : FluentWindow
     internal static bool ShouldHideToTray(bool closeToTray, bool forceExit, bool isSessionEnding)
         => closeToTray && !forceExit && !isSessionEnding;
 
+    private bool _shutdownFlushed;
+    private bool _maximizedBeforeMinimize;
+
+    /// <summary>
+    /// 退出前落盘。窗口正常关闭会走 OnMainWindowClosing；系统注销和
+    /// Application.Shutdown()（安装更新）不会触发 Closing，由这里补上。
+    /// 幂等，重复调用只写一次。
+    /// </summary>
+    internal void FlushForShutdown()
+    {
+        if (SkipDataSaveOnExit || _shutdownFlushed) return;
+        _shutdownFlushed = true;
+        SessionCoordinator.FlushSessionBeforeClose();
+        SaveWindowPlacement();
+    }
+
     private void OnMainWindowClosing(object? sender, CancelEventArgs e)
     {
         // 缩托盘期间进程仍存活，但断电/强杀同样会丢数据，所以两条路径都先落盘。
-        SessionCoordinator.FlushSessionBeforeClose();
-        SaveWindowPlacement();
+        FlushForShutdown();
         if (!ShouldHideToTray(AppSettings.Current.CloseToTray, _forceExit, _isSessionEnding))
         {
             return;
@@ -380,6 +397,9 @@ public partial class MainWindow : FluentWindow
 
         if (msg != WM_KEYDOWN) return IntPtr.Zero;
 
+        // 按住不放的重复键（lParam bit 30）不重复触发快捷键。
+        if (((long)lParam & (1L << 30)) != 0) return IntPtr.Zero;
+
         // GetKeyState, not Keyboard.Modifiers: this runs before WPF's input
         // system has processed the key, so the WPF state can still be stale.
         var control = (GetKeyState(VkControlKey) & 0x8000) != 0;
@@ -390,7 +410,15 @@ public partial class MainWindow : FluentWindow
         if (control) modifiers |= ModifierKeys.Control;
         if (alt) modifiers |= ModifierKeys.Alt;
         if (shift) modifiers |= ModifierKeys.Shift;
-        if (ShortcutRouter.DispatchShortcut(modifiers, ShortcutRouter.ToKey((int)wParam), shift)) handled = true;
+        var key = ShortcutRouter.ToKey((int)wParam);
+        var textEditingFocus = Keyboard.FocusedElement
+            is System.Windows.Controls.Primitives.TextBoxBase
+            or System.Windows.Controls.PasswordBox;
+        if (ShellShortcutRouting.TextEditingClaimsArrow(textEditingFocus, key, modifiers))
+        {
+            return IntPtr.Zero;
+        }
+        if (ShortcutRouter.DispatchShortcut(modifiers, key, shift)) handled = true;
         return IntPtr.Zero;
     }
 
@@ -472,11 +500,13 @@ public partial class MainWindow : FluentWindow
         // back to the centered default instead of being unreachable.
         double left;
         double top;
+        var hasSavedPosition = WindowPlacementLogic.HasSavedPosition(
+            settings.WindowLeft, settings.WindowTop);
         var candidate = new Rect(
-            double.IsFinite(settings.WindowLeft)
+            hasSavedPosition
                 ? settings.WindowLeft
                 : virtualBounds.Left + ((virtualBounds.Width - width) / 2),
-            double.IsFinite(settings.WindowTop)
+            hasSavedPosition
                 ? settings.WindowTop
                 : virtualBounds.Top + ((virtualBounds.Height - height) / 2),
             width,
@@ -503,6 +533,7 @@ public partial class MainWindow : FluentWindow
         Width = width;
         Height = height;
         _normalWindowBounds = new Rect(left, top, width, height);
+        _maximizedBeforeMinimize = settings.WindowMaximized;
         if (settings.WindowMaximized)
         {
             WindowState = WindowState.Maximized;
@@ -511,6 +542,8 @@ public partial class MainWindow : FluentWindow
 
     private void TrackNormalWindowBounds()
     {
+        if (WindowState == WindowState.Minimized) return;
+        _maximizedBeforeMinimize = WindowState == WindowState.Maximized;
         if (WindowState != WindowState.Normal) return;
         _normalWindowBounds = new Rect(Left, Top, ActualWidth, Height);
     }
@@ -528,7 +561,9 @@ public partial class MainWindow : FluentWindow
         settings.WindowTop = bounds.Top;
         settings.WindowWidth = bounds.Width;
         settings.WindowHeight = bounds.Height;
-        settings.WindowMaximized = WindowState == WindowState.Maximized;
+        // 最小化时 WindowState 不是 Maximized，用最小化前的状态，避免
+        // "最大化 → 最小化 → 关闭"把最大化偏好丢掉。
+        settings.WindowMaximized = _maximizedBeforeMinimize;
         AppStorage.SaveSettings(settings);
     }
 
@@ -725,6 +760,8 @@ public partial class MainWindow : FluentWindow
         var window = new SettingsWindow { Owner = this };
         window.ShowDialog();
         ApplyCaptureExplorerSetting();
+        // 搜索排序开关改动后立即生效，不必等重启。
+        OmniboxSearchCoordinator.ApplySearchSort();
         if (!string.Equals(AppSettings.Current.Theme, theme, StringComparison.Ordinal))
         {
             foreach (var tab in AllTabs())
@@ -790,13 +827,13 @@ public partial class MainWindow : FluentWindow
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(10));
-            if (IsClosing) return;
+            if (IsClosing || SkipDataSaveOnExit) return;
             var result = await UpdateService.CheckAsync(
                 UpdateService.DefaultFeedUrl,
                 UpdateService.CurrentVersion,
                 AppSettings.Current.SkippedUpdateVersion,
                 CancellationToken.None);
-            if (IsClosing) return;
+            if (IsClosing || SkipDataSaveOnExit) return;
             switch (result.Outcome)
             {
                 case UpdateCheckOutcome.Available:
@@ -958,6 +995,8 @@ public partial class MainWindow : FluentWindow
         _folderViewSaveTimer.Stop();
         _folderViewSaveTimer.Start();
     }
+
+    internal void StopFolderViewSaveTimer() => _folderViewSaveTimer?.Stop();
 
     private DispatcherTimer CreateFolderViewSaveTimer()
     {

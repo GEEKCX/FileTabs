@@ -200,13 +200,13 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        // 只接受能穿透两条按键路径的键：字母 A-Z、F5、左右方向键。
-        // 其他键在原生 shell 视图里会被自己消费，绑定了也不会触发。
-        var supported = key is >= Key.A and <= Key.Z
-            || key is Key.F5 or Key.Left or Key.Right;
-        if (!supported)
+        // 只接受真正会被两条按键路径分发的组合：Ctrl(+Shift)+字母/F5，或
+        // Alt/Ctrl(+Shift)+左右方向键；Shift 单独、Ctrl+Alt、Win 组合与裸
+        // Ctrl+C/V/X/A/Z（剪贴板/撤销保留键）都不会触发，不能保存。
+        if (!ShellShortcutRouting.IsSupportedShortcutBinding(modifiers, key))
         {
-            ShowShortcutHint("此键在文件列表里不可用，请选择字母 A-Z、F5 或左右方向键。",
+            ShowShortcutHint(
+                "此组合不可用：请使用 Ctrl(+Shift)+字母/F5，或 Alt/Ctrl(+Shift)+左右方向键（Ctrl+C/V/X/A/Z 保留给文件操作）。",
                 warning: true);
             e.Handled = true;
             return;
@@ -410,7 +410,16 @@ public partial class SettingsWindow : Window
             if (isInstaller)
             {
                 UpdateStatusText.Text = "校验通过，正在启动安装程序…";
-                Application.Current?.Shutdown();
+                // Shutdown() 不触发 Window.Closing；先显式落盘会话与窗口位置。
+                if (Application.Current is App app)
+                {
+                    (app.MainWindow as MainWindow)?.FlushForShutdown();
+                    app.Shutdown();
+                }
+                else
+                {
+                    Application.Current?.Shutdown();
+                }
             }
             else
             {
@@ -436,9 +445,8 @@ public partial class SettingsWindow : Window
 
     private void AutoCheckUpdates_Changed(object sender, RoutedEventArgs e)
     {
+        // 只改界面勾选状态；取消对话框时不能偷偷持久化，统一在 Ok_Click 保存。
         if (_suppressUpdateSettings) return;
-        AppSettings.Current.AutoCheckUpdates = AutoCheckUpdatesCheckBox.IsChecked == true;
-        AppStorage.SaveSettings(AppSettings.Current);
     }
 
     private void ClearPendingUpdate()
@@ -528,6 +536,39 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        // 先做可能失败的系统集成操作（注册表/自启），失败就中止且不改内存
+        // 设置，避免"内存已改、磁盘没存、下次打开又变回去"的半提交状态。
+        var startWithWindows = StartWithWindowsCheckBox.IsChecked == true;
+        var wantRedirect = RedirectFoldersCheckBox.IsChecked == true;
+        try
+        {
+            if (startWithWindows != _startWithWindowsOnOpen)
+            {
+                if (startWithWindows)
+                {
+                    StartupRegistration.Enable();
+                }
+                else
+                {
+                    StartupRegistration.Disable();
+                }
+            }
+            if (wantRedirect && !NativeRedirect.IsInstalled())
+            {
+                NativeRedirect.Install();
+            }
+            else if (!wantRedirect && NativeRedirect.IsInstalled())
+            {
+                NativeRedirect.Uninstall();
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"无法更新系统集成设置：{ex.Message}", "FileTabs 设置",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         AppSettings.Current.NewTabPath = input;
         AppSettings.Current.ShowPreviewPane = ShowPreviewPaneCheckBox.IsChecked == true;
         AppSettings.Current.ShowNativeCommandBar = ShowNativeCommandBarCheckBox.IsChecked == true;
@@ -536,30 +577,10 @@ public partial class SettingsWindow : Window
         AppSettings.Current.FastRecycleEnabled = FastRecycleEnabledCheckBox.IsChecked == true;
         AppSettings.Current.RestoreLastSession = RestoreLastSessionCheckBox.IsChecked == true;
         AppSettings.Current.CloseToTray = CloseToTrayCheckBox.IsChecked == true;
+        AppSettings.Current.AutoCheckUpdates = AutoCheckUpdatesCheckBox.IsChecked == true;
         AppSettings.Current.Terminal =
             (TerminalCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string
             ?? nameof(TerminalKind.WindowsTerminal);
-        var startWithWindows = StartWithWindowsCheckBox.IsChecked == true;
-        if (startWithWindows != _startWithWindowsOnOpen)
-        {
-            if (startWithWindows)
-            {
-                StartupRegistration.Enable();
-            }
-            else
-            {
-                StartupRegistration.Disable();
-            }
-        }
-        var wantRedirect = RedirectFoldersCheckBox.IsChecked == true;
-        if (wantRedirect && !NativeRedirect.IsInstalled())
-        {
-            NativeRedirect.Install();
-        }
-        else if (!wantRedirect && NativeRedirect.IsInstalled())
-        {
-            NativeRedirect.Uninstall();
-        }
         AppSettings.Current.RedirectFolders = wantRedirect;
         AppSettings.Current.SetShortcutBindings(_shortcuts);
         var theme = ThemeCombo.SelectedIndex switch

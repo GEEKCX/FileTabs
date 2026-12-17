@@ -292,12 +292,36 @@ internal sealed class FileCommandCoordinator
                 ShellFileOperations.IsSamePath(Path.GetDirectoryName(source), folder));
             if (sources.Count == 0) return;
         }
-        RunShellOperation(isCut
+        var sequenceBefore = GetClipboardSequenceNumber();
+        var succeeded = RunShellOperation(isCut
                 ? () => ShellFileOperations.Move(sources, folder)
                 : () => ShellFileOperations.Copy(sources, folder),
             "粘贴失败");
+        if (isCut && succeeded
+            && sequenceBefore != 0 && GetClipboardSequenceNumber() == sequenceBefore)
+        {
+            // 与资源管理器一致：剪切粘贴成功后清掉剪贴板，避免再次粘贴时
+            // 把原路径后来新建的同名文件又移走/误删。若期间剪贴板已被别的
+            // 程序改写（序号变化）则不动它。
+            ClearCutClipboard();
+            UpdatePasteButton();
+        }
         RefreshFocused();
         FocusFocusedShellView();
+    }
+
+    private static void ClearCutClipboard()
+    {
+        try
+        {
+            Clipboard.Clear();
+            _lastClipboardSequence = 0;
+            _lastClipboardHasFiles = false;
+        }
+        catch (ExternalException)
+        {
+            // Another process owns the clipboard; the cached state refreshes next check.
+        }
     }
 
     /// <summary>
@@ -436,11 +460,13 @@ internal sealed class FileCommandCoordinator
         }
     }
 
-    internal void RunShellOperation(Action operation, string failureTitle)
+    internal bool RunShellOperation(Action operation, string failureTitle)
     {
+        var succeeded = false;
         try
         {
             operation();
+            succeeded = true;
             // 缓存失效已下沉到 ShellFileOperations 本体（写操作成功后统一做），
             // 这里不再重复调用——扩展中心那些直接调本类的路径也能覆盖到。
         }
@@ -457,6 +483,7 @@ internal sealed class FileCommandCoordinator
         // 操作完成后选中项可能已不存在（删除/移动走完），按钮可用性统一
         // 刷一次，保证不残留"可点但无反应"的状态。
         UpdateFileCommandButtons();
+        return succeeded;
     }
 
     /// <summary>
@@ -675,8 +702,10 @@ internal sealed class FileCommandCoordinator
         if (_folderSizeCts is { } cts)
         {
             _folderSizeCts = null;
+            // 只取消不 Dispose：计算任务还在用这个 token（WaitAsync 注册回调
+            // 时会对已 Dispose 的 CTS 抛 ObjectDisposedException）；由任务
+            // 自己的 finally 负责释放。
             cts.Cancel();
-            cts.Dispose();
         }
     }
 
@@ -780,7 +809,17 @@ internal sealed class FileCommandCoordinator
         var path = FocusedTab?.CurrentPath;
         if (string.IsNullOrWhiteSpace(path)) return;
 
-        var directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+        // UNC/网络路径上 Directory.Exists 会阻塞 UI 线程直到 SMB 超时；
+        // 标签的 CurrentPath 本身就是目录位置，直接信任它，本地路径才做探测。
+        string? directory;
+        if (path.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            directory = path;
+        }
+        else
+        {
+            directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+        }
         if (string.IsNullOrWhiteSpace(directory)) return;
 
         var terminal = Enum.TryParse<TerminalKind>(AppSettings.Current.Terminal, out var parsed)

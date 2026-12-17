@@ -136,6 +136,23 @@ public class ShortcutBindingTests
     }
 
     [Fact]
+    public void Normalize_PreservesExplicitlyClearedBinding()
+    {
+        // 回归：设置页按 Backspace 清空快捷键后保存为 Key="None"，
+        // 之前 Normalize 把它当损坏数据恢复成默认键，清空永远不生效。
+        var stored = new Dictionary<ShortcutAction, ShortcutBinding>
+        {
+            [ShortcutAction.CloseTab] = new(ModifierKeys.None, Key.None),
+        };
+        var normalized = ShortcutDescriber.Normalize(stored);
+        Assert.Equal(Key.None, normalized[ShortcutAction.CloseTab].WpfKey);
+        Assert.Null(ShortcutDescriber.Resolve(normalized, ModifierKeys.Control, Key.W));
+        Assert.Equal("未设置", ShortcutDescriber.Format(normalized[ShortcutAction.CloseTab]));
+        // 缺失项与空串 Key 仍回退默认，保持旧行为。
+        Assert.Equal(Key.T, normalized[ShortcutAction.NewTab].WpfKey);
+    }
+
+    [Fact]
     public void ShortcutBinding_RoundTripsKeyName()
     {
         var binding = new ShortcutBinding(ModifierKeys.Control, Key.F5);

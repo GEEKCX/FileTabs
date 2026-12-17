@@ -90,7 +90,7 @@ public sealed class FastRecycleBinTests : IDisposable
     }
 
     [Fact]
-    public void MetadataWriteFailureMovesTheDirectoryBack()
+    public void MetadataWriteFailureLeavesTheSourceInPlace()
     {
         var bin = Path.Combine(_root, "bin");
         Directory.CreateDirectory(bin);
@@ -105,11 +105,35 @@ public sealed class FastRecycleBinTests : IDisposable
             plan,
             (_, _) => throw new IOException("simulated $I write failure"));
 
-        Assert.Equal(FastRecycleOutcome.RolledBack, outcome);
+        // 回归：现在先写 $I 再搬 $R，写失败时源目录根本没动，不会出现
+        // "搬走了但回滚失败 → 回收站里看不到的文件静默丢失"。
+        Assert.Equal(FastRecycleOutcome.NotEligible, outcome);
         Assert.True(Directory.Exists(source));
         Assert.Equal("keep", File.ReadAllText(Path.Combine(source, "keep.txt")));
         Assert.False(Directory.Exists(Path.Combine(bin, "$RFAIL01")));
         Assert.False(File.Exists(Path.Combine(bin, "$IFAIL01")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(bin));
+    }
+
+    [Fact]
+    public void MoveFailureCleansUpMetadataAndLeavesSourceInPlace()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var source = Path.Combine(_root, "source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "keep.txt"), "keep");
+
+        var plan = new FastRecyclePlan(
+            source, bin, "MOVF01", 4, 1024 * 1024, true, DateTime.UtcNow);
+
+        var outcome = FastRecycleBin.TryRecycleCore(
+            plan, move: (_, _) => false);
+
+        Assert.Equal(FastRecycleOutcome.NotEligible, outcome);
+        Assert.True(Directory.Exists(source));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(source, "keep.txt")));
+        Assert.False(File.Exists(Path.Combine(bin, "$IMOVF01")));
         Assert.Empty(Directory.EnumerateFileSystemEntries(bin));
     }
 
