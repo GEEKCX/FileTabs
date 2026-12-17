@@ -149,10 +149,46 @@ jobs:
           "@ | Set-Content "$dir/GEEKCX.FileTabs.locale.en-US.yaml" -Encoding utf8NoBOM
           Compress-Archive -Path "out/winget/*" -DestinationPath "out/assets/FileTabs-$version-winget.zip"
 
+      - name: Assemble release notes from CHANGELOG
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.value }}"
+          $lines = Get-Content -Path CHANGELOG.md -Encoding UTF8
+          $pattern = '^## \[' + [regex]::Escape($version) + '\]'
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match $pattern) { $start = $i; break }
+          }
+          if ($start -lt 0) {
+            throw "CHANGELOG.md has no '## [$version]' section; add one before tagging."
+          }
+          # 版本段落一直取到下一个 "## [" 为止，标题行本身不进正文。
+          $end = $lines.Count
+          for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^## \[') { $end = $i; break }
+          }
+          $bodyLines = if ($end - $start -gt 1) { $lines[($start + 1)..($end - 1)] } else { @() }
+          $body = ($bodyLines -join "`n").Trim()
+          if (-not $body) { $body = "见 CHANGELOG.md 的 [$version] 条目。" }
+
+          # 对比链接需要上一个 tag；checkout 的浅克隆默认不带旧 tag，先补齐。
+          git fetch --tags --force --quiet
+          $previous = git tag --list 'v*' --sort=-v:refname |
+            Where-Object { $_ -ne "v$version" } | Select-Object -First 1
+          $footer = if ($previous) {
+            "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$previous...v$version"
+          } else {
+            "**Full Changelog**: https://github.com/${{ github.repository }}/commits/v$version"
+          }
+          $notes = $body + "`n`n---`n`n" + $footer + "`n"
+          [IO.File]::WriteAllText("out/release-notes.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "release notes for v$version ($($notes.Length) chars):"
+          Write-Host $notes
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.value }}
           name: FileTabs v${{ steps.version.outputs.value }}
-          generate_release_notes: true
+          body_path: out/release-notes.md
           files: out/assets/*
