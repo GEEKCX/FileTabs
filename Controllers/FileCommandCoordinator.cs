@@ -372,12 +372,26 @@ internal sealed class FileCommandCoordinator
         return result;
     }
 
-    internal void DeleteButton_Click(object sender, RoutedEventArgs e)
+    private bool _deleteInProgress;
+
+    internal async void DeleteButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_deleteInProgress) return;
         var sources = SelectedShellPaths();
         if (sources.Count == 0) return;
-        RunShellOperation(() => ShellFileOperations.DeleteToRecycleBin(sources),
-            "删除失败");
+        _deleteInProgress = true;
+        try
+        {
+            // 快速回收的目录/配额扫描是异步的，期间 UI 仍可交互；
+            // 用 _deleteInProgress 防止重复触发同一批删除。
+            await RunShellOperationAsync(
+                () => ShellFileOperations.DeleteToRecycleBinAsync(sources),
+                "删除失败");
+        }
+        finally
+        {
+            _deleteInProgress = false;
+        }
         RefreshFocused();
         FocusFocusedShellView();
     }
@@ -461,11 +475,22 @@ internal sealed class FileCommandCoordinator
     }
 
     internal bool RunShellOperation(Action operation, string failureTitle)
+        => RunShellOperationAsync(
+                () =>
+                {
+                    operation();
+                    return Task.CompletedTask;
+                },
+                failureTitle)
+            .GetAwaiter().GetResult();
+
+    internal async Task<bool> RunShellOperationAsync(
+        Func<Task> operation, string failureTitle)
     {
         var succeeded = false;
         try
         {
-            operation();
+            await operation();
             succeeded = true;
             // 缓存失效已下沉到 ShellFileOperations 本体（写操作成功后统一做），
             // 这里不再重复调用——扩展中心那些直接调本类的路径也能覆盖到。

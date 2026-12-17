@@ -79,46 +79,75 @@ public static class FolderSizeCache
         // 合并后的共享计算不能用第一个调用方的 token：第一个调用方取消
         // 时会把其它仍在等待同一目录的调用方一起取消。每个调用方只在
         // 自己的 WaitAsync 上响应取消，共享计算本身跑完并写入缓存。
-        var task = Pending.GetOrAdd(folder, ComputeInBackgroundAsync);
+        var task = GetOrStartCompute(folder);
         return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
     }
 
-    private static Task<long> ComputeInBackgroundAsync(string folder)
+    /// <summary>
+    /// 为目录注册唯一的共享计算任务。先 TryAdd 再启动后台工作：并发调用
+    /// 只有一个任务真正执行，且任务结束时只移除自己注册的那一项，不会
+    /// 误删后来者为同一目录新注册的任务。
+    /// </summary>
+    private static Task<long> GetOrStartCompute(string folder)
     {
-        return Task.Run(async () =>
+        if (Pending.TryGetValue(folder, out var existing)) return existing;
+
+        var completion = new TaskCompletionSource<long>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var registered = Pending.GetOrAdd(folder, completion.Task);
+        if (!ReferenceEquals(registered, completion.Task)) return registered;
+
+        _ = Task.Run(async () =>
         {
-            var acquired = false;
             try
             {
-                await ConcurrencyGate.WaitAsync().ConfigureAwait(false);
-                acquired = true;
-                // 必须在 await 之后进入、在同步 ComputeSize 结束后退出：
-                // 线程池线程会被复用，Begin/End 跑在不同线程上会把原线程
-                // 永久留在后台模式。
-                using var background = BackgroundIoScope.Enter();
-                var size = ComputeSize(folder);
-                Store(folder, size);
-                return size;
+                var size = await ComputeInBackgroundAsync(folder).ConfigureAwait(false);
+                Pending.TryRemove(
+                    new KeyValuePair<string, Task<long>>(folder, completion.Task));
+                completion.TrySetResult(size);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                throw;
+                Pending.TryRemove(
+                    new KeyValuePair<string, Task<long>>(folder, completion.Task));
+                completion.TrySetCanceled(ex.CancellationToken);
             }
-            catch (Exception ex) when (ex is IOException
-                or UnauthorizedAccessException
-                or System.ComponentModel.Win32Exception)
+            catch (Exception ex)
             {
-                // Inaccessible subtree: cache a "known unknown" so we do not
-                // hammer the same denied folder every status refresh.
-                Store(folder, -1);
-                return -1L;
-            }
-            finally
-            {
-                if (acquired) ConcurrencyGate.Release();
-                Pending.TryRemove(folder, out _);
+                Pending.TryRemove(
+                    new KeyValuePair<string, Task<long>>(folder, completion.Task));
+                completion.TrySetException(ex);
             }
         });
+        return completion.Task;
+    }
+
+    private static async Task<long> ComputeInBackgroundAsync(string folder)
+    {
+        await ConcurrencyGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // 必须在 await 之后进入、在同步 ComputeSize 结束后退出：
+            // 线程池线程会被复用，Begin/End 跑在不同线程上会把原线程
+            // 永久留在后台模式。
+            using var background = BackgroundIoScope.Enter();
+            var size = ComputeSize(folder);
+            Store(folder, size);
+            return size;
+        }
+        catch (Exception ex) when (ex is IOException
+            or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception)
+        {
+            // Inaccessible subtree: cache a "known unknown" so we do not
+            // hammer the same denied folder every status refresh.
+            Store(folder, -1);
+            return -1L;
+        }
+        finally
+        {
+            ConcurrencyGate.Release();
+        }
     }
 
     /// <summary>

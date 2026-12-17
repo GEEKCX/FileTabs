@@ -49,8 +49,13 @@ public static class ShellFileOperations
     /// 成功的不再交给 shell；不满足条件、回收站满/策略禁用或任何异常
     /// 的项原样留在 sources，继续走 IFileOperation 的原有交互。绝不把
     /// 已经搬走的项再当原路径删除。
+    ///
+    /// 快速回收的目录统计/回收站配额扫描放在后台线程（TryRecycleAsync），
+    /// 删除大目录时 UI 线程不会被阻塞；回退的 IFileOperation 仍在调用线程
+    /// 上执行，保持 shell 进度与撤销栈的原有行为。
     /// </summary>
-    public static void DeleteToRecycleBin(IReadOnlyList<string> sources)
+    public static async Task DeleteToRecycleBinAsync(
+        IReadOnlyList<string> sources, CancellationToken cancellationToken = default)
     {
         if (sources.Count == 0) return;
         if (!AppSettings.Current.FastRecycleEnabled)
@@ -62,8 +67,10 @@ public static class ShellFileOperations
         var remaining = new List<string>(sources.Count);
         foreach (var source in sources)
         {
-            if (FastRecycleBin.TryRecycle(source)) continue;
-            // 回滚失败时原路径已经不存在，再交给 shell 只会让整批删除报错。
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await FastRecycleBin.TryRecycleAsync(source, cancellationToken)
+                    .ConfigureAwait(true)) continue;
+            // 写 $I 或搬移失败时 TryRecycle 保证源仍在原位，可以安全回退 shell。
             if (File.Exists(source) || Directory.Exists(source)) remaining.Add(source);
         }
         if (remaining.Count > 0)

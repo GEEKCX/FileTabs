@@ -839,7 +839,9 @@ public static class AppStorage
             // JsonOptions 已开启 AllowNamedFloatingPointLiterals，NaN 哨兵可以
             // 直接序列化为 "NaN" 并原样读回；不再临时改成 0，避免把窗口
             // 位置改成屏幕左上角，也避免并发写入看到被改过的值。
-            WriteFileAtomically(Path.Combine(DataDirectory, "settings.json"),
+            // 与后台写队列共用 WriteLock：设置保存和队列写盘不会交错
+            // 覆盖同一个临时文件/目标文件。
+            WriteFileLocked(Path.Combine(DataDirectory, "settings.json"),
                 JsonSerializer.Serialize(settings, JsonOptions));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

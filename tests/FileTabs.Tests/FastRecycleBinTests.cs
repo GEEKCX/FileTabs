@@ -215,4 +215,40 @@ public sealed class FastRecycleBinTests : IDisposable
         Assert.Equal(FastRecycleOutcome.Recycled, outcome);
         Assert.Equal(1, notifications);
     }
+
+    [Fact]
+    public async Task TryRecycleAsyncWithCanceledTokenLeavesSourceUntouched()
+    {
+        var source = Path.Combine(_root, "cancel.txt");
+        File.WriteAllText(source, "keep");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => FastRecycleBin.TryRecycleAsync(source, cts.Token));
+
+        Assert.True(File.Exists(source));
+        Assert.Equal("keep", File.ReadAllText(source));
+    }
+
+    [Fact]
+    public async Task TryRecycleCoreWithCanceledTokenThrowsBeforeWritingMetadata()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var source = Path.Combine(_root, "cancel-core.txt");
+        File.WriteAllText(source, "keep");
+
+        var plan = new FastRecyclePlan(
+            source, bin, "CANC01", 4, 1024 * 1024, false, DateTime.UtcNow);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Task.Run(() => FastRecycleBin.TryRecycleCore(
+                plan, cancellationToken: cts.Token)));
+
+        Assert.True(File.Exists(source));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(bin));
+    }
 }

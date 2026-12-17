@@ -116,9 +116,16 @@ public sealed class BrowserTabNavigationTests
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(
                     () => FolderSizeCache.GetOrComputeAsync(root2, cts.Token));
                 Assert.Null(FolderSizeCache.TryGet(root2));
+
+                // 已取消的等待者不能污染共享计算：随后正常请求仍能算出结果。
+                await File.WriteAllBytesAsync(Path.Combine(root2, "c.bin"), new byte[42]);
+                var size2 = await FolderSizeCache.GetOrComputeAsync(root2, CancellationToken.None);
+                Assert.Equal(42, size2);
+                Assert.Equal(42, FolderSizeCache.TryGet(root2));
             }
             finally
             {
+                FolderSizeCache.Invalidate(root2);
                 Directory.Delete(root2, recursive: true);
             }
         }

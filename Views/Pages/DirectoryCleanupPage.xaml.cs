@@ -212,7 +212,7 @@ public partial class DirectoryCleanupPage : UserControl
 
         try
         {
-            ShellFileOperations.DeleteToRecycleBin(
+            await ShellFileOperations.DeleteToRecycleBinAsync(
                 rows.Select(row => row.FullPath).ToList());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException

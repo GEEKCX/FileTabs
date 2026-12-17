@@ -11,18 +11,13 @@ namespace FileTabs;
 
 /// <summary>
 /// 一次快速回收的尝试结果，决定调用方是否还需要回退到 IFileOperation：
-/// - Recycled：已原子搬进回收站并写好 $I，调用方跳过该项；
-/// - NotEligible：任何前置条件不满足或搬移失败，原文件/目录仍在原位；
-/// - RolledBack：已搬进回收站但写 $I 失败，已原子搬回原位；
-/// - Unrecoverable：搬移后写 $I 失败且搬回也失败，调用方不能再对原路径
-///   执行 IFileOperation（那里已经没有文件了）。
+/// - Recycled：已搬进回收站并写好 $I，调用方跳过该项；
+/// - NotEligible：任何前置条件不满足或搬移/写 $I 失败，原文件/目录仍在原位。
 /// </summary>
 internal enum FastRecycleOutcome
 {
     NotEligible,
     Recycled,
-    RolledBack,
-    Unrecoverable,
 }
 
 /// <summary>一次快速回收所需的全部已校验参数；抽成记录便于单测。</summary>
@@ -59,23 +54,39 @@ public static class FastRecycleBin
     private const int RandomSuffixLength = 6;
 
     /// <summary>
-    /// 尝试直接移入回收站。只返回 true 表示“已完整搬入并写好元数据”；
-    /// 其余情况都返回 false，调用方必须继续走 IFileOperation。本方法
-    /// 不会抛异常（包括 OOM/COM/IO），以免删除路径被一个优化选项带崩。
+    /// 在后台线程尝试直接移入回收站：目录大小统计、回收站配额检查和现有
+    /// $I 扫描都是递归 I/O，不能放在 UI 线程上跑。取消时抛出
+    /// <see cref="OperationCanceledException"/>，此时不会动任何文件。
     /// </summary>
-    public static bool TryRecycle(string path)
+    public static Task<bool> TryRecycleAsync(
+        string path, CancellationToken cancellationToken = default)
+        => Task.Run(() => TryRecycle(path, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// 尝试直接移入回收站。只返回 true 表示“已完整搬入并写好元数据”；
+    /// 其余情况都返回 false，调用方必须继续走 IFileOperation。除取消外
+    /// 本方法不会抛异常（包括 OOM/COM/IO），以免删除路径被一个优化选项带崩。
+    /// </summary>
+    public static bool TryRecycle(string path, CancellationToken cancellationToken = default)
     {
         try
         {
-            if (!TryBuildPlan(path, out var plan)) return false;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryBuildPlan(path, cancellationToken, out var plan)) return false;
             var outcome = TryRecycleCore(
-                plan, notify: () => NotifyShell(plan.SourcePath, plan.RecycleRoot));
+                plan,
+                notify: () => NotifyShell(plan.SourcePath, plan.RecycleRoot),
+                cancellationToken: cancellationToken);
             if (outcome == FastRecycleOutcome.Recycled)
             {
                 ShellFileOperations.InvalidateReadCaches();
                 return true;
             }
             return false;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception)
         {
@@ -87,10 +98,12 @@ public static class FastRecycleBin
     /// 严格校验并生成计划：必须是本地固定 NTFS 卷、非重解析点、用户 SID
     /// 回收站目录已存在、BitBucket 未禁用且未超配额、现有 $I 全是 Version 2。
     /// </summary>
-    private static bool TryBuildPlan(string path, out FastRecyclePlan plan)
+    private static bool TryBuildPlan(
+        string path, CancellationToken cancellationToken, out FastRecyclePlan plan)
     {
         plan = null!;
         if (string.IsNullOrWhiteSpace(path)) return false;
+        cancellationToken.ThrowIfCancellationRequested();
 
         string fullPath;
         try
@@ -154,12 +167,14 @@ public static class FastRecycleBin
         if (!TryGetQuota(drive, root, out var quotaBytes)) return false;
 
         // 现有 $I 必须是 Version 2，否则本版不理解旧格式元数据，回退 shell。
-        if (!ExistingMetadataIsVersion2(recycleRoot)) return false;
+        if (!ExistingMetadataIsVersion2(recycleRoot, cancellationToken)) return false;
 
         long itemSize;
         try
         {
-            itemSize = isDirectory ? GetItemSize(fullPath) : new FileInfo(fullPath).Length;
+            itemSize = isDirectory
+                ? GetItemSize(fullPath, cancellationToken)
+                : new FileInfo(fullPath).Length;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or System.Security.SecurityException)
@@ -171,7 +186,7 @@ public static class FastRecycleBin
         long usage;
         try
         {
-            usage = GetRecycleBinUsage(recycleRoot);
+            usage = GetRecycleBinUsage(recycleRoot, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or System.Security.SecurityException)
@@ -180,6 +195,7 @@ public static class FastRecycleBin
         }
         if (usage < 0 || usage > quotaBytes || itemSize > quotaBytes - usage) return false;
 
+        cancellationToken.ThrowIfCancellationRequested();
         var suffix = NewSuffix(recycleRoot);
         if (suffix is null) return false;
 
@@ -255,7 +271,8 @@ public static class FastRecycleBin
     }
 
     /// <summary>现有 $I 文件头 8 字节必须都是 Version 2；读不到也视为不确定。</summary>
-    internal static bool ExistingMetadataIsVersion2(string recycleRoot)
+    internal static bool ExistingMetadataIsVersion2(
+        string recycleRoot, CancellationToken cancellationToken = default)
     {
         var checkedCount = 0;
         try
@@ -263,7 +280,8 @@ public static class FastRecycleBin
             foreach (var file in Directory.EnumerateFiles(
                 recycleRoot, "$I*", SearchOption.TopDirectoryOnly))
             {
-                if (++checkedCount > MaxMetadataFilesToCheck) return false;
+                if ((++checkedCount & 0xFF) == 0) cancellationToken.ThrowIfCancellationRequested();
+                if (checkedCount > MaxMetadataFilesToCheck) return false;
                 if (!IsVersion2Header(file)) return false;
             }
             return true;
@@ -316,16 +334,18 @@ public static class FastRecycleBin
     }
 
     /// <summary>
-    /// 核心搬移/写元数据/回滚逻辑，独立于卷/SID/策略检查，便于单测用临时
-    /// 目录模拟目录移动、写失败回滚和配额拒绝。测试传入的 recycleRoot
-    /// 必须永远是临时目录。
+    /// 核心搬移/写元数据逻辑，独立于卷/SID/策略检查，便于单测用临时目录
+    /// 模拟目录移动、写失败回退和配额拒绝。测试传入的 recycleRoot 必须
+    /// 永远是临时目录。取消只在任何文件被改动之前生效。
     /// </summary>
     internal static FastRecycleOutcome TryRecycleCore(
         FastRecyclePlan plan,
         Action<string, byte[]>? writeMetadata = null,
         Action? notify = null,
-        Func<string, string, bool>? move = null)
+        Func<string, string, bool>? move = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var moveItem = move ?? Move;
         if (!Directory.Exists(plan.RecycleRoot)) return FastRecycleOutcome.NotEligible;
         if (!Directory.Exists(plan.SourcePath) && !File.Exists(plan.SourcePath))
@@ -333,7 +353,7 @@ public static class FastRecycleBin
             return FastRecycleOutcome.NotEligible;
         }
         if (plan.QuotaBytes <= 0 || plan.ItemSize < 0) return FastRecycleOutcome.NotEligible;
-        if (!ExistingMetadataIsVersion2(plan.RecycleRoot))
+        if (!ExistingMetadataIsVersion2(plan.RecycleRoot, cancellationToken))
         {
             return FastRecycleOutcome.NotEligible;
         }
@@ -341,7 +361,7 @@ public static class FastRecycleBin
         long usage;
         try
         {
-            usage = GetRecycleBinUsage(plan.RecycleRoot);
+            usage = GetRecycleBinUsage(plan.RecycleRoot, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or System.Security.SecurityException)
@@ -352,6 +372,8 @@ public static class FastRecycleBin
         {
             return FastRecycleOutcome.NotEligible;
         }
+        // 校验阶段可能跑很久（配额统计），落盘前再确认一次没有取消。
+        cancellationToken.ThrowIfCancellationRequested();
 
         var rPath = Path.Combine(plan.RecycleRoot, "$R" + plan.Suffix);
         var iPath = Path.Combine(plan.RecycleRoot, "$I" + plan.Suffix);
@@ -406,7 +428,8 @@ public static class FastRecycleBin
     }
 
     /// <summary>只统计本地条目；联接/符号链接不计入也不递归。</summary>
-    private static long GetRecycleBinUsage(string recycleRoot)
+    private static long GetRecycleBinUsage(
+        string recycleRoot, CancellationToken cancellationToken = default)
     {
         var options = new EnumerationOptions
         {
@@ -424,15 +447,17 @@ public static class FastRecycleBin
                 => (entry.Attributes & FileAttributes.ReparsePoint) == 0,
         };
         long total = 0;
+        var seen = 0;
         foreach (var length in enumerable)
         {
+            if ((++seen & 0x3FF) == 0) cancellationToken.ThrowIfCancellationRequested();
             total += length;
         }
         return total;
     }
 
-    private static long GetItemSize(string path)
-        => GetRecycleBinUsage(path);
+    private static long GetItemSize(string path, CancellationToken cancellationToken = default)
+        => GetRecycleBinUsage(path, cancellationToken);
 
     private static bool PathExists(string path)
         => File.Exists(path) || Directory.Exists(path);

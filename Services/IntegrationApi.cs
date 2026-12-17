@@ -340,7 +340,8 @@ internal static class IntegrationApiCli
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .ToList();
         var recent = AppStorage.LoadRecentLocations()
-            .Where(location => !string.IsNullOrWhiteSpace(location.Path))
+            .Where(location => location is not null
+                && !string.IsNullOrWhiteSpace(location.Path))
             .OrderByDescending(location => location.VisitedAt)
             .Select(location => location.Path)
             .Take(20)
