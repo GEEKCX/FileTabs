@@ -253,44 +253,12 @@ internal sealed class SessionCoordinator
 
     internal void SaveWorkspace_Click(object sender, RoutedEventArgs e)
     {
-        var popup = new Window
+        var dialog = new InputDialog("保存工作区", "工作区名称", "请输入工作区名称。")
         {
-            Title = "保存工作区",
             Owner = _window,
-            Width = 320,
-            Height = 150,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false,
-            ResizeMode = ResizeMode.NoResize,
         };
-        var input = new System.Windows.Controls.TextBox
-        {
-            Margin = new Thickness(12),
-            VerticalContentAlignment = VerticalAlignment.Center,
-        };
-        var ok = new Button { Content = "保存", Width = 72, Height = 28, IsDefault = true };
-        var cancel = new Button { Content = "取消", Width = 72, Height = 28, IsCancel = true, Margin = new Thickness(6, 0, 0, 0) };
-        ok.Click += (_, _) =>
-        {
-            if (string.IsNullOrWhiteSpace(input.Text))
-            {
-                MessageBox.Show(popup, "请输入工作区名称。", "FileTabs",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-            popup.DialogResult = true;
-        };
-        var buttons = new StackPanel
-        {
-            Orientation = System.Windows.Controls.Orientation.Horizontal,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
-            Children = { ok, cancel },
-        };
-        popup.Content = new StackPanel { Children = { input, buttons } };
-        input.Focus();
-
-        if (popup.ShowDialog() != true) return;
-        var name = input.Text.Trim();
+        if (dialog.ShowDialog() != true) return;
+        var name = dialog.ResponseText.Trim();
 
         var session = BuildSessionData();
         if (session.Tabs.Count == 0)

@@ -142,6 +142,38 @@
             <Setter Property="BorderThickness" Value="0,2,0,0"/>
             <Setter Property="BorderBrush" Value="{DynamicResource DividerStrokeColorDefaultBrush}"/>
         </Style>
+
+        <!-- 收藏夹菜单（文件列表空白处双击弹出）：白色圆角卡片，行内图标+文字+›。 -->
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+        <DropShadowEffect x:Key="FavoritesMenuShadow" BlurRadius="18" ShadowDepth="4"
+                          Direction="270" Opacity="0.22" Color="#000000"/>
+        <Style x:Key="FavoritesMenuRowStyle" TargetType="Button">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.FavoritesMenuTextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bg" Background="Transparent" CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.FavoritesMenuHoverBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <DockPanel>
@@ -156,6 +188,108 @@
                     <Button Content="取消" Width="48" Margin="4,0,0,0" Click="RenameCancel_Click"/>
                 </StackPanel>
             </Border>
+        </Popup>
+
+        <!-- 收藏夹菜单：文件列表空白处双击后在鼠标位置弹出。卡片四周留出
+             阴影空间（Margin），StaysOpen=False 让点击外部自动收起。
+             二级菜单放在同一个 Popup 里：两个独立 Popup 会互相抢占鼠标
+             捕获，悬浮切换子菜单就收不到 MouseEnter 了。 -->
+        <Popup x:Name="FavoritesMenuPopup" Placement="Mouse" StaysOpen="False"
+               AllowsTransparency="True" PopupAnimation="Fade" Closed="FavoritesMenuPopup_Closed">
+            <StackPanel Orientation="Horizontal" Margin="10">
+                <Border x:Name="FavoritesMenuCard" Focusable="True" FocusVisualStyle="{x:Null}"
+                        Padding="4" MinWidth="210" CornerRadius="10"
+                        Background="{DynamicResource FileTabs.FavoritesMenuSurfaceBrush}"
+                        BorderBrush="{DynamicResource FileTabs.FavoritesMenuBorderBrush}"
+                        BorderThickness="1"
+                        Effect="{StaticResource FavoritesMenuShadow}"
+                        PreviewKeyDown="FavoritesMenu_PreviewKeyDown">
+                    <StackPanel>
+                        <Grid Height="30" Margin="6,2,4,4">
+                            <TextBlock Text="收藏夹" FontSize="12" FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"/>
+                            <local:LucideIcon Kind="Star" Width="14" Height="14"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"
+                                              Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"/>
+                        </Grid>
+                        <ItemsControl x:Name="FavoritesMenuItems">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type local:FavoriteMenuEntry}">
+                                    <Grid>
+                                        <Border x:Name="SeparatorRow" Height="1" Margin="10,4"
+                                                Visibility="Collapsed"
+                                                Background="{DynamicResource FileTabs.FavoritesMenuSeparatorBrush}"/>
+                                        <Button x:Name="RowButton" Style="{StaticResource FavoritesMenuRowStyle}"
+                                                Click="FavoritesMenuItem_Click"
+                                                MouseEnter="FavoritesMenuRow_MouseEnter">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="18"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="12"/>
+                                                </Grid.ColumnDefinitions>
+                                                <local:LucideIcon Grid.Column="0" Kind="{Binding Icon}"
+                                                                  Width="14" Height="14" VerticalAlignment="Center"
+                                                                  Foreground="{DynamicResource FileTabs.FavoritesMenuIconBrush}"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="8,0,0,0"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource FileTabs.FavoritesMenuTextBrush}"/>
+                                                <local:LucideIcon Grid.Column="2" Kind="ChevronRight"
+                                                                  Width="12" Height="12" VerticalAlignment="Center"
+                                                                  Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"
+                                                                  Visibility="{Binding HasSubmenu, Converter={StaticResource BoolToVisibility}}"/>
+                                            </Grid>
+                                        </Button>
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsSeparator}" Value="True">
+                                            <Setter TargetName="RowButton" Property="Visibility" Value="Collapsed"/>
+                                            <Setter TargetName="SeparatorRow" Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+                <Border x:Name="FavoritesSubmenuCard" Visibility="Collapsed"
+                        Margin="8,0,0,0" Padding="4" MinWidth="180" CornerRadius="10"
+                        VerticalAlignment="Top"
+                        Background="{DynamicResource FileTabs.FavoritesMenuSurfaceBrush}"
+                        BorderBrush="{DynamicResource FileTabs.FavoritesMenuBorderBrush}"
+                        BorderThickness="1"
+                        Effect="{StaticResource FavoritesMenuShadow}">
+                    <ItemsControl x:Name="FavoritesSubmenuItems">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Border x:Name="SubmenuSeparatorRow" Height="1" Margin="10,4"
+                                            Visibility="Collapsed"
+                                            Background="{DynamicResource FileTabs.FavoritesMenuSeparatorBrush}"/>
+                                    <Button x:Name="SubmenuRowButton"
+                                            Style="{StaticResource FavoritesMenuRowStyle}"
+                                            Padding="10,0"
+                                            Click="FavoritesSubmenuItem_Click">
+                                        <TextBlock Text="{Binding Title}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource FileTabs.FavoritesMenuTextBrush}"/>
+                                    </Button>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsSeparator}" Value="True">
+                                        <Setter TargetName="SubmenuRowButton" Property="Visibility" Value="Collapsed"/>
+                                        <Setter TargetName="SubmenuSeparatorRow" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsEnabled}" Value="False">
+                                        <Setter TargetName="SubmenuRowButton" Property="IsEnabled" Value="False"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </StackPanel>
         </Popup>
 
         <!-- Menu popup: zero-size, so it must not be the DockPanel's last child
@@ -496,13 +630,6 @@
                             Click="PropertiesButton_Click" ToolTip="属性"
                             AutomationProperties.Name="属性">
                         <local:LucideIcon Kind="Info" Width="14" Height="14"/>
-                    </Button>
-                    <!-- 当前目录实时过滤（Ctrl+Shift+F）：不依赖 Everything。 -->
-                    <Button x:Name="FilterDirectoryButton" Style="{StaticResource FileTabs.CommandButton}"
-                            Click="FilterDirectoryButton_Click" ToolTip="过滤当前目录 (Ctrl+Shift+F)"
-                            AutomationProperties.Name="过滤当前目录 (Ctrl+Shift+F)">
-                        <!-- LucideIcon 没有漏斗图标种类，这里沿用搜索框的 SymbolIcon 做法。 -->
-                        <ui:SymbolIcon Symbol="Filter20" FontSize="14"/>
                     </Button>
                     </StackPanel>
                     <StackPanel x:Name="RightCommandPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1028,118 +1155,6 @@
                            Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
             </Grid>
         </Border>
-
-        <!-- 当前目录实时过滤（Ctrl+Shift+F / 工具栏过滤按钮）：紧凑浮条。
-             它必须是独立的一行而不是盖在文件列表上——WindowsFormsHost 的
-             airspace 永远压在 WPF 元素之上；匹配结果放在下面的 Popup
-             （独立 HWND）里，同样是为了能浮在原生视图上。 -->
-        <Border x:Name="DirectoryFilterBar" DockPanel.Dock="Top" Height="36" Padding="8,0"
-                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                BorderBrush="{DynamicResource FileTabs.DividerBrush}"
-                BorderThickness="0,0,0,1"
-                Visibility="Collapsed">
-            <Grid>
-                <!-- PRD 7.5：清单枚举超过 150ms 才显示微型进度条。 -->
-                <ProgressBar x:Name="DirectoryFilterProgressBar" Height="2"
-                                VerticalAlignment="Bottom" IsIndeterminate="True"
-                                Visibility="Collapsed"/>
-                <DockPanel>
-                <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Filter20" FontSize="14"
-                               VerticalAlignment="Center" Margin="0,0,6,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                <TextBlock DockPanel.Dock="Left" Text="过滤当前目录：" VerticalAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                <Button x:Name="DirectoryFilterCloseButton" DockPanel.Dock="Right"
-                        Width="26" Height="26" Padding="0" Margin="8,0,0,0"
-                        Style="{StaticResource FileTabs.IconButtonBase}"
-                        Click="DirectoryFilterClose_Click" ToolTip="关闭过滤 (Esc)"
-                        AutomationProperties.Name="关闭过滤">
-                    <local:LucideIcon Kind="X" Width="11" Height="11"/>
-                </Button>
-                <TextBlock x:Name="DirectoryFilterCountText" DockPanel.Dock="Right"
-                           VerticalAlignment="Center" Margin="10,0,0,0"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           AutomationProperties.AutomationId="DirectoryFilterCount"/>
-                <Button x:Name="DirectoryFilterRecursiveButton" DockPanel.Dock="Right"
-                        Height="24" Padding="8,0" Margin="10,0,0,0" FontSize="12"
-                        Content="在子目录中递归搜索"
-                        Click="DirectoryFilterRecursive_Click"
-                        ToolTip="在当前目录及子目录中本地递归搜索（上限 2,000 项 / 5 秒）"/>
-                <ToggleButton x:Name="DirectoryFilterFoldersOnly" DockPanel.Dock="Right"
-                              Content="仅文件夹" Margin="10,0,0,0"
-                              Style="{StaticResource SearchFilterChip}"
-                              Checked="DirectoryFilterFoldersOnly_Changed"
-                              Unchecked="DirectoryFilterFoldersOnly_Changed"/>
-                <ui:TextBox x:Name="DirectoryFilterBox" Width="360" MaxWidth="480"
-                            Height="26" VerticalAlignment="Center"
-                            PlaceholderText="输入关键词过滤当前目录"
-                            ToolTip="输入关键词实时过滤；↑↓ 选择结果，Enter 定位，Esc 退出过滤"
-                            ClearButtonEnabled="True"
-                            VerticalContentAlignment="Center"
-                            SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
-                            SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
-                            SelectionOpacity="1"
-                            TextChanged="DirectoryFilterBox_TextChanged"
-                            PreviewKeyDown="DirectoryFilterBox_PreviewKeyDown"
-                            KeyDown="DirectoryFilterBox_KeyDown"
-                            GotKeyboardFocus="DirectoryFilterBox_GotKeyboardFocus"
-                            LostKeyboardFocus="DirectoryFilterBox_LostKeyboardFocus"/>
-                </DockPanel>
-            </Grid>
-        </Border>
-
-        <!-- 匹配结果：键盘可达的轻量列表。双击打开，Enter / 菜单在原生列表里定位并选中。 -->
-        <Popup x:Name="DirectoryFilterPopup" PlacementTarget="{Binding ElementName=DirectoryFilterBar}"
-               Placement="Bottom" HorizontalOffset="8" StaysOpen="True" AllowsTransparency="True">
-            <Border Width="520"
-                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                    BorderBrush="{DynamicResource FileTabs.DividerBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="4">
-                <Grid>
-                    <ListBox x:Name="DirectoryFilterResults" BorderThickness="0" Background="Transparent"
-                             MaxHeight="340"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             VirtualizingPanel.IsVirtualizing="True"
-                             VirtualizingPanel.VirtualizationMode="Recycling"
-                             PreviewMouseLeftButtonUp="DirectoryFilterResults_PreviewMouseLeftButtonUp"
-                             PreviewKeyDown="DirectoryFilterResults_PreviewKeyDown"
-                             GotKeyboardFocus="DirectoryFilterResults_GotKeyboardFocus"
-                             LostKeyboardFocus="DirectoryFilterResults_LostKeyboardFocus">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <DockPanel Margin="6,3" ToolTip="{Binding FullName}">
-                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Detail}"
-                                               FontSize="{x:Static SystemFonts.MessageFontSize}"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                               Margin="12,0,0,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding Name}"
-                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                               TextTrimming="CharacterEllipsis"/>
-                                </DockPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                        <ListBox.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="在当前列表定位并选中" Click="DirectoryFilterLocate_Click"/>
-                                <MenuItem Header="打开" Click="DirectoryFilterOpen_Click"/>
-                                <MenuItem Header="复制完整路径" Click="DirectoryFilterCopyPath_Click"/>
-                            </ContextMenu>
-                        </ListBox.ContextMenu>
-                    </ListBox>
-                    <!-- 无匹配空状态（PRD 7.3）：两个轻按钮。 -->
-                    <StackPanel x:Name="DirectoryFilterEmptyPanel" Margin="12,10" Visibility="Collapsed">
-                        <TextBlock x:Name="DirectoryFilterEmptyHint" TextWrapping="Wrap"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                            <Button Content="清除过滤" Height="26" Padding="10,0"
-                                    Click="DirectoryFilterClear_Click"/>
-                            <Button Content="在子目录中本地递归搜索" Height="26" Padding="10,0" Margin="8,0,0,0"
-                                    Click="DirectoryFilterRecursive_Click"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Grid>
-            </Border>
-        </Popup>
 
         <!-- Body: shell view on the left, Everything results panel on the right. -->
         <Grid x:Name="BodyGrid">

@@ -32,6 +32,16 @@
         <SolidColorBrush x:Key="FileTabs.ScrollThumbBrush" Color="#A9B8C8"/>
         <SolidColorBrush x:Key="FileTabs.SettingsCardBrush" Color="#F7F9FB"/>
         <SolidColorBrush x:Key="FileTabs.SettingsCardBorderBrush" Color="#E3E9EF"/>
+        <!-- 设置页左导航底色：比内容区略深，深浅主题由 ThemeManager 覆盖。 -->
+        <SolidColorBrush x:Key="FileTabs.SettingsNavBrush" Color="#ECF1F6"/>
+        <!-- 收藏夹菜单（文件列表空白处双击弹出）的卡片配色，深浅主题由 ThemeManager 覆盖。 -->
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuSurfaceBrush" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuBorderBrush" Color="#DCE3EB"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuHoverBrush" Color="#F2F6FA"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuSeparatorBrush" Color="#E6ECF2"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuTextBrush" Color="#1F2329"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuMutedBrush" Color="#7A8490"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuIconBrush" Color="#4B5663"/>
 
         <!-- 局部资源字典无法 StaticResource 引用更早的 Fluent.IconButton，
              所以这里重新声明同一套幽灵按钮外观，仅在悬停时出现底色。 -->

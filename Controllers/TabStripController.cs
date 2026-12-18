@@ -199,7 +199,6 @@ internal sealed class TabStripController
             StartupTiming.Mark($"navigation-complete {tab.CurrentPath}");
             StartupTiming.Flush();
             _window.SessionCoordinator.MarkSessionDirty();
-            _window.DirectoryFilterController.OnFocusedFolderChanged();
         };
         tab.ViewModeChanged += (mode, size) => _window.RememberFolderView(tab, mode, size);
         tab.NavigationStateChanged += (_, _) =>
@@ -219,6 +218,8 @@ internal sealed class TabStripController
         // 主窗格的 shell 视图拿到键盘焦点（WM_SETFOCUS）时清掉副窗格焦点
         // 标记；双栏下焦点来回移动靠这条路径保持 FocusedTab 正确。
         tab.ShellFocusEntered += (_, _) => _window.DualPaneController.OnPrimaryShellFocusEntered();
+        // 文件列表空白处双击：按触发窗格（本标签）弹收藏夹菜单。
+        tab.BlankAreaDoubleClicked += (_, _) => _window.FavoritesMenuController.ShowFor(tab);
         _tabs.Add(tab);
         return tab;
     }
@@ -438,8 +439,6 @@ internal sealed class TabStripController
         }
         _active = tab;
         tab.LastActivatedUtc = DateTime.UtcNow;
-        // 切标签等于换了焦点目录：过滤条自动退出（PRD 3.2 退出条件）。
-        _window.DirectoryFilterController.OnFocusedFolderChanged();
         // 双栏开关只搬当时激活那个标签的宿主；切到另一个标签时它的宿主
         // 可能还留在另一个（此刻折叠的）容器里，直接显示会得到一块空白。
         // 按当前模式归位，Contains 判断保证重复调用幂等。

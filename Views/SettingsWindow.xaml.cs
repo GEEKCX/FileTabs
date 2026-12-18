@@ -48,6 +48,7 @@ public partial class SettingsWindow : Window
         CloseToTrayCheckBox.IsChecked = AppSettings.Current.CloseToTray;
         ShowPreviewPaneCheckBox.IsChecked = AppSettings.Current.ShowPreviewPane;
         HideBookmarkBarInDualPaneCheckBox.IsChecked = AppSettings.Current.HideBookmarkBarInDualPane;
+        FavoritesMenuCheckBox.IsChecked = AppSettings.Current.EnableFavoritesMenu;
         ShowNativeCommandBarCheckBox.IsChecked = AppSettings.Current.ShowNativeCommandBar;
         SearchSortByNameCheckBox.IsChecked = AppSettings.Current.SearchSortByName;
         FastRecycleEnabledCheckBox.IsChecked = AppSettings.Current.FastRecycleEnabled;
@@ -70,6 +71,13 @@ public partial class SettingsWindow : Window
         DataDirectoryText.Text = AppStorage.DataDirectory;
         LoadUpdateSection();
     }
+
+    /// <summary>
+    /// 左导航切换分类：各面板的显示由 XAML 绑定 RadioButton.IsChecked 控制，
+    /// 这里只负责把共享的 ScrollViewer 滚回顶部（分类内容各自一屏）。
+    /// </summary>
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+        => ContentScroll?.ScrollToTop();
 
     private void FitToWorkArea()
     {
@@ -574,6 +582,7 @@ public partial class SettingsWindow : Window
         AppSettings.Current.ShowPreviewPane = ShowPreviewPaneCheckBox.IsChecked == true;
         AppSettings.Current.HideBookmarkBarInDualPane =
             HideBookmarkBarInDualPaneCheckBox.IsChecked == true;
+        AppSettings.Current.EnableFavoritesMenu = FavoritesMenuCheckBox.IsChecked == true;
         AppSettings.Current.ShowNativeCommandBar = ShowNativeCommandBarCheckBox.IsChecked == true;
         AppSettings.Current.SearchSortByName = SearchSortByNameCheckBox.IsChecked == true;
         AppSettings.Current.CaptureExplorer = CaptureExplorerCheckBox.IsChecked == true;

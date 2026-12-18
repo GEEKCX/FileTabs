@@ -833,18 +833,7 @@ internal sealed class FileCommandCoordinator
     {
         var path = FocusedTab?.CurrentPath;
         if (string.IsNullOrWhiteSpace(path)) return;
-
-        // UNC/网络路径上 Directory.Exists 会阻塞 UI 线程直到 SMB 超时；
-        // 标签的 CurrentPath 本身就是目录位置，直接信任它，本地路径才做探测。
-        string? directory;
-        if (path.StartsWith(@"\\", StringComparison.Ordinal))
-        {
-            directory = path;
-        }
-        else
-        {
-            directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
-        }
+        var directory = ResolveTerminalDirectory(path);
         if (string.IsNullOrWhiteSpace(directory)) return;
 
         var terminal = Enum.TryParse<TerminalKind>(AppSettings.Current.Terminal, out var parsed)
@@ -869,6 +858,26 @@ internal sealed class FileCommandCoordinator
                 break;
         }
         FocusFocusedShellView();
+    }
+
+    // UNC/网络路径上 Directory.Exists 会阻塞 UI 线程直到 SMB 超时；
+    // 标签的 CurrentPath 本身就是目录位置，直接信任它，本地路径才做探测。
+    private static string? ResolveTerminalDirectory(string path)
+    {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return path;
+        return Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+    }
+
+    /// <summary>
+    /// 在指定目录启动 PowerShell（收藏夹菜单「PowerShell」项）。与工具栏
+    /// 「打开终端」不同，这里固定用 PowerShell，不受设置里的终端类型影响。
+    /// </summary>
+    internal void OpenPowerShellAt(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        var directory = ResolveTerminalDirectory(path);
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        StartProcess("powershell.exe", "-NoExit", directory);
     }
 
     private static bool TryStartWarp(string directory)

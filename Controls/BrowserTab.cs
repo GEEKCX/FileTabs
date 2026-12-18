@@ -78,6 +78,14 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public event EventHandler? ShellFocusEntered;
 
     /// <summary>
+    /// 文件列表空白处被双击（不在文件项、列头、分组标题或滚动条上）时触发。
+    /// 在 UI 线程、双击消息序列处理完之后异步上报；参数不带鼠标坐标，弹窗
+    /// 直接按当前鼠标位置定位（Popup Placement="Mouse"）。消息本身不吞，
+    /// 文件项上的双击仍走 Explorer 原生打开。
+    /// </summary>
+    public event EventHandler? BlankAreaDoubleClicked;
+
+    /// <summary>
     /// 该标签第一次真正拿到非零视图项时触发一次。NavigationComplete 只代表
     /// 地址切换完成，此时 DirectUI 列表还没填充；用它收起等待提示会让用户
     /// 只剩系统那句"正在处理…"。这里以 ItemsChanged 且项数 &gt; 0 为准。
@@ -1260,6 +1268,15 @@ public sealed class BrowserTab : INotifyPropertyChanged
     };
 
     private const uint WmNcDestroy = 0x0082;
+    private const uint WmLeftButtonDown = 0x0201;
+    private const uint WmLeftButtonUp = 0x0202;
+    private const uint WmLeftButtonDblClk = 0x0203;
+    private const uint WmRightButtonDown = 0x0204;
+    private const uint WmMiddleButtonDown = 0x0207;
+    private const int SmCxDoubleClk = 36;
+    private const int SmCyDoubleClk = 37;
+    // 按下与抬起的位移超过这个像素数就当作拖拽（框选），不算一次点击。
+    private const int ClickSlop = 4;
     private const uint WmMouseWheel = 0x020A;
     private const uint WmSysKeyDown = 0x0104;
     private const uint WmKeyDown = 0x0100;
@@ -1294,6 +1311,19 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private static readonly Dictionary<IntPtr, BrowserTab> ShellSubclassOwners = new();
     private readonly HashSet<IntPtr> _shellSubclassed = new();
 
+    // 真实双击检测状态。DirectUIHWND 的窗口类没置 CS_DBLCLKS，系统不会
+    // 生成 WM_LBUTTONDBLCLK，只能在 DOWN/UP 里自己配对：记录上一次完整
+    // 点击的位置与时刻，下一次按下落在系统双击阈值内就算第二击。
+    private uint _lastClickTicks;
+    private IntPtr _lastClickHwnd;
+    private int _lastClickX;
+    private int _lastClickY;
+    private IntPtr _pressedHwnd;
+    private int _pressedX;
+    private int _pressedY;
+    private bool _pressedOnList;
+    private bool _secondPress;
+
     private void InstallShellSubclassTree()
     {
         if (Browser is not { IsHandleCreated: true } browser) return;
@@ -1310,6 +1340,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (hwnd == IntPtr.Zero || !_shellSubclassed.Add(hwnd)) return;
         ShellSubclassOwners[hwnd] = this;
         SetWindowSubclass(hwnd, ShellSubclassProcRef, UIntPtr.Zero, IntPtr.Zero);
+        FavoritesMenuController.Diag($"install subclass hwnd=0x{hwnd.ToString("X")} class={GetClassNameOf(hwnd)}");
     }
 
     // ---------- shell 宿主窗口的 1px 边框 ----------
@@ -1436,11 +1467,29 @@ public sealed class BrowserTab : INotifyPropertyChanged
             return DefSubclassProc(hwnd, msg, wParam, lParam);
         }
 
+        // 文件列表空白处双击：DirectUIHWND 的窗口类没有 CS_DBLCLKS（实测
+        // style=0x4000），真实鼠标双击送来的仍是 WM_LBUTTONDOWN，收不到
+        // WM_LBUTTONDBLCLK，所以在这里配对两次按下自行判定。判定本身不进
+        // 消息流：MSAA 命中测试和弹 Popup 都投递到 Dispatcher 再做。
+        if (msg is WmLeftButtonDown or WmLeftButtonUp or WmRightButtonDown or WmMiddleButtonDown)
+        {
+            tab.TrackMouseClick(hwnd, msg, lParam);
+        }
+
         // 焦点进入本标签 shell 视图的信号。只发事件不吞消息：
         // DefSubclassProc 必须继续处理，焦点机制本身不能被打断。
         if (msg == WmSetFocus)
         {
             tab.ShellFocusEntered?.Invoke(tab, EventArgs.Empty);
+        }
+
+        // 少数窗口类置了 CS_DBLCLKS 时会直接发 DBLCLK，保留这条路径兜底。
+        if (msg == WmLeftButtonDblClk && IsFileListWindowHandle(hwnd))
+        {
+            var packed = lParam.ToInt64();
+            var clientX = unchecked((short)(packed & 0xFFFF));
+            var clientY = unchecked((short)((packed >> 16) & 0xFFFF));
+            tab.QueueBlankAreaDoubleClick(hwnd, clientX, clientY);
         }
 
         if (msg == WmMouseWheel && (GetKeyState(VkControl) & 0x8000) != 0)
@@ -1520,6 +1569,129 @@ public sealed class BrowserTab : INotifyPropertyChanged
         }
 
         return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    /// <summary>
+    /// DOWN/UP 配对判定双击：只有「按下与抬起几乎在同一点」才算一次点击，
+    /// 避免框选拖拽的抬起被当成点击；第二击的 DOWN 落在系统双击时间与
+    /// 距离阈值内才触发。触发点用第二击按下的位置，也就是用户双击处。
+    /// </summary>
+    private void TrackMouseClick(IntPtr hwnd, uint msg, IntPtr lParam)
+    {
+        var packed = lParam.ToInt64();
+        var x = unchecked((short)(packed & 0xFFFF));
+        var y = unchecked((short)((packed >> 16) & 0xFFFF));
+
+        if (msg != WmLeftButtonDown)
+        {
+            if (msg != WmLeftButtonUp)
+            {
+                // 右键/中键按下打断连击，避免「左-右-左」被当成双击。
+                _secondPress = false;
+                _lastClickTicks = 0;
+                return;
+            }
+
+            var isClick = Math.Abs(x - _pressedX) <= ClickSlop
+                && Math.Abs(y - _pressedY) <= ClickSlop;
+            if (_secondPress && isClick && hwnd == _pressedHwnd && _pressedOnList)
+            {
+                FavoritesMenuController.Diag($"trigger at up hwnd=0x{hwnd.ToString("X")} pt={x},{y}");
+                var hwndAtPress = _pressedHwnd;
+                var pressX = _pressedX;
+                var pressY = _pressedY;
+                _secondPress = false;
+                _lastClickTicks = 0;
+                QueueBlankAreaDoubleClick(hwndAtPress, pressX, pressY);
+                return;
+            }
+
+            // 第二击落在别处或拖动过：按普通点击重新计时（拖动则清空）。
+            _lastClickTicks = isClick ? (uint)Environment.TickCount : 0;
+            _lastClickHwnd = _pressedHwnd;
+            _lastClickX = _pressedX;
+            _lastClickY = _pressedY;
+            _secondPress = false;
+            return;
+        }
+
+        _pressedHwnd = hwnd;
+        _pressedX = x;
+        _pressedY = y;
+        _pressedOnList = IsFileListWindowHandle(hwnd);
+        FavoritesMenuController.Diag($"down hwnd=0x{hwnd.ToString("X")} class={GetClassNameOf(hwnd)} list={_pressedOnList} pt={x},{y} lastTicks={_lastClickTicks} lastHwnd=0x{_lastClickHwnd.ToString("X")}");
+        _secondPress = _pressedOnList
+            && _lastClickTicks != 0
+            && hwnd == _lastClickHwnd
+            && FavoriteMenuLogic.IsDoubleClickSecondPress(
+                _lastClickTicks,
+                (uint)Environment.TickCount,
+                GetDoubleClickTime(),
+                _lastClickX,
+                _lastClickY,
+                x,
+                y,
+                GetSystemMetrics(SmCxDoubleClk),
+                GetSystemMetrics(SmCyDoubleClk));
+        if (_secondPress)
+        {
+            FavoritesMenuController.Diag($"second press hwnd=0x{hwnd.ToString("X")} pt={x},{y}");
+            // 触发后立刻清空，避免第三次按下又和这次配成一对。
+            _lastClickTicks = 0;
+        }
+    }
+
+    private void QueueBlankAreaDoubleClick(IntPtr hwnd, int clientX, int clientY)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null)
+        {
+            // Background 优先级：让随后的 WM_LBUTTONUP 先被 shell 处理完，
+            // 再打开会捕获鼠标的 Popup，避免 shell 收不到鼠标抬起。
+            dispatcher.BeginInvoke(DispatcherPriority.Background,
+                new Action(() => HandleBlankAreaDoubleClick(hwnd, clientX, clientY)));
+        }
+        else
+        {
+            HandleBlankAreaDoubleClick(hwnd, clientX, clientY);
+        }
+    }
+
+    private void HandleBlankAreaDoubleClick(IntPtr hwnd, int clientX, int clientY)
+    {
+        FavoritesMenuController.Diag($"HandleBlankAreaDoubleClick hwnd=0x{hwnd.ToString("X")} pt={clientX},{clientY} list={IsFileListWindowHandle(hwnd)} browser={(Browser is null ? "null" : Browser.IsDisposed.ToString())}");
+        if (Browser is not { IsDisposed: false } || !IsFileListWindowHandle(hwnd)) return;
+        if (!ShellPointHitTest.TryIsBlankArea(hwnd, clientX, clientY, out var isBlank) || !isBlank)
+        {
+            FavoritesMenuController.Diag($"hit test not blank (ok={true})");
+            return;
+        }
+        FavoritesMenuController.Diag($"blank hit -> subscribers={BlankAreaDoubleClicked?.GetInvocationList().Length ?? 0}");
+        BlankAreaDoubleClicked?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static string GetClassNameOf(IntPtr hwnd)
+    {
+        Span<char> buffer = stackalloc char[128];
+        var length = GetClassName(hwnd, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+        return length > 0 ? new string(buffer[..length]) : string.Empty;
+    }
+
+    private static bool IsFileListWindowHandle(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        var chain = new List<ShellFocusTarget.Window>(8);
+        var current = hwnd;
+        for (var depth = 0; depth < 32 && current != IntPtr.Zero; depth++)
+        {
+            Span<char> buffer = stackalloc char[64];
+            var length = GetClassName(current, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+            var className = length > 0 ? new string(buffer[..length]) : string.Empty;
+            var parent = GetParent(current);
+            chain.Add(new ShellFocusTarget.Window(current, className, parent));
+            current = parent;
+        }
+        return FavoriteMenuLogic.IsFileListWindow(chain);
     }
 
     private void StepViewByWheel(int direction)
@@ -1630,6 +1802,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     [DllImport("user32.dll")]
     private static extern short GetKeyState(int virtualKey);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

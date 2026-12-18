@@ -17,15 +17,10 @@ public sealed record ApiRequest(
 public sealed record ApiTab(string Path, string Title, bool Active);
 
 /// <summary>
-/// state 里的检索快照（只读）：当前目录过滤条与搜索面板此刻的状态。
-/// 外部脚本靠它在没有 Everything 的环境里验证本地降级链路，不需要读屏。
+/// state 里的搜索快照（只读）：搜索面板此刻的状态。外部脚本靠它在没有
+/// Everything 的环境里验证本地降级链路，不需要读屏。
 /// </summary>
 public sealed record ApiSearchState(
-    bool FilterVisible,
-    string FilterQuery,
-    int FilterMatched,
-    int FilterTotal,
-    double FilterMilliseconds,
     string? SearchBackend,
     string SearchQuery,
     int SearchCount,

@@ -306,10 +306,11 @@ internal sealed class DualPaneController
             SaveSecondPanePath();
             // 反向同理：副窗格导航时主窗格跟随（仍是同一套回环保护）。
             FollowPaneNavigation(tab);
-            _window.DirectoryFilterController.OnFocusedFolderChanged();
         };
         tab.ViewModeChanged += (mode, size) => _window.RememberFolderView(tab, mode, size);
         tab.ShellFocusEntered += (_, _) => OnSecondaryShellFocusEntered();
+        // 副窗格的空白双击同样弹收藏夹菜单，触发窗格就是副窗格自己。
+        tab.BlankAreaDoubleClicked += (_, _) => _window.FavoritesMenuController.ShowFor(tab);
         // Alt/Ctrl + 方向键作用于副窗格自己的历史或焦点窗格，由统一映射分发；
         // 绝不能走 CycleTabBy——副窗格不在标签体系里。
         tab.ShortcutRequested += _window.ShortcutRouter.HandleShellDirectionShortcut;

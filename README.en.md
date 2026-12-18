@@ -50,7 +50,7 @@ Windows 11 Explorer now includes basic tabs, yet still lacks **a browser-style b
 | **Bookmarks bar & dual panes** | Sidebar Quick Access only; no dual panes | Mostly sidebar favorites | **Browser-style top bookmarks bar (files & folders) + synced dual panes** |
 | **Tabs & session restore** | Basic Win11 tabs; lost on close, no pin/reopen | Varies | **Pin, drag-reorder, `Ctrl+Shift+T` reopen & crash-safe session restore** |
 | **Workspaces & keyboard flow** | None | Varies | **Named workspaces + unified omnibox + `Ctrl+Shift+P` palette + rebindable shortcuts** |
-| **Search & filtering** | Slow system search | Varies | **Everything instant index + local fallback search + live folder filter** |
+| **Search & filtering** | Slow system search | Varies | **Everything instant index + local fallback search** |
 | **Install & privileges** | Built-in | Some require UAC | **Per-user no-UAC installer or portable single-file EXE** |
 
 ## Key Features
@@ -63,7 +63,6 @@ Windows 11 Explorer now includes basic tabs, yet still lacks **a browser-style b
 
 ### Unified Omnibox & Dual-Engine Search
 - **One bar, three intents (`Ctrl+L`)**: Type a path (drive paths, UNC, environment variables, or `shell:` namespaces) to navigate; prefix with `>` to filter and run commands; type plain keywords to search immediately.
-- **Live current-folder filter (`Ctrl+Shift+F`)**: Narrow down large directories on the fly without leaving the view.
 - **Everything integration + offline fallback (`Ctrl+F`)**: Uses [Everything](https://www.voidtools.com/) for millisecond full-disk search with a 2-second timeout guard and file-type/scope filters. **When Everything isn't installed, FileTabs automatically falls back to asynchronous local directory search** — no external dependency required.
 
 ### Extensions Switch Center (All Off by Default)
@@ -90,7 +89,7 @@ Open the **Extensions** menu in the top-right toolbar to toggle 6 built-in produ
 | `Ctrl+Left` / `Ctrl+Right` | Switch to previous / next tab |
 | `Alt+Left` / `Alt+Right` | Back / forward in current tab |
 | `Ctrl+L` | Focus unified omnibox (path / `>` command / search) |
-| `Ctrl+F` / `Ctrl+Shift+F` | Global search / filter current directory |
+| `Ctrl+F` | Global search |
 | `Ctrl+Shift+P` | Open command palette |
 | `Ctrl+S` / `Ctrl+O` | Save / switch named workspace |
 | `Ctrl+H` | Navigation history |

@@ -25,17 +25,6 @@ public sealed partial class SourceGuardTests
     }
 
     [Fact]
-    public void DirectoryFilter_IsReachableFromShortcutsAndToolbar()
-    {
-        var router = ReadSource("Controllers", "ShortcutRouter.cs");
-        Assert.Contains("DirectoryFilterController.Open", router);
-
-        var xaml = ReadSource("Views", "MainWindow.xaml");
-        Assert.Contains("DirectoryFilterBar", xaml);
-        Assert.Contains("DirectoryFilterBox", xaml);
-    }
-
-    [Fact]
     public void UpdateService_IsWiredIntoStartupAndSettings()
     {
         // 更新检查必须有两个入口：启动静默检查（24h 节流）与设置页手动检查。
@@ -61,6 +50,41 @@ public sealed partial class SourceGuardTests
         Assert.Contains("latest.json", yaml);
         // 发布产物必须同时包含安装包与便携版。
         Assert.Contains("installer.iss", yaml, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void FavoritesMenu_IsWiredIntoBlankAreaDoubleClick()
+    {
+        // 链路：shell 子类化收 WM_LBUTTONDBLCLK → BrowserTab 空白判定并上报事件
+        // → 主/副窗格都订阅 → FavoritesMenuController 弹 Popup → XAML 卡片存在。
+        var browserTab = ReadSource("Controls", "BrowserTab.cs");
+        Assert.Contains("WmLeftButtonDblClk", browserTab);
+        Assert.Contains("BlankAreaDoubleClicked", browserTab);
+        Assert.Contains("ShellPointHitTest.TryIsBlankArea(", browserTab);
+
+        Assert.Contains("BlankAreaDoubleClicked", ReadSource("Controllers", "TabStripController.cs"));
+        Assert.Contains("BlankAreaDoubleClicked", ReadSource("Controllers", "DualPaneController.cs"));
+
+        var controller = ReadSource("Controllers", "FavoritesMenuController.cs");
+        Assert.Contains("FavoriteMenuLogic.IsBlankHit", ReadSource("Services", "ShellPointHitTest.cs"));
+        Assert.Contains("FavoriteMenuLogic.BuildPrimaryEntries", controller);
+        Assert.Contains("FavoritesMenuPopup", controller);
+        Assert.Contains("OpenPowerShellAt(", controller);
+        Assert.Contains("OpenSettings(", controller);
+        Assert.Contains("OpenCommandPalette(", controller);
+
+        var xaml = ReadSource("Views", "MainWindow.xaml");
+        Assert.Contains("x:Name=\"FavoritesMenuPopup\"", xaml);
+        Assert.Contains("x:Name=\"FavoritesMenuItems\"", xaml);
+        Assert.Contains("x:Name=\"FavoritesMenuCard\"", xaml);
+        var window = ReadSource("Views", "MainWindow.xaml.cs");
+        Assert.Contains("FavoritesMenuController", window);
+        Assert.Contains("FavoritesMenuItem_Click", window);
+
+        // 设置页开关与持久化字段必须接上，否则用户关不掉这个行为。
+        Assert.Contains("FavoritesMenuCheckBox", ReadSource("Views", "SettingsWindow.xaml"));
+        Assert.Contains("EnableFavoritesMenu", ReadSource("Views", "SettingsWindow.xaml.cs"));
+        Assert.Contains("AppSettings.Current.EnableFavoritesMenu", controller);
     }
 
     [Fact]

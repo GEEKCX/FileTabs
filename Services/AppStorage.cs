@@ -168,6 +168,12 @@ public sealed class AppSettings
     public bool HideBookmarkBarInDualPane { get; set; } = true;
 
     /// <summary>
+    /// 文件列表空白处双击弹出收藏夹菜单。默认开启；旧 settings.json 没有
+    /// 这个字段，读入时保留初始化值（开启），不改变既有行为。
+    /// </summary>
+    public bool EnableFavoritesMenu { get; set; } = true;
+
+    /// <summary>
     /// 按文件夹记住的视图模式，最多 500 条（新的在前）。没有记录的文件夹
     /// 交回 shell 自己的文件夹模板，不强行套用上一次的选择。
     /// </summary>

@@ -93,7 +93,6 @@ internal sealed class ShortcutRouter
             ShortcutAction.MoveToOtherPane => Claim(() => _window.FileCommandCoordinator.TransferFocusedSelectionToOtherPane(move: true)),
             ShortcutAction.QuickLook => Claim(() => _window.FileCommandCoordinator.ShowQuickLookForFocusedSelection()),
             ShortcutAction.CommandPalette => Claim(() => ShowCommandPalette()),
-            ShortcutAction.FilterCurrentDirectory => Claim(_window.DirectoryFilterController.Open),
             _ => false,
         };
 
@@ -290,7 +289,7 @@ internal sealed class ShortcutRouter
     /// （ExtensionsRegistry 注册表）、命名工作区、已开标签与最近访问。
     /// 全部是读快照，不访问 ExplorerBrowser.Items。
     /// </summary>
-    private List<CommandPaletteItem> BuildCommandPaletteItems()
+    internal List<CommandPaletteItem> BuildCommandPaletteItems()
     {
         var items = new List<CommandPaletteItem>(16);
 
@@ -311,7 +310,6 @@ internal sealed class ShortcutRouter
             AddCommand("快速预览选中项", ShortcutAction.QuickLook, "quick-look");
         }
         AddCommand("编辑地址栏", ShortcutAction.AddressBar, "address-bar");
-        AddCommand("过滤当前目录", ShortcutAction.FilterCurrentDirectory, "filter-current-directory");
         AddCommand("打开历史记录", ShortcutAction.History, "history");
         AddCommand("保存当前标签组为工作区", ShortcutAction.SaveWorkspace, "save-workspace");
         AddCommand("打开 / 切换工作区", ShortcutAction.OpenWorkspace, "open-workspace");
@@ -424,9 +422,6 @@ internal sealed class ShortcutRouter
                 break;
             case "address-bar":
                 _window.AddressOmniboxController.ShowBreadcrumb(shouldEdit: true);
-                break;
-            case "filter-current-directory":
-                _window.DirectoryFilterController.Open();
                 break;
             case "history":
                 _window.NavigationHistory.ShowHistoryPage();

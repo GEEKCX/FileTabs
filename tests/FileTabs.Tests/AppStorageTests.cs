@@ -278,6 +278,19 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
     // ---------- 双栏视图设置（任务二） ----------
 
     [Fact]
+    public void FavoritesMenuSettingDefaultsOnAndPersists()
+    {
+        ClearDataDirectory();
+
+        // 旧 settings.json 没有该字段时保持默认开启，不改变既有行为。
+        Assert.True(new AppSettings().EnableFavoritesMenu);
+
+        AppStorage.SaveSettings(new AppSettings { EnableFavoritesMenu = false });
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.False(loaded.EnableFavoritesMenu);
+    }
+
+    [Fact]
     public void SecondPaneSettingsDefaultAndRoundTrip()
     {
         ClearDataDirectory();

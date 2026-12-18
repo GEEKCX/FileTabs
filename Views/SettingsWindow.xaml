@@ -3,10 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:local="clr-namespace:FileTabs"
-        Title="FileTabs 设置" Width="560" Height="640"
+        Title="FileTabs 设置" Width="860" Height="620"
         WindowStartupLocation="CenterOwner"
-        MaxHeight="720"
-        MinHeight="340"
+        MinWidth="720" MinHeight="480"
         ResizeMode="CanResize"
         ShowInTaskbar="False"
         Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
@@ -14,6 +13,8 @@
         FontFamily="{x:Static SystemFonts.MessageFontFamily}"
         FontSize="{x:Static SystemFonts.MessageFontSize}">
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
         <!-- 快捷键捕获按钮：按下即开始监听，Esc 取消，Backspace 清空绑定。 -->
         <Style x:Key="ShortcutCaptureButton" TargetType="Button">
             <Setter Property="Height" Value="28"/>
@@ -52,36 +53,66 @@
             </Setter>
         </Style>
 
-        <!-- 设置页也使用和主窗口一致的 4/8px 节奏，避免每个区块靠猜间距。 -->
-        <Style x:Key="SettingsSection" TargetType="Border">
+        <!-- 左导航项：36px 高、6 圆角；选中态为浅填充 + 左侧 3px accent 竖条。 -->
+        <Style x:Key="SettingsNavItem" TargetType="RadioButton">
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="bg" Background="Transparent" CornerRadius="6">
+                            <Grid>
+                                <Border x:Name="accent" Width="3" Height="18"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center"
+                                        CornerRadius="1.5" Visibility="Collapsed"
+                                        Background="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                <ContentPresenter Margin="14,0,10,0" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
+                                <Setter TargetName="accent" Property="Visibility" Value="Visible"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 设置行卡片：卡片间 4px 间距，最小高度 52，左右两栏（文案 / 控件）。 -->
+        <Style x:Key="SettingsRow" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource FileTabs.SettingsCardBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.SettingsCardBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="16"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="Padding" Value="14,10"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="MinHeight" Value="52"/>
         </Style>
 
-        <Style x:Key="SettingsSectionTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="15"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+        <Style x:Key="SettingsRowTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Normal"/>
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
-        </Style>
-
-        <Style x:Key="SettingsFieldLabel" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
         </Style>
 
-        <Style x:Key="SettingsHint" TargetType="TextBlock">
+        <Style x:Key="SettingsRowHint" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Margin" Value="0,4,0,0"/>
-        </Style>
-
-        <Style x:Key="SettingsCheckBox" TargetType="CheckBox">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
         </Style>
 
         <!-- WPF-UI 的 ComboBox 默认模板在 30px 高度下只给内容 12px，
@@ -172,116 +203,292 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <ScrollViewer Grid.Row="0"
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="208"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- 左导航：底色比内容区略深，右侧 1px 分隔线。 -->
+        <Border Grid.Row="0" Grid.Column="0"
+                Background="{DynamicResource FileTabs.SettingsNavBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,1,0">
+            <DockPanel Margin="12,18,12,12">
+                <TextBlock DockPanel.Dock="Top" Text="设置"
+                           FontSize="20" FontWeight="SemiBold" Margin="10,0,0,14"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <StackPanel>
+                    <RadioButton x:Name="NavAppearance" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" IsChecked="True" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="PaintBrush24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="外观" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavStartup" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Power24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="启动" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavTabs" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="TabDesktop24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="标签页与浏览" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavIntegration" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="PlugConnected24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="系统集成" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavShortcuts" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Keyboard24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="快捷键" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavSearch" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Search24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="搜索与文件" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavData" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ArrowSync24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="数据与更新" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavAbout" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Info24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="关于" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 右内容区：每个分类自己一屏，切换时滚回顶部。 -->
+        <ScrollViewer x:Name="ContentScroll" Grid.Row="0" Grid.Column="1"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="20,16,20,20">
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="外观" Style="{StaticResource SettingsSectionTitle}"/>
-                        <Grid Margin="0,12,0,0">
+            <Grid Margin="28,20,28,24">
+                <StackPanel x:Name="PanelAppearance">
+                    <TextBlock Text="外观" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="96"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="主题" Style="{StaticResource SettingsFieldLabel}"/>
-                            <ComboBox x:Name="ThemeCombo" Grid.Column="1"
+                            <TextBlock Text="主题" Style="{StaticResource SettingsRowTitle}"/>
+                            <ComboBox x:Name="ThemeCombo" Grid.Column="1" Width="180"
+                                      Margin="16,0,0,0"
                                       Style="{StaticResource SettingsComboBox}"
                                       SelectedIndex="2">
                                 <ComboBoxItem Content="浅色"/>
                                 <ComboBoxItem Content="深色"/>
                                 <ComboBoxItem Content="跟随系统"/>
                             </ComboBox>
-                            <CheckBox x:Name="ShowPreviewPaneCheckBox" Grid.Row="1" Grid.Column="1"
-                                      Content="显示预览面板" Style="{StaticResource SettingsCheckBox}"
-                                      Margin="0,12,0,0"/>
-                            <CheckBox x:Name="ShowNativeCommandBarCheckBox" Grid.Row="2" Grid.Column="1"
-                                      Content="显示原生命令栏" Style="{StaticResource SettingsCheckBox}"
-                                      Margin="0,8,0,0"/>
-                            <TextBlock Grid.Row="3" Grid.Column="1"
-                                       Text="显示 Windows Explorer 自带的“新建 / 复制 / 排序 / 查看”等命令按钮。"
-                                       Style="{StaticResource SettingsHint}"/>
-                            <CheckBox x:Name="HideBookmarkBarInDualPaneCheckBox"
-                                      Grid.Row="4" Grid.Column="1"
-                                      Content="双栏时暂时隐藏书签栏"
-                                      Style="{StaticResource SettingsCheckBox}"
-                                      Margin="0,12,0,0"/>
-                            <TextBlock Grid.Row="5" Grid.Column="1"
-                                       Text="只在双栏两栏都显示时生效；不改「显示书签栏」的原始设置，退出双栏会自动恢复。"
-                                       Style="{StaticResource SettingsHint}"/>
                         </Grid>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="启动" Style="{StaticResource SettingsSectionTitle}"/>
-                        <CheckBox x:Name="StartWithWindowsCheckBox"
-                                  Content="登录 Windows 时自动启动 FileTabs"
-                                  Style="{StaticResource SettingsCheckBox}"
-                                  Margin="0,12,0,0"/>
-                        <CheckBox x:Name="RestoreLastSessionCheckBox"
-                                  Content="启动时恢复上次打开的标签页"
-                                  Style="{StaticResource SettingsCheckBox}"
-                                  Margin="0,8,0,0"/>
-                        <CheckBox x:Name="CloseToTrayCheckBox"
-                                  Content="关闭主窗口时隐藏到系统托盘"
-                                  Style="{StaticResource SettingsCheckBox}"
-                                  Margin="0,8,0,0"/>
-                        <TextBlock Text="点关闭按钮时保留后台常驻，以继续接管资源管理器窗口；从托盘图标右键「退出 FileTabs」可彻底退出。"
-                                   Style="{StaticResource SettingsHint}"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="新标签页" Style="{StaticResource SettingsSectionTitle}"/>
-                        <Grid Margin="0,12,0,0">
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="96"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="默认路径" Style="{StaticResource SettingsFieldLabel}"/>
-                            <TextBox x:Name="NewTabPathBox" Grid.Column="1"
-                                     Height="30" VerticalContentAlignment="Center"
-                                     ToolTip="可直接输入文件夹路径；以 :: 开头的是 Windows 特殊位置（如“此电脑”）的 shell 标识。"/>
-                            <Button Grid.Column="2" Content="浏览…" Width="68" Height="30"
-                                    Click="Browse_Click" Margin="8,0,0,0"/>
+                            <TextBlock Text="显示预览面板" Style="{StaticResource SettingsRowTitle}"/>
+                            <ui:ToggleSwitch x:Name="ShowPreviewPaneCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
                         </Grid>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="系统集成" Style="{StaticResource SettingsSectionTitle}"/>
-                        <CheckBox x:Name="CaptureExplorerCheckBox"
-                                  Content="接管新打开的文件资源管理器窗口"
-                                  Style="{StaticResource SettingsCheckBox}"
-                                  Margin="0,12,0,0"/>
-                        <TextBlock Text="Win+E / 双击文件夹打开的资源管理器窗口会转为 FileTabs 标签页；按住 Ctrl+Shift 打开可临时绕过。"
-                                   Style="{StaticResource SettingsHint}"/>
-                        <CheckBox x:Name="RedirectFoldersCheckBox"
-                                  Content="双击文件夹 / 驱动器时用 FileTabs 打开"
-                                  Style="{StaticResource SettingsCheckBox}"
-                                  Margin="0,14,0,0"/>
-                        <TextBlock Text="通过当前用户的注册表重定向，无需管理员权限，可随时取消。"
-                                   Style="{StaticResource SettingsHint}"/>
-                        <Grid Margin="0,14,0,0">
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="96"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="打开终端" Style="{StaticResource SettingsFieldLabel}"/>
-                            <ComboBox x:Name="TerminalCombo" Grid.Column="1"
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="显示原生命令栏" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="显示 Windows Explorer 自带的“新建 / 复制 / 排序 / 查看”等命令按钮。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="ShowNativeCommandBarCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="PanelStartup"
+                            Visibility="{Binding IsChecked, ElementName=NavStartup, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="启动" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="登录 Windows 时自动启动 FileTabs"
+                                       Style="{StaticResource SettingsRowTitle}"/>
+                            <ui:ToggleSwitch x:Name="StartWithWindowsCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="启动时恢复上次打开的标签页"
+                                       Style="{StaticResource SettingsRowTitle}"/>
+                            <ui:ToggleSwitch x:Name="RestoreLastSessionCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="关闭主窗口时隐藏到系统托盘"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="点关闭按钮时保留后台常驻，以继续接管资源管理器窗口；从托盘图标右键「退出 FileTabs」可彻底退出。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="CloseToTrayCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="PanelTabs"
+                            Visibility="{Binding IsChecked, ElementName=NavTabs, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="标签页与浏览" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="新标签页默认路径" Style="{StaticResource SettingsRowTitle}"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal"
+                                        VerticalAlignment="Center" Margin="16,0,0,0">
+                                <TextBox x:Name="NewTabPathBox"
+                                         Width="300" Height="30" VerticalContentAlignment="Center"
+                                         ToolTip="可直接输入文件夹路径；以 :: 开头的是 Windows 特殊位置（如“此电脑”）的 shell 标识。"/>
+                                <Button Content="浏览…" Width="68" Height="30"
+                                        Click="Browse_Click" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="双栏时暂时隐藏书签栏"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="只在双栏两栏都显示时生效；不改「显示书签栏」的原始设置，退出双栏会自动恢复。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="HideBookmarkBarInDualPaneCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="在文件列表空白处双击弹出收藏夹菜单"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="在文件列表的空白区域双击弹出「快速访问 / 此电脑 / 历史记录」等入口；文件项、列头和分组标题上的双击保持原生行为。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="FavoritesMenuCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="PanelIntegration"
+                            Visibility="{Binding IsChecked, ElementName=NavIntegration, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="系统集成" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="接管新打开的文件资源管理器窗口"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="Win+E / 双击文件夹打开的资源管理器窗口会转为 FileTabs 标签页；按住 Ctrl+Shift 打开可临时绕过。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="CaptureExplorerCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="双击文件夹 / 驱动器时用 FileTabs 打开"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="通过当前用户的注册表重定向，无需管理员权限，可随时取消。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="RedirectFoldersCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="打开终端" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="Warp / Windows Terminal 不可用时自动回退到命令提示符。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="TerminalCombo" Grid.Column="1" Width="180"
+                                      Margin="16,0,0,0"
                                       Style="{StaticResource SettingsComboBox}"
                                       SelectedIndex="0">
                                 <ComboBoxItem Content="Windows Terminal" Tag="WindowsTerminal"/>
@@ -290,151 +497,199 @@
                                 <ComboBoxItem Content="Warp" Tag="Warp"/>
                             </ComboBox>
                         </Grid>
-                        <TextBlock Text="Warp / Windows Terminal 不可用时自动回退到命令提示符。"
-                                   Style="{StaticResource SettingsHint}"/>
-                    </StackPanel>
-                </Border>
+                    </Border>
+                </StackPanel>
 
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="快捷键" Style="{StaticResource SettingsSectionTitle}"/>
-                        <TextBlock Text="点击按键单元格后直接按下新组合；Esc 取消，Backspace 清除。可选按键：字母 A-Z、F5、左右方向键，需搭配 Ctrl / Alt / Shift。"
-                                   Style="{StaticResource SettingsHint}" Margin="0,6,0,0"/>
-                        <ItemsControl x:Name="ShortcutList" Margin="0,12,0,0"
-                                      AlternationCount="2">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid MinHeight="34">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="160"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{Binding DisplayName}"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                                        <Button Grid.Column="1" Style="{StaticResource ShortcutCaptureButton}"
-                                                Content="{Binding Display}"
-                                                Tag="{Binding Action}"
-                                                PreviewKeyDown="ShortcutCapture_PreviewKeyDown"
-                                                GotFocus="ShortcutCapture_GotFocus"
-                                                LostFocus="ShortcutCapture_LostFocus"
-                                                ToolTip="点击后按下新组合键"/>
-                                        <Button Grid.Column="2" Content="重置" Height="28" Padding="10,0"
-                                                Margin="8,0,0,0" Click="ShortcutReset_Click"
-                                                Tag="{Binding Action}"/>
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock x:Name="ShortcutHintText" Style="{StaticResource SettingsHint}"
-                                   Margin="0,8,0,0" Visibility="Collapsed"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="搜索与拖放" Style="{StaticResource SettingsSectionTitle}"/>
-                        <CheckBox x:Name="SearchSortByNameCheckBox"
-                                  Content="Everything 搜索结果按文件名排序"
-                                  Style="{StaticResource SettingsCheckBox}"
-                                  Margin="0,12,0,0"/>
-                        <TextBlock Text="拖放中转、快速预览等扩展请在工具栏右上角“扩展”中按需开启；开启后对应的工具栏图标、快捷键与菜单项才会出现。"
-                                   Style="{StaticResource SettingsHint}" Margin="0,8,0,0"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="文件操作" Style="{StaticResource SettingsSectionTitle}"/>
-                        <CheckBox x:Name="FastRecycleEnabledCheckBox"
-                                  Content="删除时优先使用快速回收站"
-                                  Style="{StaticResource SettingsCheckBox}"
-                                  Margin="0,12,0,0"/>
-                        <TextBlock Text="仅对本地固定 NTFS 卷生效；云端占位、联接/符号链接、回收站策略禁用或配额不足时自动回退系统删除。"
-                                   Style="{StaticResource SettingsHint}"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="数据与恢复" Style="{StaticResource SettingsSectionTitle}"/>
-                        <TextBlock x:Name="DataDirectoryText"
-                                   Style="{StaticResource SettingsHint}"
-                                   Margin="0,8,0,0"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                            <Button Content="打开数据目录" Height="30" Padding="12,0"
-                                    Click="OpenDataDirectory_Click"/>
-                            <Button Content="恢复最近备份" Height="30" Padding="12,0"
-                                    Margin="8,0,0,0" Click="RestoreBackup_Click"/>
+                <StackPanel x:Name="PanelShortcuts"
+                            Visibility="{Binding IsChecked, ElementName=NavShortcuts, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="快捷键" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <StackPanel>
+                            <TextBlock Text="点击按键单元格后直接按下新组合；Esc 取消，Backspace 清除。可选按键：字母 A-Z、F5、左右方向键，需搭配 Ctrl / Alt / Shift。"
+                                       Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
+                            <ItemsControl x:Name="ShortcutList" Margin="0,10,0,0"
+                                          AlternationCount="2">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid MinHeight="34">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="160"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding DisplayName}"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                            <Button Grid.Column="1" Style="{StaticResource ShortcutCaptureButton}"
+                                                    Content="{Binding Display}"
+                                                    Tag="{Binding Action}"
+                                                    PreviewKeyDown="ShortcutCapture_PreviewKeyDown"
+                                                    GotFocus="ShortcutCapture_GotFocus"
+                                                    LostFocus="ShortcutCapture_LostFocus"
+                                                    ToolTip="点击后按下新组合键"/>
+                                            <Button Grid.Column="2" Content="重置" Height="28" Padding="10,0"
+                                                    Margin="8,0,0,0" Click="ShortcutReset_Click"
+                                                    Tag="{Binding Action}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock x:Name="ShortcutHintText" Style="{StaticResource SettingsRowHint}"
+                                       Margin="0,8,0,0" Visibility="Collapsed"/>
                         </StackPanel>
-                        <TextBlock Text="恢复会用每个文件的上一版（.bak）覆盖当前内容，完成后 FileTabs 会自动重启。"
-                                   Style="{StaticResource SettingsHint}"/>
-                    </StackPanel>
-                </Border>
+                    </Border>
+                </StackPanel>
 
-                <Border Style="{StaticResource SettingsSection}">
-                    <StackPanel>
-                        <TextBlock Text="更新" Style="{StaticResource SettingsSectionTitle}"/>
-                        <TextBlock Text="检查 GitHub Releases 上的新版本；下载后校验 SHA-256，校验通过才会启动安装。"
-                                   Style="{StaticResource SettingsHint}"/>
-                        <TextBlock x:Name="UpdateStatusText" Text="尚未检查更新。"
-                                   TextWrapping="Wrap"
-                                   Style="{StaticResource SettingsHint}"
-                                   Margin="0,8,0,0"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                            <Button x:Name="CheckUpdateButton" Content="检查更新" Height="30" Padding="12,0"
-                                    Click="CheckUpdate_Click"/>
-                            <Button x:Name="InstallUpdateButton" Content="下载并安装" Height="30" Padding="12,0"
-                                    Margin="8,0,0,0" Visibility="Collapsed" Click="InstallUpdate_Click"/>
-                            <Button x:Name="SkipUpdateButton" Content="跳过此版本" Height="30" Padding="12,0"
-                                    Margin="8,0,0,0" Visibility="Collapsed" Click="SkipUpdate_Click"/>
-                        </StackPanel>
-                        <CheckBox x:Name="AutoCheckUpdatesCheckBox" Content="启动后检查更新（每 24 小时一次）"
-                                  Margin="0,12,0,0"
-                                  Checked="AutoCheckUpdates_Changed"
-                                  Unchecked="AutoCheckUpdates_Changed"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource SettingsSection}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Image Width="40" Height="40"
-                               RenderOptions.BitmapScalingMode="HighQuality"
-                               VerticalAlignment="Top" Margin="0,2,14,0">
-                            <Image.Source>
-                                <!-- 直接引用 ICO 时 WPF 会解码 32px 帧再放大，40px
-                                     下明显发虚；PNG 按 80px 解码可覆盖 200% 缩放。 -->
-                                <BitmapImage UriSource="pack://application:,,,/icon/FileTabs-icon-256.png"
-                                             DecodePixelWidth="80"/>
-                            </Image.Source>
-                        </Image>
-                        <StackPanel Grid.Column="1">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="FileTabs"
-                                           Style="{StaticResource SettingsSectionTitle}"/>
-                                <TextBlock x:Name="AboutVersionText"
-                                           VerticalAlignment="Center"
-                                           Margin="8,0,0,0"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                           FontSize="12"/>
+                <StackPanel x:Name="PanelSearch"
+                            Visibility="{Binding IsChecked, ElementName=NavSearch, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="搜索与文件" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Everything 搜索结果按文件名排序"
+                                       Style="{StaticResource SettingsRowTitle}"/>
+                            <ui:ToggleSwitch x:Name="SearchSortByNameCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="删除时优先使用快速回收站"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="仅对本地固定 NTFS 卷生效；云端占位、联接/符号链接、回收站策略禁用或配额不足时自动回退系统删除。"
+                                           Style="{StaticResource SettingsRowHint}"/>
                             </StackPanel>
-                            <TextBlock Text="Windows 多标签文件管理器，基于原生 Shell 视图。"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       FontSize="12" Margin="0,6,0,0"/>
-                            <TextBlock Text="支持标签页浏览、书签、Everything 搜索、拖放中转与资源管理器接管。"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                            <ui:ToggleSwitch x:Name="FastRecycleEnabledCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <TextBlock Text="拖放中转、快速预览等扩展请在工具栏右上角“扩展”中按需开启；开启后对应的工具栏图标、快捷键与菜单项才会出现。"
+                                   Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="PanelData"
+                            Visibility="{Binding IsChecked, ElementName=NavData, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="数据与更新" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="数据目录" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock x:Name="DataDirectoryText"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                                <TextBlock Text="恢复会用每个文件的上一版（.bak）覆盖当前内容，完成后 FileTabs 会自动重启。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal"
+                                        VerticalAlignment="Center" Margin="16,0,0,0">
+                                <Button Content="打开数据目录" Height="30" Padding="12,0"
+                                        Click="OpenDataDirectory_Click"/>
+                                <Button Content="恢复最近备份" Height="30" Padding="12,0"
+                                        Margin="8,0,0,0" Click="RestoreBackup_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="更新" Style="{StaticResource SettingsRowTitle}"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal"
+                                            VerticalAlignment="Center" Margin="16,0,0,0">
+                                    <Button x:Name="CheckUpdateButton" Content="检查更新" Height="30" Padding="12,0"
+                                            Click="CheckUpdate_Click"/>
+                                    <Button x:Name="InstallUpdateButton" Content="下载并安装" Height="30" Padding="12,0"
+                                            Margin="8,0,0,0" Visibility="Collapsed" Click="InstallUpdate_Click"/>
+                                    <Button x:Name="SkipUpdateButton" Content="跳过此版本" Height="30" Padding="12,0"
+                                            Margin="8,0,0,0" Visibility="Collapsed" Click="SkipUpdate_Click"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="检查 GitHub Releases 上的新版本；下载后校验 SHA-256，校验通过才会启动安装。"
+                                       Style="{StaticResource SettingsRowHint}"/>
+                            <TextBlock x:Name="UpdateStatusText" Text="尚未检查更新。"
+                                       Style="{StaticResource SettingsRowHint}" Margin="0,4,0,0"/>
                         </StackPanel>
-                    </Grid>
-                </Border>
-            </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="启动后检查更新（每 24 小时一次）"
+                                       Style="{StaticResource SettingsRowTitle}"/>
+                            <ui:ToggleSwitch x:Name="AutoCheckUpdatesCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             Checked="AutoCheckUpdates_Changed"
+                                             Unchecked="AutoCheckUpdates_Changed"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="PanelAbout"
+                            Visibility="{Binding IsChecked, ElementName=NavAbout, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="关于" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Image Width="40" Height="40"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   VerticalAlignment="Top" Margin="0,2,14,0">
+                                <Image.Source>
+                                    <!-- 直接引用 ICO 时 WPF 会解码 32px 帧再放大，40px
+                                         下明显发虚；PNG 按 80px 解码可覆盖 200% 缩放。 -->
+                                    <BitmapImage UriSource="pack://application:,,,/icon/FileTabs-icon-256.png"
+                                                 DecodePixelWidth="80"/>
+                                </Image.Source>
+                            </Image>
+                            <StackPanel Grid.Column="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="FileTabs" FontSize="14" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                    <TextBlock x:Name="AboutVersionText"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,0,0"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               FontSize="12"/>
+                                </StackPanel>
+                                <TextBlock Text="Windows 多标签文件管理器，基于原生 Shell 视图。"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           FontSize="12" Margin="0,6,0,0"/>
+                                <TextBlock Text="支持标签页浏览、书签、Everything 搜索、拖放中转与资源管理器接管。"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Grid>
         </ScrollViewer>
-        <Border Grid.Row="1" Padding="20,10,20,12"
+
+        <!-- 底部通栏：确定 / 取消与行为保持原样。 -->
+        <Border Grid.Row="1" Grid.ColumnSpan="2" Padding="20,10,20,12"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,1,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

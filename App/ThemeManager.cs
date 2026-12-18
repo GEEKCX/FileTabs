@@ -113,7 +113,15 @@ public static class ThemeManager
         SetBrush("FileTabs.BreadcrumbSeparatorBrush", chrome.BreadcrumbSeparator);
         SetBrush("FileTabs.SettingsCardBrush", chrome.SettingsCard);
         SetBrush("FileTabs.SettingsCardBorderBrush", chrome.SettingsCardBorder);
+        SetBrush("FileTabs.SettingsNavBrush", dark ? "#1B222B" : "#ECF1F6");
         SetBrush("FileTabs.ScrollThumbBrush", chrome.ScrollThumb);
+        SetBrush("FileTabs.FavoritesMenuSurfaceBrush", dark ? "#252E38" : "#FFFFFF");
+        SetBrush("FileTabs.FavoritesMenuBorderBrush", dark ? "#3A4756" : "#DCE3EB");
+        SetBrush("FileTabs.FavoritesMenuHoverBrush", dark ? "#303C49" : "#F2F6FA");
+        SetBrush("FileTabs.FavoritesMenuSeparatorBrush", dark ? "#35414E" : "#E6ECF2");
+        SetBrush("FileTabs.FavoritesMenuTextBrush", dark ? "#E8EDF2" : "#1F2329");
+        SetBrush("FileTabs.FavoritesMenuMutedBrush", dark ? "#9AA6B2" : "#7A8490");
+        SetBrush("FileTabs.FavoritesMenuIconBrush", dark ? "#B9C5D1" : "#4B5663");
         ThemeApplied?.Invoke();
     }
 

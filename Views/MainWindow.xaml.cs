@@ -21,6 +21,7 @@ using DragDropEffects = System.Windows.DragDropEffects;
 using DragEventArgs = System.Windows.DragEventArgs;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MessageBox = System.Windows.MessageBox;
+using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using Point = System.Windows.Point;
 using Button = System.Windows.Controls.Button;
 using MenuItem = System.Windows.Controls.MenuItem;
@@ -53,7 +54,7 @@ public partial class MainWindow : FluentWindow
     internal OmniboxSearchCoordinator OmniboxSearchCoordinator { get; }
     internal FileCommandCoordinator FileCommandCoordinator { get; }
     internal ExtensionToolbarCoordinator ExtensionToolbarCoordinator { get; }
-    internal DirectoryFilterController DirectoryFilterController { get; }
+    internal FavoritesMenuController FavoritesMenuController { get; }
 
     /// <summary>窗口已关闭：各领域据此停止向 UI 回写。</summary>
     internal bool IsClosing { get; private set; }
@@ -101,7 +102,7 @@ public partial class MainWindow : FluentWindow
         OmniboxSearchCoordinator = new OmniboxSearchCoordinator(this);
         FileCommandCoordinator = new FileCommandCoordinator(this);
         ExtensionToolbarCoordinator = new ExtensionToolbarCoordinator(this);
-        DirectoryFilterController = new DirectoryFilterController(this);
+        FavoritesMenuController = new FavoritesMenuController(this);
         InitializeComponent();
         // Popup 点空白处自动关闭时不经过取消按钮，需要在这里统一清掉重命名目标。
         RenamePopup.Closed += (_, _) => BookmarkController.OnRenamePopupClosed();
@@ -754,7 +755,10 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private void Settings_Click(object sender, RoutedEventArgs e)
+    private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
+
+    /// <summary>打开设置窗口（工具栏菜单与收藏夹菜单「选项」共用）。</summary>
+    internal void OpenSettings()
     {
         var theme = AppSettings.Current.Theme;
         var nativeCommandBar = AppSettings.Current.ShowNativeCommandBar;
@@ -1144,7 +1148,7 @@ public partial class MainWindow : FluentWindow
 
     /// <summary>
     /// 当前标签、工作区名、最近访问与双栏状态；不枚举 ExplorerBrowser 列表。
-    /// 另附检索快照（过滤条 / 搜索面板），同样是只读的状态文字。
+    /// 另附搜索面板快照，同样是只读的状态文字。
     /// </summary>
     internal ApiState CaptureApiState()
     {
@@ -1168,12 +1172,10 @@ public partial class MainWindow : FluentWindow
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .ToList();
 
-        var filter = DirectoryFilterController.Snapshot();
         var search = OmniboxSearchCoordinator.Snapshot();
         return new ApiState(activeIndex, tabs, workspaces, recent, DualPaneController.IsSecondPaneVisible)
         {
             Search = new ApiSearchState(
-                filter.Visible, filter.Query, filter.Matched, filter.Total, filter.Milliseconds,
                 search.Backend == SearchBackend.None ? null : search.Backend.ToString().ToLowerInvariant(),
                 search.Query, search.Count, search.Status),
         };
@@ -1310,23 +1312,11 @@ public partial class MainWindow : FluentWindow
     private void ExtensionOpenButton_Click(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionOpenButton_Click(sender, e);
     private void ExtensionOverflowButton_Click(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionOverflowButton_Click(sender, e);
 
-    // DirectoryFilterController（当前目录实时过滤，Ctrl+Shift+F）
-    private void FilterDirectoryButton_Click(object sender, RoutedEventArgs e) => DirectoryFilterController.Open();
-    private void DirectoryFilterClose_Click(object sender, RoutedEventArgs e) => DirectoryFilterController.Close();
-    private void DirectoryFilterFoldersOnly_Changed(object sender, RoutedEventArgs e) => DirectoryFilterController.FoldersOnly_Changed(sender, e);
-    private void DirectoryFilterRecursive_Click(object sender, RoutedEventArgs e) => DirectoryFilterController.StartRecursiveSearch();
-    private void DirectoryFilterBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => DirectoryFilterController.FilterBox_TextChanged(sender, e);
-    private void DirectoryFilterBox_KeyDown(object sender, KeyEventArgs e) => DirectoryFilterController.FilterBox_KeyDown(sender, e);
-    private void DirectoryFilterBox_PreviewKeyDown(object sender, KeyEventArgs e) => DirectoryFilterController.FilterBox_PreviewKeyDown(sender, e);
-    private void DirectoryFilterBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => DirectoryFilterController.FilterBox_GotKeyboardFocus(sender, e);
-    private void DirectoryFilterBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => DirectoryFilterController.FilterBox_LostKeyboardFocus(sender, e);
-    private void DirectoryFilterResults_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => DirectoryFilterController.Results_PreviewMouseLeftButtonUp(sender, e);
-    private void DirectoryFilterResults_PreviewKeyDown(object sender, KeyEventArgs e) => DirectoryFilterController.Results_PreviewKeyDown(sender, e);
-    private void DirectoryFilterResults_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => DirectoryFilterController.Results_GotKeyboardFocus(sender, e);
-    private void DirectoryFilterResults_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => DirectoryFilterController.Results_LostKeyboardFocus(sender, e);
-    private void DirectoryFilterLocate_Click(object sender, RoutedEventArgs e) => DirectoryFilterController.Locate_Click(sender, e);
-    private void DirectoryFilterOpen_Click(object sender, RoutedEventArgs e) => DirectoryFilterController.Open_Click(sender, e);
-    private void DirectoryFilterCopyPath_Click(object sender, RoutedEventArgs e) => DirectoryFilterController.CopyPath_Click(sender, e);
-    private void DirectoryFilterClear_Click(object sender, RoutedEventArgs e) => DirectoryFilterController.Clear_Click(sender, e);
+    // FavoritesMenuController（文件列表空白处双击弹出的收藏夹菜单）
+    private void FavoritesMenuItem_Click(object sender, RoutedEventArgs e) => FavoritesMenuController.Item_Click(sender, e);
+    private void FavoritesMenuRow_MouseEnter(object sender, MouseEventArgs e) => FavoritesMenuController.RowMouseEnter(sender, e);
+    private void FavoritesSubmenuItem_Click(object sender, RoutedEventArgs e) => FavoritesMenuController.SubmenuItem_Click(sender, e);
+    private void FavoritesMenu_PreviewKeyDown(object sender, KeyEventArgs e) => FavoritesMenuController.PreviewKeyDown(sender, e);
+    private void FavoritesMenuPopup_Closed(object? sender, EventArgs e) => FavoritesMenuController.OnPrimaryPopupClosed();
 }
 
