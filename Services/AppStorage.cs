@@ -161,6 +161,13 @@ public sealed class AppSettings
     public bool ShowDetailsPane { get; set; } = true;
 
     /// <summary>
+    /// 双栏两栏都在显示时临时隐藏书签栏。只影响双栏期间的可见性，不改
+    /// <see cref="ShowBookmarkBar"/> 本身，退出双栏后按它恢复。旧
+    /// settings.json 没有这个字段，读入默认 true（保持原有行为）。
+    /// </summary>
+    public bool HideBookmarkBarInDualPane { get; set; } = true;
+
+    /// <summary>
     /// 按文件夹记住的视图模式，最多 500 条（新的在前）。没有记录的文件夹
     /// 交回 shell 自己的文件夹模板，不强行套用上一次的选择。
     /// </summary>

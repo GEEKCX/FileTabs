@@ -189,6 +189,8 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <TextBlock Text="主题" Style="{StaticResource SettingsFieldLabel}"/>
                             <ComboBox x:Name="ThemeCombo" Grid.Column="1"
@@ -206,6 +208,14 @@
                                       Margin="0,8,0,0"/>
                             <TextBlock Grid.Row="3" Grid.Column="1"
                                        Text="显示 Windows Explorer 自带的“新建 / 复制 / 排序 / 查看”等命令按钮。"
+                                       Style="{StaticResource SettingsHint}"/>
+                            <CheckBox x:Name="HideBookmarkBarInDualPaneCheckBox"
+                                      Grid.Row="4" Grid.Column="1"
+                                      Content="双栏时暂时隐藏书签栏"
+                                      Style="{StaticResource SettingsCheckBox}"
+                                      Margin="0,12,0,0"/>
+                            <TextBlock Grid.Row="5" Grid.Column="1"
+                                       Text="只在双栏两栏都显示时生效；不改「显示书签栏」的原始设置，退出双栏会自动恢复。"
                                        Style="{StaticResource SettingsHint}"/>
                         </Grid>
                     </StackPanel>

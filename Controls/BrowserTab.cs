@@ -300,6 +300,14 @@ public sealed class BrowserTab : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// 这个标签不要原生导航树（快速访问 / 此电脑 / 网络）。双栏时副窗格
+    /// 只有半窗宽度，再叠一棵树会让内容区变成四栏；导航树只留主窗格。
+    /// 必须在 <see cref="Materialize"/> 之前设置，且优先于用户的外观设置
+    /// <c>ShowNativeSidebar</c>——后者对副窗格不生效。
+    /// </summary>
+    public bool SuppressNativeNavigationPane { get; set; }
+
+    /// <summary>
     /// Creates the native shell view. Background restored tabs stay as
     /// metadata until the user first activates them.
     /// </summary>
@@ -311,14 +319,15 @@ public sealed class BrowserTab : INotifyPropertyChanged
         Browser = browser;
 
         // The WPF breadcrumb bar replaces the shell command bar by default.
-        // Keep the native navigation pane visible. Shell view state still
-        // respects the user's Explorer folder-type settings.
+        // The native navigation pane follows the appearance setting, except
+        // for tabs that opt out (the dual-pane secondary pane). Shell view
+        // state still respects the user's Explorer folder-type settings.
         browser.NavigationOptions.PaneVisibility.Commands =
             AppSettings.Current.ShowNativeCommandBar
                 ? Microsoft.WindowsAPICodePack.Controls.PaneVisibilityState.Show
                 : Microsoft.WindowsAPICodePack.Controls.PaneVisibilityState.Hide;
         browser.NavigationOptions.PaneVisibility.Navigation =
-            AppSettings.Current.ShowNativeSidebar
+            AppSettings.Current.ShowNativeSidebar && !SuppressNativeNavigationPane
                 ? Microsoft.WindowsAPICodePack.Controls.PaneVisibilityState.Show
                 : Microsoft.WindowsAPICodePack.Controls.PaneVisibilityState.Hide;
         browser.NavigationOptions.PaneVisibility.Preview = AppSettings.Current.ShowPreviewPane
@@ -360,6 +369,8 @@ public sealed class BrowserTab : INotifyPropertyChanged
             ApplyShellTheme();
             // The rebuilt view means new child HWNDs to cover for wheel/keys.
             InstallShellSubclassTree();
+            // 第一次导航之后 shell 宿主窗口才一定建好，这里补一次去边框。
+            RemoveShellHostBorder();
             // DirectUI 子树是懒创建的：导航刚结束时部分子窗口还没建出来，
             // 立即枚举会漏。推迟到 Background 优先级再补一次；不做定时轮询
             // （无谓烧 CPU）。InstallShellSubclass 有去重，重复调用安全。
@@ -400,8 +411,14 @@ public sealed class BrowserTab : INotifyPropertyChanged
             ApplyShellTheme();
             ApplyViewMode();
             InstallShellSubclassTree();
+            RemoveShellHostBorder();
         };
-        browser.HandleDestroyed += (_, _) => ReleaseShellSubclasses();
+        browser.HandleDestroyed += (_, _) =>
+        {
+            ReleaseShellSubclasses();
+            // 宿主 HWND 随句柄一起消失，缓存的"已去边框"记录必须作废。
+            _shellHostWithoutBorder = IntPtr.Zero;
+        };
         browser.SelectionChanged += (_, _) =>
         {
             if (_selectionChangedPending) return;
@@ -992,7 +1009,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public void ApplyNativeSidebarVisibility(bool visible)
     {
         if (Browser is not { } browser) return;
-        var state = visible
+        // 关掉导航树的标签（副窗格）不跟随外观设置：否则用户一切换菜单，
+        // 副窗格就又长出第二棵树。状态已是 Hide 时直接返回，不触发重建。
+        var state = visible && !SuppressNativeNavigationPane
             ? Microsoft.WindowsAPICodePack.Controls.PaneVisibilityState.Show
             : Microsoft.WindowsAPICodePack.Controls.PaneVisibilityState.Hide;
         if (browser.NavigationOptions.PaneVisibility.Navigation == state) return;
@@ -1293,6 +1312,63 @@ public sealed class BrowserTab : INotifyPropertyChanged
         SetWindowSubclass(hwnd, ShellSubclassProcRef, UIntPtr.Zero, IntPtr.Zero);
     }
 
+    // ---------- shell 宿主窗口的 1px 边框 ----------
+
+    // Windows API Code Pack 在创建 shell 宿主窗口（ExplorerBrowserControl）时带
+    // WS_BORDER，系统用窗口边框色在视图四周画一圈 1px 深色边。单栏时它贴着窗口
+    // 边缘不显眼；双栏时两块视图的这条边正好夹住中间的分割缝，看上去就是"两条线
+    // 夹一条缝"。去掉后视图铺到容器边缘，分割位置只剩我们自己画的那一条线。
+    private const string ShellHostWindowClass = "ExplorerBrowserControl";
+    private const int GwlStyle = -16;
+    private const uint WmSize = 0x0005;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpFrameChanged = 0x0020;
+
+    /// <summary>WS_BORDER：非客户区边框，shell 视图那 1px 深色边就是它。</summary>
+    public const int WsBorder = 0x00800000;
+
+    /// <summary>去掉边框后的窗口样式；纯函数，位运算由单测覆盖。</summary>
+    public static int RemoveBorderStyle(int style) => style & ~WsBorder;
+
+    private IntPtr _shellHostWithoutBorder;
+
+    /// <summary>
+    /// 摘掉 shell 宿主窗口的 WS_BORDER。宿主 HWND 只在浏览器句柄重建时变化，
+    /// 所以记住处理过的那一个，重复调用直接返回（每次导航后都会走到这里）。
+    /// </summary>
+    private void RemoveShellHostBorder()
+    {
+        if (Browser is not { IsHandleCreated: true } browser) return;
+        _ = EnumChildWindows(browser.Handle, (hwnd, _unused) =>
+        {
+            if (hwnd == _shellHostWithoutBorder) return false;
+            Span<char> buffer = stackalloc char[32];
+            var length = GetClassName(hwnd, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+            if (length <= 0 || new string(buffer[..length]) != ShellHostWindowClass) return true;
+
+            var style = GetWindowLong(hwnd, GwlStyle);
+            if ((style & WsBorder) != 0)
+            {
+                _ = SetWindowLong(hwnd, GwlStyle, RemoveBorderStyle(style));
+                // 客户区变大而外层窗口尺寸没变，收不到 WM_SIZE：补一次框重算，
+                // 再手动发一条 WM_SIZE，让宿主把里面的 shell 视图按新客户区铺满，
+                // 否则四周会留 1px 空圈。
+                _ = SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                    SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+                if (GetClientRect(hwnd, out var client))
+                {
+                    var packed = (IntPtr)((client.Bottom << 16) | (client.Right & 0xFFFF));
+                    _ = SendMessage(hwnd, WmSize, IntPtr.Zero, packed);
+                }
+            }
+            _shellHostWithoutBorder = hwnd;
+            return false; // 每个浏览器只有一格宿主窗口
+        }, IntPtr.Zero);
+    }
+
     /// <summary>
     /// 把键盘焦点还给当前标签的 shell 视图。真正接收文件键盘输入的是
     /// SHELLDLL_DefView 之下的内层 DirectUIHWND；外层 DirectUIHWND 是浏览器
@@ -1526,6 +1602,31 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetFocus(IntPtr hwnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowLong(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(
+        IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hwnd, out ClientRect rect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ClientRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 
     [DllImport("user32.dll")]
     private static extern short GetKeyState(int virtualKey);

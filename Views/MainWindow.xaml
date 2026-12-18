@@ -87,6 +87,61 @@
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
         </Style>
+
+        <!-- 双栏分割线：常态只在 5px 列中画一条居中细线；hover / 拖拽时整条
+             淡强调色铺底、细线加粗成强调色并露出抓手。模板根带透明背景，
+             命中区仍是完整 5px 列（空白处不响应鼠标就拖不动了）。 -->
+        <Style x:Key="SplitPaneSplitterStyle" TargetType="GridSplitter">
+            <Setter Property="Background" Value="Transparent"/>
+            <!-- 模板被整体替换后不再继承默认的光标切换，这里显式给 SizeWE。 -->
+            <Setter Property="Cursor" Value="SizeWE"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Grid Background="Transparent">
+                            <Border x:Name="HoverWash" Opacity="0"
+                                    Background="{DynamicResource AccentFillColorDefaultBrush}"/>
+                            <Rectangle x:Name="GuideLine" Width="1"
+                                       HorizontalAlignment="Center"
+                                       Fill="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+                            <Border x:Name="Grip" Width="3" Height="24" CornerRadius="1.5"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Opacity="0"
+                                    Background="{DynamicResource AccentFillColorDefaultBrush}"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="HoverWash" Property="Opacity" Value="0.14"/>
+                                <Setter TargetName="GuideLine" Property="Width" Value="2"/>
+                                <Setter TargetName="GuideLine" Property="Fill"
+                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                <Setter TargetName="Grip" Property="Opacity" Value="1"/>
+                            </Trigger>
+                            <!-- Tag 由代码在 DragStarted / DragCompleted 里切换：
+                                 拖拽时鼠标可能已离开 5px 列，只靠 IsMouseOver 会闪回常态。 -->
+                            <Trigger Property="Tag" Value="Dragging">
+                                <Setter TargetName="HoverWash" Property="Opacity" Value="0.14"/>
+                                <Setter TargetName="GuideLine" Property="Width" Value="2"/>
+                                <Setter TargetName="GuideLine" Property="Fill"
+                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                <Setter TargetName="Grip" Property="Opacity" Value="1"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 双栏焦点窗格：活动侧顶部 2px 强调线，非活动侧降回分割线色。
+             两侧粗细一致，切换焦点只换画刷，不触发任何重排。 -->
+        <Style x:Key="ActivePaneFrameStyle" TargetType="Border">
+            <Setter Property="BorderThickness" Value="0,2,0,0"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+        </Style>
+        <Style x:Key="InactivePaneFrameStyle" TargetType="Border">
+            <Setter Property="BorderThickness" Value="0,2,0,0"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+        </Style>
     </Window.Resources>
 
     <DockPanel>
@@ -1110,81 +1165,93 @@
             <Grid x:Name="SplitPaneHost" Grid.Column="0" Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="SplitLeftColumn" Width="*" MinWidth="240"/>
-                    <ColumnDefinition Width="5"/>
+                    <ColumnDefinition x:Name="SplitSplitterColumn" Width="5"/>
                     <ColumnDefinition x:Name="SplitRightColumn" Width="*" MinWidth="240"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- 主窗格 host 在双栏时的容器；由 MainWindow 按模式移动 host。 -->
-                <Grid x:Name="SplitLeftPane" Grid.Column="0"/>
+                <!-- 主窗格 host 在双栏时的容器；由 MainWindow 按模式移动 host。
+                     外层 Border 只画顶部焦点线（2px），不影响 host 的命中与尺寸。 -->
+                <Border x:Name="SplitLeftFrame" Grid.Column="0"
+                        Style="{StaticResource InactivePaneFrameStyle}">
+                    <Grid x:Name="SplitLeftPane"/>
+                </Border>
 
+                <!-- 5px 列只放这一条可拖拽热区：常态中线、hover/拖拽高亮见样式。 -->
                 <GridSplitter x:Name="SplitPaneSplitter" Grid.Column="1"
+                              Style="{StaticResource SplitPaneSplitterStyle}"
                               HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                              Background="Transparent" ShowsPreview="True"
+                              ShowsPreview="True"
                               ResizeBehavior="PreviousAndNext" ResizeDirection="Columns"
+                              DragStarted="SplitPaneSplitter_DragStarted"
                               DragCompleted="SplitPaneSplitter_DragCompleted"/>
 
                 <!-- 副窗格：独立的精简导航栏 + shell 视图宿主。导航栏不复用
                      主地址栏（152KB code-behind 耦合太深），只保留后退/前进/
-                     上一级/刷新与可点击编辑的路径显示；不接 Ctrl+L。 -->
-                <DockPanel Grid.Column="2" LastChildFill="True">
-                    <Border DockPanel.Dock="Top" Height="38" Padding="4,0"
-                            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                            BorderThickness="0,0,0,1">
-                        <DockPanel LastChildFill="True">
-                            <Button x:Name="SecondaryBackButton" DockPanel.Dock="Left"
-                                    Style="{StaticResource FileTabs.CommandButton}"
-                                    Click="SecondaryBack_Click" ToolTip="后退"
-                            AutomationProperties.Name="后退">
-                                <local:LucideIcon Kind="ArrowLeft" Width="12" Height="12"/>
-                            </Button>
-                            <Button x:Name="SecondaryForwardButton" DockPanel.Dock="Left"
-                                    Style="{StaticResource FileTabs.CommandButton}"
-                                    Click="SecondaryForward_Click" ToolTip="前进"
-                            AutomationProperties.Name="前进">
-                                <local:LucideIcon Kind="ArrowRight" Width="12" Height="12"/>
-                            </Button>
-                            <Button x:Name="SecondaryUpButton" DockPanel.Dock="Left"
-                                    Style="{StaticResource FileTabs.CommandButton}"
-                                    Click="SecondaryUp_Click" ToolTip="上一级"
-                            AutomationProperties.Name="上一级">
-                                <local:LucideIcon Kind="ArrowUp" Width="12" Height="12"/>
-                            </Button>
-                            <Button x:Name="SecondaryRefreshButton" DockPanel.Dock="Right"
-                                    Style="{StaticResource FileTabs.CommandButton}"
-                                    Click="SecondaryRefresh_Click" ToolTip="刷新"
-                            AutomationProperties.Name="刷新">
-                                <local:LucideIcon Kind="RefreshCw" Width="12" Height="12"/>
-                            </Button>
-                            <Grid Margin="4,2,0,2">
-                                <!-- 只读路径显示：外包透明 Border 铺满整条窄栏，避免路径较短时
-                                     点击右侧或上下空白区域无法进入编辑（Enter 提交 / Escape 取消）。 -->
-                                <Border x:Name="SecondaryPathArea"
-                                        Background="Transparent"
-                                        Cursor="IBeam"
-                                        MouseLeftButtonUp="SecondaryPathText_Click"
-                                        ToolTip="点击编辑路径">
-                                    <TextBlock x:Name="SecondaryPathText"
-                                               VerticalAlignment="Center" Margin="8,0"
-                                               TextTrimming="CharacterEllipsis"
-                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                                </Border>
-                                <ui:TextBox x:Name="SecondaryPathBox"
-                                            VerticalAlignment="Stretch"
-                                            Padding="6,0"
-                                            VerticalContentAlignment="Center"
-                                            Visibility="Collapsed"
-                                            SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
-                                            SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
-                                            SelectionOpacity="1"
-                                            KeyDown="SecondaryPathBox_KeyDown"
-                                            LostFocus="SecondaryPathBox_LostFocus"/>
-                            </Grid>
-                        </DockPanel>
-                    </Border>
-                    <!-- 副窗格 host 的容器，由 MainWindow 塞入 WindowsFormsHost。 -->
-                    <Grid x:Name="SplitRightPane"/>
-                </DockPanel>
+                     上一级/刷新与可点击编辑的路径显示；不接 Ctrl+L。
+                     原生导航树由 DualPaneController 在创建时关掉：两栏各占一半
+                     宽度时再来一棵「快速访问/此电脑/网络」就是四栏，内容区被挤扁。 -->
+                <Border x:Name="SplitRightFrame" Grid.Column="2"
+                        Style="{StaticResource InactivePaneFrameStyle}">
+                    <DockPanel LastChildFill="True">
+                        <Border x:Name="SecondaryNavBar" DockPanel.Dock="Top" Height="38" Padding="4,0"
+                                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                                BorderThickness="0,0,0,1">
+                            <DockPanel LastChildFill="True">
+                                <Button x:Name="SecondaryBackButton" DockPanel.Dock="Left"
+                                        Style="{StaticResource FileTabs.CommandButton}"
+                                        Click="SecondaryBack_Click" ToolTip="后退"
+                                AutomationProperties.Name="后退">
+                                    <local:LucideIcon Kind="ArrowLeft" Width="12" Height="12"/>
+                                </Button>
+                                <Button x:Name="SecondaryForwardButton" DockPanel.Dock="Left"
+                                        Style="{StaticResource FileTabs.CommandButton}"
+                                        Click="SecondaryForward_Click" ToolTip="前进"
+                                AutomationProperties.Name="前进">
+                                    <local:LucideIcon Kind="ArrowRight" Width="12" Height="12"/>
+                                </Button>
+                                <Button x:Name="SecondaryUpButton" DockPanel.Dock="Left"
+                                        Style="{StaticResource FileTabs.CommandButton}"
+                                        Click="SecondaryUp_Click" ToolTip="上一级"
+                                AutomationProperties.Name="上一级">
+                                    <local:LucideIcon Kind="ArrowUp" Width="12" Height="12"/>
+                                </Button>
+                                <Button x:Name="SecondaryRefreshButton" DockPanel.Dock="Right"
+                                        Style="{StaticResource FileTabs.CommandButton}"
+                                        Click="SecondaryRefresh_Click" ToolTip="刷新"
+                                AutomationProperties.Name="刷新">
+                                    <local:LucideIcon Kind="RefreshCw" Width="12" Height="12"/>
+                                </Button>
+                                <Grid Margin="4,2,0,2">
+                                    <!-- 只读路径显示：外包透明 Border 铺满整条窄栏，避免路径较短时
+                                         点击右侧或上下空白区域无法进入编辑（Enter 提交 / Escape 取消）。 -->
+                                    <Border x:Name="SecondaryPathArea"
+                                            Background="Transparent"
+                                            Cursor="IBeam"
+                                            MouseLeftButtonUp="SecondaryPathText_Click"
+                                            ToolTip="点击编辑路径">
+                                        <TextBlock x:Name="SecondaryPathText"
+                                                   VerticalAlignment="Center" Margin="8,0"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                    </Border>
+                                    <ui:TextBox x:Name="SecondaryPathBox"
+                                                VerticalAlignment="Stretch"
+                                                Padding="6,0"
+                                                VerticalContentAlignment="Center"
+                                                Visibility="Collapsed"
+                                                SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
+                                                SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                                                SelectionOpacity="1"
+                                                KeyDown="SecondaryPathBox_KeyDown"
+                                                LostFocus="SecondaryPathBox_LostFocus"/>
+                                </Grid>
+                            </DockPanel>
+                        </Border>
+                        <!-- 副窗格 host 的容器，由 MainWindow 塞入 WindowsFormsHost。 -->
+                        <Grid x:Name="SplitRightPane"/>
+                    </DockPanel>
+                </Border>
             </Grid>
 
             <!-- Covers the empty body until the lazy tab's shell view has

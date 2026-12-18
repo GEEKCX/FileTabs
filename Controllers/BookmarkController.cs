@@ -286,6 +286,9 @@ internal sealed class BookmarkController
         _window.BookmarkBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         AppSettings.Current.ShowBookmarkBar = visible;
         AppStorage.SaveSettings(AppSettings.Current);
+        // 双栏两栏都在显示时书签栏被临时隐藏；菜单勾选照常记录用户选择，
+        // 是否真正显示由覆盖规则决定（退出双栏时才显示出来）。
+        _window.DualPaneController.SyncWindowOverrides();
     }
 }
 

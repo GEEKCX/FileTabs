@@ -422,6 +422,8 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
         var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
         // 已知字段照常绑定，未知字段进 ExtensionData。
         Assert.True(loaded.ShowPreviewPane);
+        // 旧 settings.json 没有双栏书签栏开关：读入取默认（开），保持原行为。
+        Assert.True(loaded.HideBookmarkBarInDualPane);
         Assert.NotNull(loaded.ExtensionData);
         Assert.True(loaded.ExtensionData!.ContainsKey("FutureFeature"));
 

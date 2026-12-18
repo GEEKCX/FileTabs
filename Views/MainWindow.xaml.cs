@@ -117,6 +117,8 @@ public partial class MainWindow : FluentWindow
         Closed += (_, _) => ThemeManager.ThemeApplied -= RefreshSearchBoxThemeBrushes;
         ToolbarMenu.Opened += (_, _) => SyncToolbarMenuState();
         SizeChanged += (_, _) => OmniboxSearchCoordinator.UpdateSearchLayout();
+        // 双栏随窗口宽度折叠/展开：只有阈值比较，没跨过滞回阈值时立即返回。
+        SizeChanged += (_, _) => DualPaneController.OnWindowWidthChanged(ActualWidth);
         // 扩展图标只在开关变化时重建，窗口缩放这里只算可见数量。
         SizeChanged += (_, _) => ExtensionToolbarCoordinator.UpdateExtensionToolbarLayout();
         ExtensionToolbarCoordinator.InitializeExtensionUi();
@@ -792,6 +794,9 @@ public partial class MainWindow : FluentWindow
                 tab.ApplyPreviewPaneVisibility(AppSettings.Current.ShowPreviewPane);
             }
         }
+        // 设置窗口里改的双栏覆盖开关（双栏时隐藏书签栏等）立即套到本窗口；
+        // 预览/详细信息在双栏显示期间也在这里收敛回「隐藏」。
+        DualPaneController.SyncWindowOverrides();
     }
 
     private void ToolbarMenuButton_Click(object sender, RoutedEventArgs e)
@@ -1040,6 +1045,9 @@ public partial class MainWindow : FluentWindow
         AppSettings.Current.ShowDetailsPane = visible;
         AppStorage.SaveSettings(AppSettings.Current);
         foreach (var tab in AllTabs()) tab.ApplyDetailsPaneVisibility(visible);
+        // 双栏两栏都在显示时详细信息窗格被临时强制隐藏：菜单只更新设置，
+        // 实际可见性按覆盖规则收敛（退出双栏时才真正显示出来）。
+        DualPaneController.SyncWindowOverrides();
         FileCommandCoordinator.UpdateStatusBar();
     }
 
@@ -1050,6 +1058,8 @@ public partial class MainWindow : FluentWindow
         AppSettings.Current.ShowPreviewPane = visible;
         AppStorage.SaveSettings(AppSettings.Current);
         foreach (var tab in AllTabs()) tab.ApplyPreviewPaneVisibility(visible);
+        // 同详细信息窗格：双栏两栏显示时仍被临时强制隐藏。
+        DualPaneController.SyncWindowOverrides();
     }
 
     // ---------- DropPoint ----------
@@ -1197,6 +1207,7 @@ public partial class MainWindow : FluentWindow
     // DualPaneController
     private void SecondPaneButton_Click(object sender, RoutedEventArgs e) => DualPaneController.SecondPaneButton_Click(sender, e);
     private void SyncPaneButton_Click(object sender, RoutedEventArgs e) => DualPaneController.SyncPaneButton_Click(sender, e);
+    private void SplitPaneSplitter_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) => DualPaneController.SplitPaneSplitter_DragStarted(sender, e);
     private void SplitPaneSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) => DualPaneController.SplitPaneSplitter_DragCompleted(sender, e);
     private void SecondaryBack_Click(object sender, RoutedEventArgs e) => DualPaneController.SecondaryBack_Click(sender, e);
     private void SecondaryForward_Click(object sender, RoutedEventArgs e) => DualPaneController.SecondaryForward_Click(sender, e);

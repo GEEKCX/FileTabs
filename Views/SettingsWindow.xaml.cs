@@ -47,6 +47,7 @@ public partial class SettingsWindow : Window
         RestoreLastSessionCheckBox.IsChecked = AppSettings.Current.RestoreLastSession;
         CloseToTrayCheckBox.IsChecked = AppSettings.Current.CloseToTray;
         ShowPreviewPaneCheckBox.IsChecked = AppSettings.Current.ShowPreviewPane;
+        HideBookmarkBarInDualPaneCheckBox.IsChecked = AppSettings.Current.HideBookmarkBarInDualPane;
         ShowNativeCommandBarCheckBox.IsChecked = AppSettings.Current.ShowNativeCommandBar;
         SearchSortByNameCheckBox.IsChecked = AppSettings.Current.SearchSortByName;
         FastRecycleEnabledCheckBox.IsChecked = AppSettings.Current.FastRecycleEnabled;
@@ -571,6 +572,8 @@ public partial class SettingsWindow : Window
 
         AppSettings.Current.NewTabPath = input;
         AppSettings.Current.ShowPreviewPane = ShowPreviewPaneCheckBox.IsChecked == true;
+        AppSettings.Current.HideBookmarkBarInDualPane =
+            HideBookmarkBarInDualPaneCheckBox.IsChecked == true;
         AppSettings.Current.ShowNativeCommandBar = ShowNativeCommandBarCheckBox.IsChecked == true;
         AppSettings.Current.SearchSortByName = SearchSortByNameCheckBox.IsChecked == true;
         AppSettings.Current.CaptureExplorer = CaptureExplorerCheckBox.IsChecked == true;

@@ -61,6 +61,13 @@ internal sealed class DualPaneController
 
     internal bool IsSecondPaneVisible => _secondPaneVisible;
 
+    /// <summary>
+    /// 双栏此刻是否真的显示在界面上。窗口太窄时双栏会被折成单栏：用户仍是
+    /// 双栏模式（开关保持选中、副窗格保留），但界面上只有主窗格。搜索面板
+    /// 让位这类"按实际布局算宽度"的地方必须用它，不能再用 IsSecondPaneVisible。
+    /// </summary>
+    internal bool IsSecondPaneDisplayed => _secondPaneVisible && !_collapsedForWidth;
+
     /// <summary>窗口关闭时释放副窗格的 shell 子类化与 COM 对象。</summary>
     internal void DisposeSecondary() => _secondary?.Dispose();
 
@@ -70,6 +77,14 @@ internal sealed class DualPaneController
     private BrowserTab? _secondary;
     private bool _secondaryHasFocus;
     private bool _secondPaneVisible;
+    // 窗口太窄，双栏暂时折成单栏：副窗格只隐藏，不销毁、不改 SecondPanePath。
+    private bool _collapsedForWidth;
+    // 折叠时把主窗格（激活标签）的原生导航树也临时收起来，内容区占满整窗；
+    // 拉宽后按用户设置恢复。只跟随折叠状态，不写 AppSettings.ShowNativeSidebar。
+    private bool _primaryPaneNavTreeHiddenForWidth;
+    // 双栏两栏实际显示时的窗口级 UI 覆盖：两个原生预览/详细信息窗格都临时
+    // 隐藏（每个窗格一个 ExplorerBrowser，双栏时一起弹很占宽度），书签栏也
+    // 临时隐藏。只改内存态，不写 AppSettings，也不缓存覆盖状态。
     // 双栏联动的"预期导航"槽：联动发起导航前记下目标路径，那一侧的
     // NavigationCompleted 消费它并跳过反向同步，两个窗格因此不会互相弹回。
     private string? _expectedPrimarySyncPath;
@@ -213,12 +228,15 @@ internal sealed class DualPaneController
         if (_window.SecondPaneButton is { } btn) btn.IsChecked = show;
         if (show)
         {
-            ApplySecondPaneWidth(AppSettings.Current.SecondPaneWidthRatio);
+            // 窄窗口打开双栏：按折叠状态开局（开关仍选中，先只显示主窗格，
+            // 拉宽后由 OnWindowWidthChanged 自动展开）。
+            _collapsedForWidth = DualPaneWidthLogic.IsCollapsedAtStartup(_window.ActualWidth);
             if (!EnsureSecondaryCreated())
             {
                 // 副窗格创建失败：回滚开关，保持单栏，不留下空白右半屏
                 // 和无法重试的"已开启"状态。
                 _secondPaneVisible = false;
+                _collapsedForWidth = false;
                 if (_window.SecondPaneButton is { } revertButton) revertButton.IsChecked = false;
                 UpdateSyncPaneButton();
                 return;
@@ -229,11 +247,15 @@ internal sealed class DualPaneController
             _window.SplitPaneHost.Visibility = Visibility.Visible;
             _window.ViewContainer.Visibility = Visibility.Collapsed;
             MoveActiveHost(intoSplit: true);
+            ApplySplitColumns();
+            SyncWindowOverrides();
             SyncSecondaryNavigationBar();
+            if (_collapsedForWidth) ShowSyncHint(CollapsedForWidthHint);
         }
         else
         {
             _secondaryHasFocus = false;
+            _collapsedForWidth = false;
             SaveSecondPanePath();
             if (_secondary is { } tab)
             {
@@ -246,10 +268,14 @@ internal sealed class DualPaneController
             _window.ViewContainer.Visibility = Visibility.Visible;
             MoveActiveHost(intoSplit: false);
             _window.SplitPaneHost.Visibility = Visibility.Collapsed;
+            SyncWindowOverrides();
         }
         AppSettings.Current.ShowSecondPane = show;
         AppStorage.SaveSettings(AppSettings.Current);
         UpdateSyncPaneButton();
+        // 焦点标记在开启时为"主窗格"、关闭时已复位，这里统一刷一次视觉，
+        // 免得副窗格刚出现时两侧都停留在 XAML 的默认（非活动）样式。
+        UpdatePaneFocusVisuals();
         // 双栏的最小宽度需求变了：已打开的搜索面板按新宽度收缩或折叠。
         _window.OmniboxSearchCoordinator.UpdateSearchColumnWidth();
         // 状态栏跟随焦点窗格；副窗格刚销毁时焦点标记已复位，立即同步一次。
@@ -266,6 +292,9 @@ internal sealed class DualPaneController
         if (_secondary is not null) return true;
         _secondaryInitialNavigationDone = false;
         var tab = new BrowserTab(AppSettings.Current.SecondPanePath);
+        // 副窗格不再重复一棵原生导航树：窗口不宽时主窗格那棵已经够用，
+        // 两栏里各来一棵会把内容区挤成四栏。导航树只留主窗格那一棵。
+        tab.SuppressNativeNavigationPane = true;
         tab.SetShortcutResolver(_window.ShortcutRouter.IsShellWindowShortcut);
         _secondary = tab;
         tab.NavigationStateChanged += (_, _) => SyncSecondaryNavigationBar();
@@ -360,9 +389,126 @@ internal sealed class DualPaneController
         _window.SplitRightColumn.Width = new GridLength(clamped, GridUnitType.Star);
     }
 
+    // 与 XAML 的列定义保持一致：中缝 5px、每侧最小 240px。折叠时这两列收成 0，
+    // 展开时按这里的常量还原，避免列宽在 XAML 与代码里各写一份。
+    private const double SplitSplitterColumnWidth = 5;
+    private const double SplitPaneMinWidth = 240;
+
+    private const string CollapsedForWidthHint = "窗口较窄，副窗格已折叠";
+
+    /// <summary>
+    /// 窗口宽度变化（SizeChanged）时调用。只做阈值比较：没开双栏、或宽度
+    /// 没有跨过滞回阈值时立刻返回——不遍历可视化树、不新建/销毁 BrowserTab、
+    /// 不写 SecondPaneWidthRatio（那是用户拖拽的结果）。
+    /// </summary>
+    internal void OnWindowWidthChanged(double windowWidth)
+    {
+        if (!_secondPaneVisible) return;
+        var collapsed = DualPaneWidthLogic.ResolveCollapsed(_collapsedForWidth, windowWidth);
+        if (collapsed == _collapsedForWidth) return;
+        _collapsedForWidth = collapsed;
+        if (collapsed && _secondaryHasFocus)
+        {
+            // 副窗格马上被折叠，焦点标记必须先还给主窗格，否则文件操作还会
+            // 作用在一个看不见的窗格上。
+            _secondaryHasFocus = false;
+            OnFocusedPaneChanged();
+            _window.FileCommandCoordinator.FocusActiveShellView();
+        }
+        ApplySplitColumns();
+        // 折叠/展开翻转了"两栏是否都在显示"，同步窗口级 UI 覆盖。
+        SyncWindowOverrides();
+        // 宽度约束变了：搜索面板按"现在是否真的双栏"重新决定让不让位。
+        _window.OmniboxSearchCoordinator.UpdateSearchColumnWidth();
+        if (collapsed) ShowSyncHint(CollapsedForWidthHint);
+    }
+
+    /// <summary>
+    /// 按折叠状态排布双栏的列宽与可见性。折叠只把右列和中缝收成 0，副窗格的
+    /// BrowserTab、宿主 HWND、SecondPanePath 全部保留；展开按拖拽记忆的比例
+    /// 还原。全程不换父级、不重建 host，也不切换 ViewContainer/SplitPaneHost。
+    /// 主窗格的原生导航树随折叠收起：窄窗口下树占 236px，内容区会被压到只剩
+    /// 一键宽。收起用 ApplyNativeSidebarVisibility(false)（会在跨阈值时重建
+    /// 一次主窗格 shell 视图，低频可接受），拉宽后按用户设置恢复；瞬态位
+    /// 跟随折叠状态，不写 AppSettings.ShowNativeSidebar。
+    /// </summary>
+    private void ApplySplitColumns()
+    {
+        if (_collapsedForWidth)
+        {
+            _window.SplitSplitterColumn.Width = new GridLength(0);
+            _window.SplitRightColumn.MinWidth = 0;
+            _window.SplitRightColumn.Width = new GridLength(0);
+            _window.SplitRightFrame.Visibility = Visibility.Collapsed;
+            _window.SplitPaneSplitter.Visibility = Visibility.Collapsed;
+            if (!_primaryPaneNavTreeHiddenForWidth)
+            {
+                _primaryPaneNavTreeHiddenForWidth = true;
+                // _active 此刻已是真正显示的标签；收起它的导航树，内容区占满整窗。
+                if (_window.TabStripController.Active is { } primary)
+                {
+                    primary.ApplyNativeSidebarVisibility(false);
+                }
+            }
+            return;
+        }
+        _window.SplitSplitterColumn.Width = new GridLength(SplitSplitterColumnWidth);
+        _window.SplitRightColumn.MinWidth = SplitPaneMinWidth;
+        _window.SplitRightFrame.Visibility = Visibility.Visible;
+        _window.SplitPaneSplitter.Visibility = Visibility.Visible;
+        ApplySecondPaneWidth(AppSettings.Current.SecondPaneWidthRatio);
+        if (_primaryPaneNavTreeHiddenForWidth)
+        {
+            _primaryPaneNavTreeHiddenForWidth = false;
+            if (_window.TabStripController.Active is { } primary)
+            {
+                primary.ApplyNativeSidebarVisibility(AppSettings.Current.ShowNativeSidebar);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 双栏两栏实际显示时，临时隐藏两个窗格的原生预览/详细信息窗格；书签栏
+    /// 按 <c>HideBookmarkBarInDualPane</c> 决定是否一起隐藏。退出双栏（开关
+    /// 关闭或窄窗折叠回单栏）后按用户设置恢复。只在两栏真的都在屏幕
+    /// （IsSecondPaneDisplayed）时覆盖，绝不写 AppSettings 里对应的持久化
+    /// 字段，菜单勾选保持用户原值。每个窗格的原生窗格套用走
+    /// ApplyPreviewPaneVisibility / ApplyDetailsPaneVisibility（跨状态翻转时
+    /// 会重建一次该窗格的 shell 视图，低频可接受，不会被快速拖拽放大）。
+    /// </summary>
+    internal void SyncWindowOverrides()
+    {
+        var target = DualPaneOverridesLogic.Resolve(
+            IsSecondPaneDisplayed,
+            AppSettings.Current.ShowPreviewPane,
+            AppSettings.Current.ShowDetailsPane,
+            AppSettings.Current.ShowBookmarkBar,
+            AppSettings.Current.HideBookmarkBarInDualPane);
+
+        // 不缓存"已覆盖"状态：目标值只取决于「两栏是否在显示 + 用户设置」，
+        // 每次按实际状态收敛。BrowserTab 的两个方法在状态未变时直接返回，
+        // 重复调用不会多出 shell 视图重建。
+        // 双栏时主、副窗格都在屏，两个都要盖；退出双栏后副窗格已销毁，
+        // _secondary 为 null 时只盖主窗格（等于直接恢复用户设置）。
+        _active?.ApplyPreviewPaneVisibility(target.Preview);
+        _secondary?.ApplyPreviewPaneVisibility(target.Preview);
+        _active?.ApplyDetailsPaneVisibility(target.Details);
+        _secondary?.ApplyDetailsPaneVisibility(target.Details);
+        _window.BookmarkBar.Visibility =
+            target.Bookmark ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void SplitPaneSplitter_DragStarted(
+        object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e)
+    {
+        // 拖拽期间鼠标可能离开 5px 列，样式触发器靠这个标记维持高亮与抓手。
+        _window.SplitPaneSplitter.Tag = "Dragging";
+    }
+
     internal void SplitPaneSplitter_DragCompleted(
         object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
+        _window.SplitPaneSplitter.Tag = null;
         var total = _window.SplitLeftPane.ActualWidth + _window.SplitRightPane.ActualWidth;
         if (total <= 0 || !double.IsFinite(total)) return;
         AppSettings.Current.SecondPaneWidthRatio =
@@ -398,9 +544,30 @@ internal sealed class DualPaneController
 
     private void OnFocusedPaneChanged()
     {
+        UpdatePaneFocusVisuals();
         _window.NewFolderButton.IsEnabled = _window.FileCommandCoordinator.CanModifyFocusedFolder();
         _window.FileCommandCoordinator.UpdatePasteButton();
         _window.FileCommandCoordinator.SyncSelectionButtonsAndStatusBar();
+    }
+
+    /// <summary>非活动窗格导航条的透明度：降一档对比，仍能读清路径。</summary>
+    private const double InactivePaneChromeOpacity = 0.7;
+
+    /// <summary>
+    /// 把焦点状态接到视觉上：活动窗格顶部 2px 强调线，另一侧回落到分割线色；
+    /// 副窗格导航条在非活动时压一档透明度。两个样式只有画刷与边宽相同，
+    /// 切换焦点不改布局，shell 视图不会因此重建或重排。
+    /// </summary>
+    private void UpdatePaneFocusVisuals()
+    {
+        if (_window.TryFindResource("ActivePaneFrameStyle") is not Style active ||
+            _window.TryFindResource("InactivePaneFrameStyle") is not Style inactive)
+        {
+            return;
+        }
+        _window.SplitLeftFrame.Style = _secondaryHasFocus ? inactive : active;
+        _window.SplitRightFrame.Style = _secondaryHasFocus ? active : inactive;
+        _window.SecondaryNavBar.Opacity = _secondaryHasFocus ? 1 : InactivePaneChromeOpacity;
     }
 
     private void SyncSecondaryNavigationBar()

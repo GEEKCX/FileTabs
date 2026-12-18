@@ -916,7 +916,9 @@ internal sealed class OmniboxSearchCoordinator
         if (_window.SearchResultsPanel.Visibility != Visibility.Visible) return;
         var available = _window.BodyGrid.ActualWidth;
         if (available <= 0) return;
-        var bodyNeed = _window.DualPaneController.IsSecondPaneVisible ? DualPaneMinBodyWidth : 0;
+        // 按"双栏此刻是否真的显示"算：窗口较窄时双栏已折成单栏，主体只剩
+        // 主窗格，不该再为两栏 + 中缝预留宽度。
+        var bodyNeed = _window.DualPaneController.IsSecondPaneDisplayed ? DualPaneMinBodyWidth : 0;
         var room = available - bodyNeed;
         if (room < MinSearchPanelWidth)
         {

@@ -239,6 +239,10 @@ internal sealed class TabStripController
         try
         {
             tab.Materialize();
+            // 双栏时新物化的主窗格要立刻套上窗口级覆盖（预览/详细信息窗格、
+            // 书签栏）；赶在首次导航之前设置，shell 建视图时直接按 Hide 建，
+            // 不用再重建一次。单栏时这一步只是按用户设置重复设值。
+            _window.DualPaneController.SyncWindowOverrides();
             StartupTiming.Mark($"tab-materialize {tab.Title}");
             if (tab.Host is { } host)
             {
