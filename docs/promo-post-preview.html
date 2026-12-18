@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FileTabs v1.6.4 推广帖预览（精简实战版）</title>
+  <style>
+    :root {
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --border: #d8dee4;
+      --text: #1f2328;
+      --muted: #59636e;
+      --accent: #0078d4;
+      --accent-soft: #eef6ff;
+      --code-bg: #f1f4f8;
+      --shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 16px 64px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      line-height: 1.78;
+      -webkit-font-smoothing: antialiased;
+    }
+    .page { max-width: 820px; margin: 0 auto; }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding: 14px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 12px;
+    }
+    .tabs { display: flex; gap: 8px; }
+    button {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 6px 13px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+    button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.copy-btn {
+      background: #0f172a;
+      border-color: #0f172a;
+      color: #fff;
+    }
+    button.copy-btn:hover { background: #1e293b; color: #fff; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 36px 40px;
+      box-shadow: var(--shadow);
+    }
+    h1 {
+      margin: 0 0 20px;
+      font-size: 22px;
+      line-height: 1.45;
+      color: #0f172a;
+    }
+    p { margin: 0 0 14px; font-size: 15px; }
+    ol, ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin-bottom: 8px; font-size: 15px; }
+    code {
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--code-bg);
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 13px;
+      color: #0f172a;
+    }
+    figure {
+      margin: 18px 0;
+      padding: 10px;
+      border: 1px solid #e5eaf0;
+      border-radius: 10px;
+      background: #fafbfc;
+    }
+    figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 6px;
+    }
+    figcaption {
+      margin-top: 8px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .hidden { display: none; }
+    @media (max-width: 700px) {
+      .card { padding: 24px 20px; }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="topbar">
+      <div class="topbar-left">
+        <span class="badge">v1.6.4 精简实战版</span>
+        <span>源文件：<code>docs/promo-post.md</code></span>
+      </div>
+      <div class="tabs">
+        <button id="btnLong" class="active" onclick="switchMode('long')">V2EX 首发版</button>
+        <button id="btnShort" onclick="switchMode('short')">小红书 / 即刻版</button>
+        <button id="btnCopy" class="copy-btn" onclick="copyCurrent()">复制带图 Markdown</button>
+      </div>
+    </div>
+
+    <article id="viewLong" class="card">
+      <h1>Clover 原生平替 FileTabs：不重画文件列表，给 Win11 补上顶部书签栏、双栏和会话恢复（开源）</h1>
+
+      <p>市面上大部分第三方文件管理器（包括 Files App），装完最难受的一点是<strong>自己重画了文件列表</strong>——右键里的 7-Zip、Git、网盘菜单变慢甚至消失，缩略图和 OneDrive 状态也经常错乱。</p>
+      <p>但原生这边也不好用：Clover 多年停更闪退，360 文件夹太重，Win11 自带的标签页又<strong>没有顶部书签栏、关窗标签直接清空、也没有双栏</strong>。</p>
+      <p>我不是程序员，只是带书签栏的资源管理器用了很多年戒不掉，干脆自己手搓了一个开源版本 <strong>FileTabs</strong>（v1.6.4，Windows 10/11 x64）。</p>
+      <p><strong>核心做法反过来：文件列表一行不重画，直接嵌 Windows 原生 Explorer 视图。</strong> 右键菜单、缩略图、拖放和云盘状态 100% 走系统原生，外面只补最刚需的四件事：</p>
+
+      <ol>
+        <li><strong>顶部书签栏</strong>：文件和文件夹都能直接拖上去，点一下直达。</li>
+        <li><strong>不丢标签</strong>：固定标签、<code>Ctrl+Shift+T</code> 重开、退出和崩溃自动恢复，支持命名工作区一键切换整组目录。</li>
+        <li><strong>双栏对照</strong>：一键分屏，<code>Ctrl+Shift+C / M</code> 直接把选中项复制或移动到另一栏。</li>
+        <li><strong>双引擎搜索</strong>：装了 Everything 就走全盘秒搜（按文档 / 图片 / 视频 / 音频 / 压缩包 / 程序 / 文件夹筛选）；没装 Everything 自动切回本地目录搜索，<code>Ctrl+Shift+F</code> 实时过滤当前目录。</li>
+      </ol>
+
+      <figure>
+        <img src="./screenshots/demo.gif" alt="FileTabs 界面演示" />
+        <figcaption>功能演示：多标签、顶部书签栏、双栏对照与原生文件列表</figcaption>
+      </figure>
+
+      <div class="grid-2">
+        <figure>
+          <img src="./screenshots/01-main.png" alt="FileTabs 主界面" />
+          <figcaption>主界面</figcaption>
+        </figure>
+        <figure>
+          <img src="./screenshots/02-dual-pane.png" alt="FileTabs 双栏视图" />
+          <figcaption>双栏并排</figcaption>
+        </figure>
+      </div>
+
+      <p><strong>下载与源码（开源免费，无广告无联网，配置全在本地）：</strong></p>
+      <ul>
+        <li>GitHub：<a href="https://github.com/GEEKCX/FileTabs" target="_blank">https://github.com/GEEKCX/FileTabs</a></li>
+        <li>v1.6.4 下载：<a href="https://github.com/GEEKCX/FileTabs/releases/tag/v1.6.4" target="_blank">https://github.com/GEEKCX/FileTabs/releases/tag/v1.6.4</a>（提供免 UAC 安装版 + 单文件便携版，卸载自动还原原生 Explorer 关联）</li>
+      </ul>
+
+      <p>个人项目没买代码签名，首次打开若弹出 SmartScreen 点「更多信息 → 仍要运行」即可，Release 附带 SHA-256 校验，源码可直接自编。用着有 Bug 直接回帖或提 Issue。</p>
+    </article>
+
+    <article id="viewShort" class="card hidden">
+      <h1>Clover 停更找不到平替，非程序员自己搓了个带书签栏的 Win11 资源管理器</h1>
+      <p>Win11 虽然自带了标签页，但还是没有 Chrome 那种<strong>顶部书签栏</strong>，关窗标签也没了。<br />
+      试了一圈第三方文件管理器，基本都是自绘列表，右键菜单卡、网盘图标乱。</p>
+      <p>Clover 停更、360 文件夹不顺手，干脆自己手搓了一个开源免费工具 <strong>FileTabs（v1.6.4）</strong>：</p>
+      <ul>
+        <li>直接套 Windows 原生文件列表，右键菜单和缩略图完全不变</li>
+        <li>顶部常驻书签栏，常用文件夹和单个文件直接拖上去</li>
+        <li>退出自动恢复标签 + 双栏并排 + Everything 分类秒搜（没装 Everything 也能本地搜）</li>
+        <li>免管理员安装 / 单文件便携版，无广告不联网，卸载自动还原系统设置</li>
+      </ul>
+      <p>GitHub 搜 <code>GEEKCX/FileTabs</code> 直接下，Clover 老用户可以试试看。</p>
+
+      <div class="grid-2">
+        <figure>
+          <img src="./screenshots/demo.gif" alt="FileTabs 界面演示" />
+          <figcaption>界面演示</figcaption>
+        </figure>
+        <figure>
+          <img src="./screenshots/02-dual-pane.png" alt="FileTabs 双栏视图" />
+          <figcaption>双栏并排</figcaption>
+        </figure>
+      </div>
+    </article>
+  </div>
+
+  <script>
+    let currentMode = 'long';
+    const longMd = `# Clover 原生平替 FileTabs：不重画文件列表，给 Win11 补上顶部书签栏、双栏和会话恢复（开源）
+
+市面上大部分第三方文件管理器（包括 Files App），装完最难受的一点是**自己重画了文件列表**——右键里的 7-Zip、Git、网盘菜单变慢甚至消失，缩略图和 OneDrive 状态也经常错乱。
+
+但原生这边也不好用：Clover 多年停更闪退，360 文件夹太重，Win11 自带的标签页又**没有顶部书签栏、关窗标签直接清空、也没有双栏**。
+
+我不是程序员，只是带书签栏的资源管理器用了很多年戒不掉，干脆自己手搓了一个开源版本 **FileTabs**（v1.6.4，Windows 10/11 x64）。
+
+**核心做法反过来：文件列表一行不重画，直接嵌 Windows 原生 Explorer 视图。** 右键菜单、缩略图、拖放和云盘状态 100% 走系统原生，外面只补最刚需的四件事：
+
+1. **顶部书签栏**：文件和文件夹都能直接拖上去，点一下直达。
+2. **不丢标签**：固定标签、\`Ctrl+Shift+T\` 重开、退出和崩溃自动恢复，支持命名工作区一键切换整组目录。
+3. **双栏对照**：一键分屏，\`Ctrl+Shift+C / M\` 直接把选中项复制或移动到另一栏。
+4. **双引擎搜索**：装了 Everything 就走全盘秒搜（按文档 / 图片 / 视频 / 音频 / 压缩包 / 程序 / 文件夹筛选）；没装 Everything 自动切回本地目录搜索，\`Ctrl+Shift+F\` 实时过滤当前目录。
+
+![FileTabs 界面演示](https://raw.githubusercontent.com/GEEKCX/FileTabs/master/docs/screenshots/demo.gif)
+
+![FileTabs 主界面](https://raw.githubusercontent.com/GEEKCX/FileTabs/master/docs/screenshots/01-main.png)
+
+![FileTabs 双栏视图](https://raw.githubusercontent.com/GEEKCX/FileTabs/master/docs/screenshots/02-dual-pane.png)
+
+**下载与源码（开源免费，无广告无联网，配置全在本地）：**
+- GitHub：https://github.com/GEEKCX/FileTabs
+- v1.6.4 下载：https://github.com/GEEKCX/FileTabs/releases/tag/v1.6.4（提供免 UAC 安装版 + 单文件便携版，卸载自动还原原生 Explorer 关联）
+
+个人项目没买代码签名，首次打开若弹出 SmartScreen 点「更多信息 → 仍要运行」即可，Release 附带 SHA-256 校验，源码可直接自编。用着有 Bug 直接回帖或提 Issue。`;
+
+    const shortMd = `Clover 停更找不到平替，非程序员自己搓了个带书签栏的 Win11 资源管理器
+
+Win11 虽然自带了标签页，但还是没有 Chrome 那种**顶部书签栏**，关窗标签也没了。
+试了一圈第三方文件管理器，基本都是自绘列表，右键菜单卡、网盘图标乱。
+
+Clover 停更、360 文件夹不顺手，干脆自己手搓了一个开源免费工具 **FileTabs（v1.6.4）**：
+- 直接套 Windows 原生文件列表，右键菜单和缩略图完全不变
+- 顶部常驻书签栏，常用文件夹和单个文件直接拖上去
+- 退出自动恢复标签 + 双栏并排 + Everything 分类秒搜（没装 Everything 也能本地搜）
+- 免管理员安装 / 单文件便携版，无广告不联网，卸载自动还原系统设置
+
+GitHub 搜 \`GEEKCX/FileTabs\` 直接下，Clover 老用户可以试试看。
+
+![FileTabs 界面演示](https://raw.githubusercontent.com/GEEKCX/FileTabs/master/docs/screenshots/demo.gif)
+
+![FileTabs 双栏视图](https://raw.githubusercontent.com/GEEKCX/FileTabs/master/docs/screenshots/02-dual-pane.png)`;
+
+    function switchMode(mode) {
+      currentMode = mode;
+      document.getElementById('viewLong').classList.toggle('hidden', mode !== 'long');
+      document.getElementById('viewShort').classList.toggle('hidden', mode !== 'short');
+      document.getElementById('btnLong').classList.toggle('active', mode === 'long');
+      document.getElementById('btnShort').classList.toggle('active', mode === 'short');
+    }
+
+    async function copyCurrent() {
+      const text = currentMode === 'long' ? longMd : shortMd;
+      const btn = document.getElementById('btnCopy');
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = '已复制（含图片链接）✓';
+        setTimeout(() => btn.textContent = '复制带图 Markdown', 1800);
+      } catch {
+        prompt('请手动复制：', text);
+      }
+    }
+  </script>
+</body>
+</html>
