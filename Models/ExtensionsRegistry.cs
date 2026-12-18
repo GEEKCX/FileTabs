@@ -40,7 +40,7 @@ public sealed class ExtensionsContext
 }
 
 /// <summary>
-/// 扩展功能注册表：6 个内置扩展的唯一真源。新增功能时在静态构造里
+/// 扩展功能注册表：7 个内置扩展的唯一真源。新增功能时在静态构造里
 /// 追加一个 Register 调用即可同时获得开关中心条目、工具栏按钮与
 /// 命令面板检索；不引入插件加载系统。
 /// 所有内置扩展默认关闭（开关状态在 AppSettings.Extensions 中，缺省即 false）。
@@ -116,6 +116,13 @@ public static class ExtensionsRegistry
             DefaultHeight: 580,
             MinWidth: 620,
             MinHeight: 460));
+
+        Register(new ExtensionFeature(
+            "nekodrop-send",
+            "NekoDrop 互传",
+            "启动本机 NekoDrop；有选中项时直接交给它发送。",
+            LucideIconKind.Send,
+            ExtensionPresentation.Custom));
 
         // DropPoint / QuickLook 保持各自专属窗口，由 MainWindow 的 Custom 启动器托管。
         Register(new ExtensionFeature(

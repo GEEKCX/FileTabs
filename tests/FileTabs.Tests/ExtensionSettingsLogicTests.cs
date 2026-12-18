@@ -14,7 +14,7 @@ public sealed class ExtensionSettingsLogicTests
         foreach (var id in new[]
                  {
                      "folder-template", "batch-rename", "folder-inventory",
-                     "folder-cleanup", "droppoint", "quick-look",
+                     "folder-cleanup", "nekodrop-send", "droppoint", "quick-look",
                  })
         {
             Assert.False(ExtensionSettingsLogic.IsEnabled(settings, id));

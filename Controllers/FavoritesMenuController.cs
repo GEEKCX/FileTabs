@@ -22,6 +22,10 @@ namespace FileTabs;
 internal sealed class FavoritesMenuController
 {
     private const int MaxSubmenuItems = 20;
+    private const double MaxSubmenuHeight = 460;
+    private const double SubmenuMinHeight = 120;
+    // Popup 根 StackPanel 的 Margin(10) 加上阴影留白，避免滚动条贴到屏幕边缘。
+    private const double SubmenuBottomPadding = 24;
 
     private readonly MainWindow _window;
     private readonly IReadOnlyList<FavoriteMenuEntry> _entries = FavoriteMenuLogic.BuildPrimaryEntries();
@@ -212,11 +216,42 @@ internal sealed class FavoritesMenuController
         // 两个卡片在同一个 StackPanel 里，行坐标直接换算到一级卡片，
         // 不用经过屏幕坐标（卡片的 Margin 只影响它在 Popup 里的位置）。
         var offset = row.TranslatePoint(new Point(0, 0), _window.FavoritesMenuCard);
+        var top = Math.Max(0, offset.Y - 4);
         _submenuRow = row;
         _submenuAction = entry.Action;
         _window.FavoritesSubmenuItems.ItemsSource = BuildSubmenuRows(entry.Action, tab);
-        _window.FavoritesSubmenuCard.Margin = new Thickness(8, Math.Max(0, offset.Y - 4), 0, 0);
+        // 历史记录 / 命令最多 20 项，不限高会把面板拉出屏幕；按剩余工作区
+        // 计算滚动高度，靠底部时把子菜单整体上移而不是截断。
+        var maxHeight = ComputeSubmenuMaxHeight(top);
+        if (maxHeight < SubmenuMinHeight)
+        {
+            top = Math.Max(0, top - (SubmenuMinHeight - maxHeight));
+            maxHeight = ComputeSubmenuMaxHeight(top);
+        }
+        _window.FavoritesSubmenuScroll.MaxHeight = Math.Max(SubmenuMinHeight, maxHeight);
+        _window.FavoritesSubmenuScroll.ScrollToTop();
+        _window.FavoritesSubmenuCard.Margin = new Thickness(8, top, 0, 0);
         _window.FavoritesSubmenuCard.Visibility = Visibility.Visible;
+    }
+
+    private double ComputeSubmenuMaxHeight(double topInCard)
+    {
+        try
+        {
+            var source = PresentationSource.FromVisual(_window);
+            var scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            if (scaleY <= 0) scaleY = 1.0;
+            var cardOrigin = _window.FavoritesMenuCard.PointToScreen(new Point(0, 0));
+            var submenuTop = cardOrigin.Y + topInCard * scaleY;
+            var screen = System.Windows.Forms.Screen.FromPoint(
+                new System.Drawing.Point((int)cardOrigin.X, (int)submenuTop));
+            var available = (screen.WorkingArea.Bottom - submenuTop) / scaleY - SubmenuBottomPadding;
+            return Math.Min(available, MaxSubmenuHeight);
+        }
+        catch (InvalidOperationException)
+        {
+            return MaxSubmenuHeight;
+        }
     }
 
     internal sealed record SubmenuRow(

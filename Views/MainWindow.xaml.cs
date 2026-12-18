@@ -580,22 +580,7 @@ public partial class MainWindow : FluentWindow
     private void ApplyAppearanceSettings()
     {
         BookmarkController.ApplyBookmarkBarVisibility(AppSettings.Current.ShowBookmarkBar);
-        // IsChecked raises Checked/Unchecked synchronously. During startup those
-        // handlers must not save settings or rebuild shell views; they only
-        // mirror the persisted state.
-        IsApplyingAppearanceSettings = true;
-        try
-        {
-            ShowBookmarkBarMenuItem.IsChecked = AppSettings.Current.ShowBookmarkBar;
-            ShowNativeSidebarMenuItem.IsChecked = AppSettings.Current.ShowNativeSidebar;
-            ShowNativeCommandBarMenuItem.IsChecked = AppSettings.Current.ShowNativeCommandBar;
-            ShowDetailsPaneMenuItem.IsChecked = AppSettings.Current.ShowDetailsPane;
-            ShowPreviewPaneMenuItem.IsChecked = AppSettings.Current.ShowPreviewPane;
-        }
-        finally
-        {
-            IsApplyingAppearanceSettings = false;
-        }
+        SyncAppearanceMenuChecks();
         if (!Enum.TryParse<AppTheme>(AppSettings.Current.Theme, out var parsedTheme))
         {
             parsedTheme = AppTheme.FollowSystem;
@@ -613,6 +598,27 @@ public partial class MainWindow : FluentWindow
             tab.ApplyPreviewPaneVisibility(AppSettings.Current.ShowPreviewPane);
         }
         OmniboxSearchCoordinator.ApplySearchSort();
+    }
+
+    /// <summary>
+    /// 把外观相关的菜单勾选同步为当前设置。IsChecked 会同步触发 Checked/Unchecked
+    /// 处理器，所以用 IsApplyingAppearanceSettings 屏蔽副作用，实际可见性由调用方显式套用。
+    /// </summary>
+    private void SyncAppearanceMenuChecks()
+    {
+        IsApplyingAppearanceSettings = true;
+        try
+        {
+            ShowBookmarkBarMenuItem.IsChecked = AppSettings.Current.ShowBookmarkBar;
+            ShowNativeSidebarMenuItem.IsChecked = AppSettings.Current.ShowNativeSidebar;
+            ShowNativeCommandBarMenuItem.IsChecked = AppSettings.Current.ShowNativeCommandBar;
+            ShowDetailsPaneMenuItem.IsChecked = AppSettings.Current.ShowDetailsPane;
+            ShowPreviewPaneMenuItem.IsChecked = AppSettings.Current.ShowPreviewPane;
+        }
+        finally
+        {
+            IsApplyingAppearanceSettings = false;
+        }
     }
 
     /// <summary>
@@ -763,6 +769,9 @@ public partial class MainWindow : FluentWindow
         var theme = AppSettings.Current.Theme;
         var nativeCommandBar = AppSettings.Current.ShowNativeCommandBar;
         var previewPane = AppSettings.Current.ShowPreviewPane;
+        var detailsPane = AppSettings.Current.ShowDetailsPane;
+        var bookmarkBar = AppSettings.Current.ShowBookmarkBar;
+        var nativeSidebar = AppSettings.Current.ShowNativeSidebar;
         var window = new SettingsWindow { Owner = this };
         window.ShowDialog();
         ApplyCaptureExplorerSetting();
@@ -775,6 +784,7 @@ public partial class MainWindow : FluentWindow
                 tab.ApplyShellTheme();
             }
         }
+        SyncAppearanceMenuChecks();
         if (AppSettings.Current.ShowNativeCommandBar != nativeCommandBar)
         {
             foreach (var tab in AllTabs())
@@ -782,24 +792,30 @@ public partial class MainWindow : FluentWindow
                 tab.ApplyNativeCommandBarVisibility(AppSettings.Current.ShowNativeCommandBar);
             }
         }
+        if (AppSettings.Current.ShowNativeSidebar != nativeSidebar)
+        {
+            foreach (var tab in AllTabs())
+            {
+                tab.ApplyNativeSidebarVisibility(AppSettings.Current.ShowNativeSidebar);
+            }
+        }
         if (AppSettings.Current.ShowPreviewPane != previewPane)
         {
-            IsApplyingAppearanceSettings = true;
-            try
-            {
-                ShowPreviewPaneMenuItem.IsChecked = AppSettings.Current.ShowPreviewPane;
-            }
-            finally
-            {
-                IsApplyingAppearanceSettings = false;
-            }
             foreach (var tab in AllTabs())
             {
                 tab.ApplyPreviewPaneVisibility(AppSettings.Current.ShowPreviewPane);
             }
         }
+        if (AppSettings.Current.ShowDetailsPane != detailsPane)
+        {
+            foreach (var tab in AllTabs())
+            {
+                tab.ApplyDetailsPaneVisibility(AppSettings.Current.ShowDetailsPane);
+            }
+            FileCommandCoordinator.UpdateStatusBar();
+        }
         // 设置窗口里改的双栏覆盖开关（双栏时隐藏书签栏等）立即套到本窗口；
-        // 预览/详细信息在双栏显示期间也在这里收敛回「隐藏」。
+        // 预览/详细信息/书签栏在双栏显示期间也在这里收敛回「隐藏」或按设置显示。
         DualPaneController.SyncWindowOverrides();
     }
 

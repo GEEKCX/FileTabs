@@ -312,7 +312,7 @@ internal sealed class ExtensionToolbarCoordinator
         menu.IsOpen = true;
     }
 
-    /// <summary>统一调度：Window 走单实例宿主，DropPoint / QuickLook 走专属窗口。</summary>
+    /// <summary>统一调度：Window 走单实例宿主，DropPoint / QuickLook / NekoDrop 走专属入口。</summary>
     internal void LaunchExtension(ExtensionFeature feature)
     {
         if (!AppSettings.Current.IsExtensionEnabled(feature.Id)) return;
@@ -328,6 +328,35 @@ internal sealed class ExtensionToolbarCoordinator
             case ExtensionPresentation.Custom when feature.Id == "quick-look":
                 _window.FileCommandCoordinator.ShowQuickLookForFocusedSelection(showHint: true);
                 break;
+            case ExtensionPresentation.Custom when feature.Id == "nekodrop-send":
+                LaunchNekoDrop();
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 点击扩展直接启动原生 NekoDrop：有选中项时用 <c>--send</c> 交给它发送，
+    /// 没有选中项时打开主界面；未安装时提供下载页入口。
+    /// </summary>
+    private void LaunchNekoDrop()
+    {
+        var result = NekoDropSender.Launch(BuildExtensionsContext().SelectedPaths);
+        if (result.Success || result.ExecutablePath is not null)
+        {
+            _window.ShowStatusHint(result.Message);
+            return;
+        }
+
+        var answer = MessageBox.Show(
+            _window,
+            "未找到 NekoDrop，请先安装后再使用。\n是否打开 NekoDrop 下载页面？",
+            "NekoDrop 互传",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+        if (answer != MessageBoxResult.Yes) return;
+        if (!NekoDropSender.OpenReleasesPage(out var error))
+        {
+            _window.ShowStatusHint($"无法打开下载页面：{error}");
         }
     }
 

@@ -66,12 +66,13 @@ Windows 11 Explorer now includes basic tabs, yet still lacks **a browser-style b
 - **Everything integration + offline fallback (`Ctrl+F`)**: Uses [Everything](https://www.voidtools.com/) for millisecond full-disk search with a 2-second timeout guard and file-type/scope filters. **When Everything isn't installed, FileTabs automatically falls back to asynchronous local directory search** — no external dependency required.
 
 ### Extensions Switch Center (All Off by Default)
-Open the **Extensions** menu in the top-right toolbar to toggle 6 built-in productivity tools. They run as lightweight non-modal utility windows with zero third-party DLL loading:
+Open the **Extensions** menu in the top-right toolbar to toggle 7 built-in productivity tools. They run as lightweight non-modal utility windows with zero third-party DLL loading:
 
 - **Folder Templates**: Batch-generate directory trees using `{name}`, `{index}`, `{date}`, and `{month}` placeholders.
 - **Batch Rename**: Template-based renaming with live preview, conflict/illegal-character checks, and one-step undo.
 - **Folder Inventory**: Export the current directory (optionally recursive) to CSV, Markdown, or JSON in the background.
 - **Folder Cleanup**: Scan for empty folders, the largest N files, and stale files; all deletions go safely to the Recycle Bin.
+- **NekoDrop Send**: Clicking the extension launches your local [NekoDrop](https://github.com/zheznanohana/nekodrop); selected files or folders are handed over via `nekodrop.exe --send`, while with no selection it opens the NekoDrop main window directly. Transfers use AirDrop, Quick Share, Xiaomi / OPPO / Huawei Share, or LocalSend. NekoDrop must be installed separately; a download link is offered when it isn't found.
 - **QuickLook (`Ctrl+Q`)**: Instant overlay preview for images and text files, with OneDrive cloud-placeholder guards so online-only files are never accidentally downloaded.
 - **DropPoint (`Shift+CapsLock`)**: Summon a temporary drag-and-drop shelf on the active monitor to stage files across apps (browsers, chat clients, etc.).
 

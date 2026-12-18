@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -25,16 +27,22 @@ public partial class SettingsWindow : Window
     /// --silent，等于用户没要求就改了自启行为。
     /// </summary>
     private readonly bool _startWithWindowsOnOpen;
+    private readonly bool _redirectFoldersOnOpen;
     private readonly Dictionary<ShortcutAction, ShortcutBinding> _shortcuts;
+    private readonly Dictionary<ShortcutAction, ShortcutBinding> _shortcutsOnOpen;
     private readonly List<ShortcutRow> _shortcutRows = new();
     private ShortcutRow? _capturingRow;
+    private bool _saved;
 
     public SettingsWindow()
     {
         InitializeComponent();
         _shortcuts = AppSettings.Current.GetShortcutBindings();
+        _shortcutsOnOpen = _shortcuts.ToDictionary(
+            pair => pair.Key, pair => pair.Value.Clone());
         RefreshShortcutRows();
         Loaded += (_, _) => FitToWorkArea();
+        Closing += SettingsWindow_Closing;
         ThemeCombo.SelectedIndex = AppSettings.Current.Theme switch
         {
             nameof(AppTheme.Light) => 0,
@@ -47,13 +55,17 @@ public partial class SettingsWindow : Window
         RestoreLastSessionCheckBox.IsChecked = AppSettings.Current.RestoreLastSession;
         CloseToTrayCheckBox.IsChecked = AppSettings.Current.CloseToTray;
         ShowPreviewPaneCheckBox.IsChecked = AppSettings.Current.ShowPreviewPane;
+        ShowDetailsPaneCheckBox.IsChecked = AppSettings.Current.ShowDetailsPane;
+        ShowBookmarkBarCheckBox.IsChecked = AppSettings.Current.ShowBookmarkBar;
+        ShowNativeSidebarCheckBox.IsChecked = AppSettings.Current.ShowNativeSidebar;
         HideBookmarkBarInDualPaneCheckBox.IsChecked = AppSettings.Current.HideBookmarkBarInDualPane;
         FavoritesMenuCheckBox.IsChecked = AppSettings.Current.EnableFavoritesMenu;
         ShowNativeCommandBarCheckBox.IsChecked = AppSettings.Current.ShowNativeCommandBar;
         SearchSortByNameCheckBox.IsChecked = AppSettings.Current.SearchSortByName;
         FastRecycleEnabledCheckBox.IsChecked = AppSettings.Current.FastRecycleEnabled;
         CaptureExplorerCheckBox.IsChecked = AppSettings.Current.CaptureExplorer;
-        RedirectFoldersCheckBox.IsChecked = NativeRedirect.IsInstalled();
+        _redirectFoldersOnOpen = NativeRedirect.IsInstalled();
+        RedirectFoldersCheckBox.IsChecked = _redirectFoldersOnOpen;
         TerminalCombo.SelectedItem = TerminalCombo.Items
             .OfType<System.Windows.Controls.ComboBoxItem>()
             .FirstOrDefault(item => string.Equals(
@@ -78,6 +90,91 @@ public partial class SettingsWindow : Window
     /// </summary>
     private void Nav_Checked(object sender, RoutedEventArgs e)
         => ContentScroll?.ScrollToTop();
+
+    // ---------- 未保存更改 ----------
+
+    private void SettingsWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        // IsCancel 的「取消」会先把 DialogResult 置 false 再关窗；用户已经明确
+        // 表达放弃，这里不能再弹一次确认（默认按钮还是「否」，等于拦下取消）。
+        if (_saved || DialogResult == false || !HasUnsavedChanges()) return;
+        // 主窗口正在退出（应用关闭/重启）时不再拦一道确认框。
+        if (Owner is MainWindow { IsClosing: true }) return;
+        if (Application.Current?.Dispatcher.HasShutdownStarted == true) return;
+        var answer = MessageBox.Show(this,
+            "有尚未保存的更改，确定放弃这些更改吗？",
+            "FileTabs 设置", MessageBoxButton.YesNo, MessageBoxImage.Question,
+            MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) e.Cancel = true;
+    }
+
+    private bool HasUnsavedChanges()
+    {
+        if (!string.Equals(NewTabPathBox.Text.Trim(), AppSettings.Current.NewTabPath.Trim(),
+                StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (SelectedTheme().ToString() != AppSettings.Current.Theme) return true;
+        if ((ShowPreviewPaneCheckBox.IsChecked == true) != AppSettings.Current.ShowPreviewPane) return true;
+        if ((ShowDetailsPaneCheckBox.IsChecked == true) != AppSettings.Current.ShowDetailsPane) return true;
+        if ((ShowBookmarkBarCheckBox.IsChecked == true) != AppSettings.Current.ShowBookmarkBar) return true;
+        if ((ShowNativeSidebarCheckBox.IsChecked == true) != AppSettings.Current.ShowNativeSidebar) return true;
+        if ((ShowNativeCommandBarCheckBox.IsChecked == true) != AppSettings.Current.ShowNativeCommandBar) return true;
+        if ((HideBookmarkBarInDualPaneCheckBox.IsChecked == true) != AppSettings.Current.HideBookmarkBarInDualPane) return true;
+        if ((FavoritesMenuCheckBox.IsChecked == true) != AppSettings.Current.EnableFavoritesMenu) return true;
+        if ((StartWithWindowsCheckBox.IsChecked == true) != _startWithWindowsOnOpen) return true;
+        if ((RestoreLastSessionCheckBox.IsChecked == true) != AppSettings.Current.RestoreLastSession) return true;
+        if ((CloseToTrayCheckBox.IsChecked == true) != AppSettings.Current.CloseToTray) return true;
+        if ((CaptureExplorerCheckBox.IsChecked == true) != AppSettings.Current.CaptureExplorer) return true;
+        if ((RedirectFoldersCheckBox.IsChecked == true) != _redirectFoldersOnOpen) return true;
+        if (!string.Equals(SelectedTerminal(), AppSettings.Current.Terminal,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if ((SearchSortByNameCheckBox.IsChecked == true) != AppSettings.Current.SearchSortByName) return true;
+        if ((FastRecycleEnabledCheckBox.IsChecked == true) != AppSettings.Current.FastRecycleEnabled) return true;
+        if ((AutoCheckUpdatesCheckBox.IsChecked == true) != AppSettings.Current.AutoCheckUpdates) return true;
+        foreach (var (action, initial) in _shortcutsOnOpen)
+        {
+            var current = _shortcuts[action];
+            if (current.Modifiers != initial.Modifiers
+                || !string.Equals(current.Key, initial.Key, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private AppTheme SelectedTheme() => ThemeCombo.SelectedIndex switch
+    {
+        0 => AppTheme.Light,
+        1 => AppTheme.Dark,
+        _ => AppTheme.FollowSystem,
+    };
+
+    private string SelectedTerminal()
+        => (TerminalCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string
+           ?? nameof(TerminalKind.WindowsTerminal);
+
+    private void NewTabPathBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (NewTabPathErrorText.Visibility == Visibility.Visible)
+        {
+            NewTabPathErrorText.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ShowNewTabPathError(string message)
+    {
+        NewTabPathErrorText.Text = message;
+        NewTabPathErrorText.Visibility = Visibility.Visible;
+        NavTabs.IsChecked = true;
+        NewTabPathBox.Focus();
+        NewTabPathBox.SelectAll();
+    }
 
     private void FitToWorkArea()
     {
@@ -150,9 +247,12 @@ public partial class SettingsWindow : Window
     private void ShowShortcutHint(string message, bool warning = false)
     {
         ShortcutHintText.Text = message;
-        ShortcutHintText.Foreground = warning
-            ? System.Windows.Media.Brushes.OrangeRed
-            : System.Windows.Media.Brushes.Gray;
+        // 颜色改走主题资源：硬编码的 Brushes.Gray 在浅色卡片(#F7F9FB)上对比度约
+        // 3.7:1、深色卡片(#2D3843)上只有约 3:1，12px 小字达不到 4.5:1；OrangeRed
+        // 在深色卡片上同样偏暗。这两个 WPF UI 资源键随深浅主题各自取值。
+        ShortcutHintText.SetResourceReference(
+            System.Windows.Controls.TextBlock.ForegroundProperty,
+            warning ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
         ShortcutHintText.Visibility = Visibility.Visible;
     }
 
@@ -312,7 +412,7 @@ public partial class SettingsWindow : Window
     {
         if (_checkingUpdate || _downloadingUpdate) return;
         _checkingUpdate = true;
-        CheckUpdateButton.IsEnabled = false;
+        SetUpdateButtonsEnabled(false);
         UpdateStatusText.Text = "正在检查更新…";
         try
         {
@@ -355,7 +455,7 @@ public partial class SettingsWindow : Window
         finally
         {
             _checkingUpdate = false;
-            CheckUpdateButton.IsEnabled = true;
+            SetUpdateButtonsEnabled(true);
         }
     }
 
@@ -382,8 +482,7 @@ public partial class SettingsWindow : Window
         if (confirm != MessageBoxResult.OK) return;
 
         _downloadingUpdate = true;
-        CheckUpdateButton.IsEnabled = false;
-        InstallUpdateButton.IsEnabled = false;
+        SetUpdateButtonsEnabled(false);
         var progress = new Progress<double>(value =>
             UpdateStatusText.Text = $"正在下载… {value:P0}");
         try
@@ -438,18 +537,26 @@ public partial class SettingsWindow : Window
         finally
         {
             _downloadingUpdate = false;
-            CheckUpdateButton.IsEnabled = true;
-            InstallUpdateButton.IsEnabled = true;
+            SetUpdateButtonsEnabled(true);
         }
+    }
+
+    private void SetUpdateButtonsEnabled(bool enabled)
+    {
+        CheckUpdateButton.IsEnabled = enabled;
+        InstallUpdateButton.IsEnabled = enabled;
+        SkipUpdateButton.IsEnabled = enabled;
     }
 
     private void SkipUpdate_Click(object sender, RoutedEventArgs e)
     {
         if (_pendingUpdate is null) return;
-        AppSettings.Current.SkippedUpdateVersion = _pendingUpdate.Version;
+        // ClearPendingUpdate 会把 _pendingUpdate 置空，先取出提示要用的版本号。
+        var version = _pendingUpdate.Version;
+        AppSettings.Current.SkippedUpdateVersion = version;
         AppStorage.SaveSettings(AppSettings.Current);
         ClearPendingUpdate();
-        UpdateStatusText.Text = $"已跳过 v{_pendingUpdate.Version}；下一个版本仍会照常提醒。";
+        UpdateStatusText.Text = $"已跳过 v{version}；下一个版本仍会照常提醒。";
     }
 
     private void AutoCheckUpdates_Changed(object sender, RoutedEventArgs e)
@@ -524,13 +631,36 @@ public partial class SettingsWindow : Window
         }
     }
 
+    // ---------- 关于 / 外部链接 ----------
+
+    private const string RepositoryUrl = "https://github.com/GEEKCX/FileTabs";
+    private const string IssuesUrl = "https://github.com/GEEKCX/FileTabs/issues/new";
+
+    private void OpenRepository_Click(object sender, RoutedEventArgs e) => OpenExternalUrl(RepositoryUrl);
+
+    private void OpenIssues_Click(object sender, RoutedEventArgs e) => OpenExternalUrl(IssuesUrl);
+
+    private void OpenExternalUrl(string url)
+    {
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
+        {
+            AppStorage.Log($"Failed to open link {url}: {ex.Message}");
+            MessageBox.Show(this,
+                $"无法打开链接：{Environment.NewLine}{url}",
+                "FileTabs 设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void Ok_Click(object sender, RoutedEventArgs e)
     {
         var input = NewTabPathBox.Text.Trim();
         if (string.IsNullOrEmpty(input))
         {
-            MessageBox.Show(this, "路径不能为空。", "FileTabs 设置",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowNewTabPathError("路径不能为空。");
             return;
         }
 
@@ -540,8 +670,7 @@ public partial class SettingsWindow : Window
         }
         catch (Exception)
         {
-            MessageBox.Show(this, "无法识别该路径，请输入合法的文件夹路径或 shell 位置。", "FileTabs 设置",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowNewTabPathError("无法识别该路径，请输入合法的文件夹路径或 shell 位置。");
             return;
         }
 
@@ -580,6 +709,9 @@ public partial class SettingsWindow : Window
 
         AppSettings.Current.NewTabPath = input;
         AppSettings.Current.ShowPreviewPane = ShowPreviewPaneCheckBox.IsChecked == true;
+        AppSettings.Current.ShowDetailsPane = ShowDetailsPaneCheckBox.IsChecked == true;
+        AppSettings.Current.ShowBookmarkBar = ShowBookmarkBarCheckBox.IsChecked == true;
+        AppSettings.Current.ShowNativeSidebar = ShowNativeSidebarCheckBox.IsChecked == true;
         AppSettings.Current.HideBookmarkBarInDualPane =
             HideBookmarkBarInDualPaneCheckBox.IsChecked == true;
         AppSettings.Current.EnableFavoritesMenu = FavoritesMenuCheckBox.IsChecked == true;
@@ -590,22 +722,16 @@ public partial class SettingsWindow : Window
         AppSettings.Current.RestoreLastSession = RestoreLastSessionCheckBox.IsChecked == true;
         AppSettings.Current.CloseToTray = CloseToTrayCheckBox.IsChecked == true;
         AppSettings.Current.AutoCheckUpdates = AutoCheckUpdatesCheckBox.IsChecked == true;
-        AppSettings.Current.Terminal =
-            (TerminalCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string
-            ?? nameof(TerminalKind.WindowsTerminal);
+        AppSettings.Current.Terminal = SelectedTerminal();
         AppSettings.Current.RedirectFolders = wantRedirect;
         AppSettings.Current.SetShortcutBindings(_shortcuts);
-        var theme = ThemeCombo.SelectedIndex switch
-        {
-            0 => AppTheme.Light,
-            1 => AppTheme.Dark,
-            _ => AppTheme.FollowSystem,
-        };
+        var theme = SelectedTheme();
         AppSettings.Current.Theme = theme.ToString();
         ThemeManager.Apply(theme);
         AppStorage.SaveSettings(AppSettings.Current);
         (Owner as MainWindow)?.RefreshShortcuts();
         (System.Windows.Application.Current as App)?.DropPoints.ApplySettings();
+        _saved = true;
         DialogResult = true;
         Close();
     }
