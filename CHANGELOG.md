@@ -9,6 +9,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-19
+
+### Fixed
+
+- **选中文件高亮消失**：`ThemeManager.ApplyShellTheme` 不再对 `SHELLDLL_DefView` 调用 `SetWindowTheme`（它承载文件列表，重设主题会让 DirectUI 列表不再绘制选中行底色；选中状态本身仍正常）。其余外层框架节点继续同步主题并刷新，保留底部状态栏修复。
+- **底部状态栏深浅色切换残留**：同步应用 shell 子窗口主题并对相关 DirectUI 节点发送主题变更通知、强制重绘。
+
 ## [1.7.2] - 2026-12-19
 
 ### Added
