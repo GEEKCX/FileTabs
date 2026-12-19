@@ -15,7 +15,7 @@
   </p>
 
   <p>
-    <a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">Downloads (v1.7.1)</a> · <a href="./CHANGELOG.md">Changelog</a>
+    <a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">Downloads (v1.7.2)</a> · <a href="./CHANGELOG.md">Changelog</a>
   </p>
 </div>
 
@@ -103,13 +103,13 @@ Every window shortcut can be rebound under **Settings → Shortcuts** and takes 
 
 ## Download & Install
 
-Download the latest release for Windows 10/11 x64 from [GitHub Releases (v1.7.1)](https://github.com/GEEKCX/FileTabs/releases/latest):
+Download the latest release for Windows 10/11 x64 from [GitHub Releases (v1.7.2)](https://github.com/GEEKCX/FileTabs/releases/latest):
 
-- **Installer (recommended):** [`FileTabs-1.7.1-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.1/FileTabs-1.7.1-setup.exe)
+- **Installer (recommended):** [`FileTabs-1.7.2-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.2/FileTabs-1.7.2-setup.exe)
   Bilingual (English / Simplified Chinese) per-user wizard installing to `%LOCALAPPDATA%\Programs\FileTabs` with no UAC prompt. Uses a directory ReadyToRun layout for faster cold start and restores native Explorer folder associations on uninstall.
-- **Portable:** [`FileTabs-1.7.1-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.1/FileTabs-1.7.1-win-x64.exe)
+- **Portable:** [`FileTabs-1.7.2-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.2/FileTabs-1.7.2-win-x64.exe)
   Single self-contained executable with the .NET runtime bundled — no installation required.
-- **Checksums:** [`FileTabs-1.7.1-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.1/FileTabs-1.7.1-checksums.sha256)
+- **Checksums:** [`FileTabs-1.7.2-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.2/FileTabs-1.7.2-checksums.sha256)
 
 > **Optional:** Install [Everything](https://www.voidtools.com/) for instant full-disk indexing. Without it, local recursive search and all other features still work out of the box.
 >
