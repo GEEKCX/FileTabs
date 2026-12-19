@@ -9,9 +9,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-19
+
+### Added
+
+- **设置页「扩展」分类与外部工具检测**：设置页列出全部内置扩展开关（默认关闭），确认后写回设置并同步工具栏与生命周期；系统集成区块新增外部工具小节，检测 Everything（运行中 / 已安装未运行 / 未找到）与 NekoDrop 安装路径，未检测到时提供下载页入口。
+
 ### Fixed
 
+- **选中文件后工具栏剪切 / 复制 / 删除 / 重命名按钮一直是灰的**（#3）：`IShellItem::GetAttributes` 对文件（同时请求 `SFGAO_FOLDER` 与 `SFGAO_FILESYSTEM` 时前者不存在）返回 `S_FALSE(1)` 而不是 `S_OK(0)`，旧判定把 `S_FALSE` 当失败跳过该条目，使 `HasAnyFileSystemItem` 恒为 false。现在统一改为按 `hr >= 0` 判定成功。
 - **运行时深色切浅色后文件列表仍是深色**：进程级 preferred app mode 只在 shell 新建视图时读取，已建好的 DirectUI 文件列表不会跟着重绘。现在主题实际深浅变化后，各标签会重新导航重建 shell 视图（复用窗格显隐切换的离开再回来链路）；冷启动行为不变。
+- **文件夹重定向写入注册表后补充关联变更广播**：`NativeRedirect` 的安装 / 卸载 / 还原在改完注册表后调用 `SHChangeNotify(SHCNE_ASSOCCHANGED)`，让资源管理器刷新文件关联缓存。
+
+### Changed
+
+- **设置页系统集成说明补充**（#2）：注明「双击文件夹 / 驱动器时用 FileTabs 打开」保留系统默认动词（不破坏外部软件「在文件夹中显示」的选中高亮），在 Win11 上桌面双击仍会先拉起原生窗口再被接管、可能一闪而过；`NativeRedirect` 注释补充 Win11 25H2 动词解析说明。
 
 ## [1.7.0] - 2026-12-19
 

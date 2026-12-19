@@ -19,6 +19,12 @@ namespace FileTabs;
 /// can still be taken over by ExplorerCaptureService, which can read the
 /// selection).
 ///
+/// Note (Win11 25H2/26200): HKLM\...\Directory\shell and Drive\shell both have
+/// (Default) = "none", so HKCR falls through to Folder\shell\open unless HKCU
+/// overrides (Default) = "open". Do NOT set that override by default: verified
+/// to make SHOpenFolderAndSelectItems return E_ABORT (0x80004004) and lose the
+/// reveal highlight (explorer.exe /select still works).
+///
 /// The stock handler is a COM object referenced by a "DelegateExecute" GUID.
 ///
 /// Where that GUID lives matters (verified on this machine): it sits in the
@@ -60,6 +66,21 @@ public static class NativeRedirect
 
     private const string BackupRoot = @"Software\FileTabs\NativeRedirectBackup";
 
+    // Shell 的文件夹打开关联是进程内缓存：注册表写完不广播，正在运行的
+    // explorer.exe（桌面就是它）会继续用旧的处理程序——表现为"勾了重定向，
+    // 桌面双击文件夹还是先弹原生资源管理器窗口，再被接管收成标签"
+    // （GitHub issue #2）。SHCNE_ASSOCCHANGED 正是资源管理器自己刷新关联时
+    // 用的通知，Install / Uninstall 改完键必须广播一次。
+    private const uint ShcneAssocChanged = 0x08000000;
+    private const uint ShcnfIdList = 0x0000;
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(uint wEventId, uint uFlags,
+        IntPtr dwItem1, IntPtr dwItem2);
+
+    private static void NotifyAssociationsChanged()
+        => SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+
     public static bool IsInstalled()
     {
         using var command = Registry.CurrentUser.OpenSubKey(
@@ -98,20 +119,24 @@ public static class NativeRedirect
 
         // Win+E has no path argument.
         PatchVerb(WinEVerb, $"\"{exe}\"");
+        NotifyAssociationsChanged();
         AppStorage.Log("NativeRedirect installed.");
     }
 
     public static void Uninstall()
     {
+        bool touched = false;
         foreach (var verb in RedirectVerbs)
         {
-            UnpatchVerb(verb);
+            touched |= UnpatchVerb(verb);
         }
         foreach (var verb in RestoredBaseVerbs)
         {
-            UnpatchVerb(verb);
+            touched |= UnpatchVerb(verb);
         }
-        UnpatchVerb(WinEVerb);
+        touched |= UnpatchVerb(WinEVerb);
+        // 恢复到系统默认同样要广播，否则桌面还按旧关联继续拉起 FileTabs。
+        if (touched) NotifyAssociationsChanged();
 
         try
         {
@@ -138,6 +163,7 @@ public static class NativeRedirect
         }
         if (touched)
         {
+            NotifyAssociationsChanged();
             AppStorage.Log("NativeRedirect: restored Folder base-class verbs.");
         }
     }

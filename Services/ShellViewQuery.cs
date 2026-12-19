@@ -43,6 +43,15 @@ internal static class ShellViewQuery
             "explorerBrowserControl",
             BindingFlags.Instance | BindingFlags.NonPublic);
 
+    /// <summary>
+    /// COM 成功判定：S_OK(0) 与 S_FALSE(1) 都算成功。IShellItem::GetAttributes
+    /// 在"请求的位里有部分不存在"时返回 S_FALSE，但照样把已解析的属性写进 out
+    /// 参数——文件被同时请求 SFGAO_FOLDER 与 SFGAO_FILESYSTEM 时就是这种情形。
+    /// 早期版本把 S_FALSE 当成失败跳过该条目，导致选中文件后 HasAnyFileSystemItem
+    /// 恒为 false、工具栏剪切/复制/删除/重命名永远灰着（GitHub issue #3）。
+    /// </summary>
+    internal static bool Succeeded(int hr) => hr >= 0;
+
     /// <summary>O(1) 获取当前视图的项目总数。</summary>
     public static int GetItemCount(ExplorerBrowser browser)
     {
@@ -50,7 +59,7 @@ internal static class ShellViewQuery
         if (view is null) return 0;
         try
         {
-            return view.ItemCount(SvgIoAllView, out var count) == 0 ? count : 0;
+            return Succeeded(view.ItemCount(SvgIoAllView, out var count)) ? count : 0;
         }
         finally
         {
@@ -65,7 +74,7 @@ internal static class ShellViewQuery
         if (view is null) return 0;
         try
         {
-            return view.ItemCount(SvgIoSelection, out var count) == 0 ? count : 0;
+            return Succeeded(view.ItemCount(SvgIoSelection, out var count)) ? count : 0;
         }
         finally
         {
@@ -83,13 +92,13 @@ internal static class ShellViewQuery
         if (view is null) return ShellSelectionSnapshot.Empty;
         try
         {
-            if (view.ItemCount(SvgIoSelection, out var selectedCount) != 0 || selectedCount <= 0)
+            if (!Succeeded(view.ItemCount(SvgIoSelection, out var selectedCount)) || selectedCount <= 0)
             {
                 return ShellSelectionSnapshot.Empty;
             }
 
             var iidArray = IidShellItemArray;
-            if (view.Items(SvgIoSelection, ref iidArray, out var arrayObj) != 0
+            if (!Succeeded(view.Items(SvgIoSelection, ref iidArray, out var arrayObj))
                 || arrayObj is not INativeShellItemArray array)
             {
                 return ShellSelectionSnapshot.Empty;
@@ -97,7 +106,7 @@ internal static class ShellViewQuery
 
             try
             {
-                if (array.GetCount(out var count) != 0 || count == 0)
+                if (!Succeeded(array.GetCount(out var count)) || count == 0)
                 {
                     return ShellSelectionSnapshot.Empty;
                 }
@@ -108,11 +117,11 @@ internal static class ShellViewQuery
 
                 for (uint i = 0; i < count; i++)
                 {
-                    if (array.GetItemAt(i, out var item) != 0 || item is null) continue;
+                    if (!Succeeded(array.GetItemAt(i, out var item)) || item is null) continue;
                     try
                     {
                         var mask = SfgaoFolder | SfgaoFileSystem;
-                        if (item.GetAttributes(mask, out var attrs) != 0)
+                        if (!Succeeded(item.GetAttributes(mask, out var attrs)))
                         {
                             allFolders = false;
                             folderPaths = null;
@@ -130,7 +139,7 @@ internal static class ShellViewQuery
                         }
                         else if (allFolders && isFileSystem)
                         {
-                            if (item.GetDisplayName(SigdnFileSysPath, out var path) == 0
+                            if (Succeeded(item.GetDisplayName(SigdnFileSysPath, out var path))
                                 && !string.IsNullOrWhiteSpace(path)
                                 && Path.IsPathRooted(path))
                             {
@@ -183,13 +192,13 @@ internal static class ShellViewQuery
         if (view is null) return result;
         try
         {
-            if (view.ItemCount(SvgIoSelection, out var selectedCount) != 0 || selectedCount <= 0)
+            if (!Succeeded(view.ItemCount(SvgIoSelection, out var selectedCount)) || selectedCount <= 0)
             {
                 return result;
             }
 
             var iidArray = IidShellItemArray;
-            if (view.Items(SvgIoSelection, ref iidArray, out var arrayObj) != 0
+            if (!Succeeded(view.Items(SvgIoSelection, ref iidArray, out var arrayObj))
                 || arrayObj is not INativeShellItemArray array)
             {
                 return result;
@@ -197,16 +206,16 @@ internal static class ShellViewQuery
 
             try
             {
-                if (array.GetCount(out var count) != 0 || count == 0) return result;
+                if (!Succeeded(array.GetCount(out var count)) || count == 0) return result;
                 result.Capacity = (int)count;
                 for (uint i = 0; i < count; i++)
                 {
-                    if (array.GetItemAt(i, out var item) != 0 || item is null) continue;
+                    if (!Succeeded(array.GetItemAt(i, out var item)) || item is null) continue;
                     try
                     {
-                        if (item.GetAttributes(SfgaoFileSystem, out var attrs) == 0
+                        if (Succeeded(item.GetAttributes(SfgaoFileSystem, out var attrs))
                             && (attrs & SfgaoFileSystem) != 0
-                            && item.GetDisplayName(SigdnFileSysPath, out var path) == 0
+                            && Succeeded(item.GetDisplayName(SigdnFileSysPath, out var path))
                             && !string.IsNullOrWhiteSpace(path)
                             && Path.IsPathRooted(path))
                         {
@@ -239,13 +248,13 @@ internal static class ShellViewQuery
         if (view is null) return false;
         try
         {
-            if (view.ItemCount(SvgIoSelection, out var selectedCount) != 0 || selectedCount != 1)
+            if (!Succeeded(view.ItemCount(SvgIoSelection, out var selectedCount)) || selectedCount != 1)
             {
                 return false;
             }
 
             var iidArray = IidShellItemArray;
-            if (view.Items(SvgIoSelection, ref iidArray, out var arrayObj) != 0
+            if (!Succeeded(view.Items(SvgIoSelection, ref iidArray, out var arrayObj))
                 || arrayObj is not INativeShellItemArray array)
             {
                 return false;
@@ -253,10 +262,10 @@ internal static class ShellViewQuery
 
             try
             {
-                if (array.GetItemAt(0, out var item) != 0 || item is null) return false;
+                if (!Succeeded(array.GetItemAt(0, out var item)) || item is null) return false;
                 try
                 {
-                    if (item.GetDisplayName(SigdnDesktopAbsoluteParsing, out var name) == 0
+                    if (Succeeded(item.GetDisplayName(SigdnDesktopAbsoluteParsing, out var name))
                         && !string.IsNullOrWhiteSpace(name))
                     {
                         parsingName = name;
@@ -297,7 +306,7 @@ internal static class ShellViewQuery
         try
         {
             // 解析成绝对 pidl；视图里的条目是它的最后一段（相对当前文件夹的子项）。
-            if (SHParseDisplayName(fullPath, IntPtr.Zero, out pidl, 0, out _) != 0
+            if (!Succeeded(SHParseDisplayName(fullPath, IntPtr.Zero, out pidl, 0, out _))
                 || pidl == IntPtr.Zero)
             {
                 return false;
@@ -306,9 +315,9 @@ internal static class ShellViewQuery
             // 第三个参数 apt 传 null 表示沿用条目当前位置。
             childArray = Marshal.AllocHGlobal(IntPtr.Size);
             Marshal.WriteIntPtr(childArray, ILFindLastID(pidl));
-            return view.SelectAndPositionItems(
+            return Succeeded(view.SelectAndPositionItems(
                 1, childArray, IntPtr.Zero,
-                SvsiSelection | SvsiDeselectOthers | SvsiEnsureVisible | SvsiFocused) == 0;
+                SvsiSelection | SvsiDeselectOthers | SvsiEnsureVisible | SvsiFocused));
         }
         finally
         {
@@ -343,13 +352,13 @@ internal static class ShellViewQuery
         }
         var iid = IidShellView;
         var hr = native.GetCurrentView(ref iid, out var ppv);
-        if (hr != 0 || ppv == IntPtr.Zero) return false;
+        if (!Succeeded(hr) || ppv == IntPtr.Zero) return false;
 
         INativeShellView? view = null;
         try
         {
             view = (INativeShellView)Marshal.GetObjectForIUnknown(ppv);
-            return view.Refresh() == 0;
+            return Succeeded(view.Refresh());
         }
         finally
         {
@@ -367,7 +376,7 @@ internal static class ShellViewQuery
         }
         var iid = IidFolderView;
         var hr = native.GetCurrentView(ref iid, out var ppv);
-        if (hr != 0 || ppv == IntPtr.Zero) return null;
+        if (!Succeeded(hr) || ppv == IntPtr.Zero) return null;
         try
         {
             return (INativeFolderView)Marshal.GetObjectForIUnknown(ppv);
