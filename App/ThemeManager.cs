@@ -41,6 +41,39 @@ public static class ThemeManager
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
     private static extern int SetWindowTheme(IntPtr hwnd, string? subAppName, string? subIdList);
 
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
+        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+    private const uint WmThemeChanged = 0x031A;
+    private const uint SmtoAbortIfHung = 0x0002;
+    private const uint RdwInvalidate = 0x0001;
+    private const uint RdwErase = 0x0004;
+    private const uint RdwAllChildren = 0x0080;
+    private const uint RdwUpdateNow = 0x0100;
+    private const uint RdwFrame = 0x0400;
+
+    private static readonly HashSet<string> ThemedShellClasses = new(StringComparer.Ordinal)
+    {
+        "ExplorerBrowserControl",
+        "DUIViewWndClassName",
+        "DirectUIHWND",
+        "SHELLDLL_DefView",
+        "CtrlNotifySink",
+    };
+
     /// <summary>
     /// Raised on the UI thread after a theme switch has repainted the shared
     /// brushes. Windows that snapshot theme resources at construction time
@@ -168,17 +201,40 @@ public static class ThemeManager
     private static extern bool AllowDarkModeForWindow(IntPtr hwnd, bool allow);
 
     /// <summary>
-    /// Toggle the embedded shell view (Explorer file list) between light and
-    /// dark. The process-wide preferred app mode is set by Apply(); this only
-    /// re-applies the per-window opt-in after a navigation rebuilds the tree.
+    /// Toggle the embedded shell view (Explorer file list and frame-painted
+    /// status bar) between light and dark. DirectUI child windows—including
+    /// the outer frame DirectUIHWND that paints the bottom status bar—can keep
+    /// stale theme state after a runtime mode switch unless opted in and
+    /// notified with WM_THEMECHANGED + redraw.
     /// </summary>
     public static void ApplyShellTheme(IntPtr shellHwnd)
     {
         var dark = IsDarkActive();
         if (shellHwnd == IntPtr.Zero) return;
 
+        var subApp = dark ? "DarkMode_Explorer" : "Explorer";
         AllowDarkModeForWindow(shellHwnd, dark);
-        SetWindowTheme(shellHwnd, dark ? "DarkMode_Explorer" : "Explorer", null);
+        SetWindowTheme(shellHwnd, subApp, null);
+
+        var classBuf = new System.Text.StringBuilder(128);
+        _ = EnumChildWindows(shellHwnd, (child, _) =>
+        {
+            AllowDarkModeForWindow(child, dark);
+            classBuf.Clear();
+            if (GetClassName(child, classBuf, classBuf.Capacity) > 0 &&
+                ThemedShellClasses.Contains(classBuf.ToString()))
+            {
+                SetWindowTheme(child, subApp, null);
+                _ = SendMessageTimeout(child, WmThemeChanged, IntPtr.Zero, IntPtr.Zero,
+                    SmtoAbortIfHung, 200, out _);
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        _ = SendMessageTimeout(shellHwnd, WmThemeChanged, IntPtr.Zero, IntPtr.Zero,
+            SmtoAbortIfHung, 200, out _);
+        _ = RedrawWindow(shellHwnd, IntPtr.Zero, IntPtr.Zero,
+            RdwInvalidate | RdwErase | RdwFrame | RdwAllChildren | RdwUpdateNow);
     }
 
     /// <summary>

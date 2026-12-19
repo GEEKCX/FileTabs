@@ -383,7 +383,11 @@ public sealed class BrowserTab : INotifyPropertyChanged
             // 立即枚举会漏。推迟到 Background 优先级再补一次；不做定时轮询
             // （无谓烧 CPU）。InstallShellSubclass 有去重，重复调用安全。
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(
-                DispatcherPriority.Background, new Action(InstallShellSubclassTree));
+                DispatcherPriority.Background, new Action(() =>
+                {
+                    ApplyShellTheme();
+                    InstallShellSubclassTree();
+                }));
             ContinuePaneRebuild(e.NewLocation);
             SelectionStateChanged?.Invoke(this, EventArgs.Empty);
             NavigationCompleted?.Invoke(this, EventArgs.Empty);
