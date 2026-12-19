@@ -766,7 +766,7 @@ public partial class MainWindow : FluentWindow
     /// <summary>打开设置窗口（工具栏菜单与收藏夹菜单「选项」共用）。</summary>
     internal void OpenSettings()
     {
-        var theme = AppSettings.Current.Theme;
+        var wasDark = ThemeManager.IsDarkActive();
         var nativeCommandBar = AppSettings.Current.ShowNativeCommandBar;
         var previewPane = AppSettings.Current.ShowPreviewPane;
         var detailsPane = AppSettings.Current.ShowDetailsPane;
@@ -777,11 +777,12 @@ public partial class MainWindow : FluentWindow
         ApplyCaptureExplorerSetting();
         // 搜索排序开关改动后立即生效，不必等重启。
         OmniboxSearchCoordinator.ApplySearchSort();
-        if (!string.Equals(AppSettings.Current.Theme, theme, StringComparison.Ordinal))
+        // 比有效深浅而不是主题字符串：深色 → 跟随系统（系统也是深色）无需重建视图。
+        if (ThemeManager.IsDarkActive() != wasDark)
         {
             foreach (var tab in AllTabs())
             {
-                tab.ApplyShellTheme();
+                tab.RebuildShellForTheme();
             }
         }
         SyncAppearanceMenuChecks();

@@ -88,6 +88,26 @@ public sealed partial class SourceGuardTests
         Assert.Contains("ActivateNow", logic);
     }
 
+    [Fact]
+    public void RuntimeThemeSwitch_RebuildsShellViews()
+    {
+        // 进程级 preferred app mode 只在 shell 新建视图时读取，冷启动由
+        // ThemeManager.Apply 提前设好；运行时从深色切回浅色时只调
+        // ApplyShellTheme 改不了已建好的 DirectUI 列表，必须重新导航重建视图。
+        // 这条守卫防止有人把切换链路改回"只重贴 per-window 主题"。
+        var main = ReadSource("Views", "MainWindow.xaml.cs");
+        var browserTab = ReadSource("Controls", "BrowserTab.cs");
+
+        Assert.Contains("tab.RebuildShellForTheme();", main);
+        var start = browserTab.IndexOf("public void RebuildShellForTheme()", StringComparison.Ordinal);
+        Assert.True(start >= 0, "BrowserTab 缺少 RebuildShellForTheme()");
+        var end = browserTab.IndexOf("\n    }", start, StringComparison.Ordinal);
+        Assert.True(end > start, "RebuildShellForTheme() 方法体未闭合");
+        var body = browserTab[start..end];
+        Assert.Contains("ApplyShellTheme();", body);
+        Assert.Contains("RenavigateCurrentLocation();", body);
+    }
+
     /// <summary>MainWindow.xaml.cs 非空源码行的红线（PRD 第十章：&lt;= 1,500 行）。</summary>
     private const int MainWindowLineBudget = 1_500;
 

@@ -9,6 +9,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **运行时深色切浅色后文件列表仍是深色**：进程级 preferred app mode 只在 shell 新建视图时读取，已建好的 DirectUI 文件列表不会跟着重绘。现在主题实际深浅变化后，各标签会重新导航重建 shell 视图（复用窗格显隐切换的离开再回来链路）；冷启动行为不变。
+
 ## [1.7.0] - 2026-12-19
 
 ### Added

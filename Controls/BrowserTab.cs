@@ -959,6 +959,19 @@ public sealed class BrowserTab : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// 运行时切换深浅色后重建原生 shell 视图。进程级 preferred app mode 只在
+    /// shell 新建视图时读取（冷启动由 ThemeManager.Apply 提前设好），已建好的
+    /// DirectUI 文件列表不会跟着重绘，从深色切回浅色时尤其明显；重新导航会让
+    /// shell 重建视图，新视图按新模式绘制。离开再回来的链路复用自窗格显隐切换。
+    /// </summary>
+    public void RebuildShellForTheme()
+    {
+        ApplyShellTheme();
+        if (!IsMaterialized || !HasCompletedNavigation) return;
+        RenavigateCurrentLocation();
+    }
+
+    /// <summary>
     /// 把真实文件系统路径归一成 shell 能解析的形式：仅处理盘符 / UNC 路径，
     /// shell 命名空间（::{...}）与相对路径原样返回，避免 Path.GetFullPath
     /// 把 CLSID 路径拼成当前目录下的怪路径。
