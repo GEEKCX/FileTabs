@@ -317,6 +317,15 @@
                             <TextBlock Text="系统集成" FontSize="13" VerticalAlignment="Center"/>
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavExtensions" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked"
+                                 AutomationProperties.Name="扩展">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="PuzzlePiece24" FontSize="16" Margin="0,0,10,0"
+                                           VerticalAlignment="Center"/>
+                            <TextBlock Text="扩展" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="NavShortcuts" Style="{StaticResource SettingsNavItem}"
                                  GroupName="SettingsNav" Checked="Nav_Checked"
                                  AutomationProperties.Name="快捷键">
@@ -601,7 +610,7 @@
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="接管新打开的文件资源管理器窗口"
                                            Style="{StaticResource SettingsRowTitle}"/>
-                                <TextBlock Text="Win+E / 双击文件夹打开的资源管理器窗口会转为 FileTabs 标签页；按住 Ctrl+Shift 打开可临时绕过。"
+                                <TextBlock Text="Win+E / 双击文件夹打开的资源管理器窗口会转为 FileTabs 标签页；按住 Ctrl+Shift 打开可临时绕过。只开这一项时，桌面双击会先闪一下原生窗口再被接管；同时开启下面的「双击文件夹 / 驱动器时用 FileTabs 打开」才会直接打开、不闪。"
                                            Style="{StaticResource SettingsRowHint}"/>
                             </StackPanel>
                             <ui:ToggleSwitch x:Name="CaptureExplorerCheckBox" Grid.Column="1"
@@ -649,6 +658,93 @@
                             </ComboBox>
                         </Grid>
                     </Border>
+
+                    <TextBlock Text="外部工具" FontSize="13" FontWeight="SemiBold"
+                               Margin="4,16,0,0"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <TextBlock Text="不随 FileTabs 安装，由 FileTabs 在需要时调用；这里只显示本机检测状态和下载入口。"
+                               Style="{StaticResource SettingsRowHint}" Margin="4,0,0,8"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Everything 全盘搜索"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock x:Name="EverythingToolStatusText"
+                                           Text="正在检测…"
+                                           Style="{StaticResource SettingsRowHint}"
+                                           AutomationProperties.Name="Everything 状态"/>
+                            </StackPanel>
+                            <Button x:Name="EverythingDownloadButton" Grid.Column="1"
+                                    Content="打开下载页" Height="30" Padding="12,0"
+                                    Margin="16,0,0,0" Visibility="Collapsed"
+                                    Style="{StaticResource SettingsButton}"
+                                    Click="OpenEverythingDownload_Click"
+                                    AutomationProperties.Name="打开 Everything 下载页"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="NekoDrop 互传"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock x:Name="NekoDropToolStatusText"
+                                           Text="正在检测…"
+                                           Style="{StaticResource SettingsRowHint}"
+                                           AutomationProperties.Name="NekoDrop 状态"/>
+                            </StackPanel>
+                            <Button x:Name="NekoDropDownloadButton" Grid.Column="1"
+                                    Content="打开下载页" Height="30" Padding="12,0"
+                                    Margin="16,0,0,0" Visibility="Collapsed"
+                                    Style="{StaticResource SettingsButton}"
+                                    Click="OpenNekoDropDownload_Click"
+                                    AutomationProperties.Name="打开 NekoDrop 下载页"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="PanelExtensions"
+                            Visibility="{Binding IsChecked, ElementName=NavExtensions, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="扩展" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <TextBlock Text="默认全部关闭；开启后对应的工具栏图标、快捷键与菜单项才会出现。与工具栏右上角「扩展」开关中心同步，点击「确定」后生效。"
+                               Style="{StaticResource SettingsRowHint}" Margin="0,0,0,10"/>
+                    <ItemsControl x:Name="ExtensionList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SettingsRow}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal">
+                                                <local:LucideIcon Kind="{Binding Icon}" Width="15" Height="15"
+                                                                  Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding Title}"
+                                                           Style="{StaticResource SettingsRowTitle}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding Description}"
+                                                       Style="{StaticResource SettingsRowHint}"/>
+                                        </StackPanel>
+                                        <ui:ToggleSwitch Grid.Column="1" Margin="16,0,0,0"
+                                                         VerticalAlignment="Center"
+                                                         IsChecked="{Binding IsEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.AutomationId="{Binding ToggleAutomationId}"
+                                                         AutomationProperties.Name="{Binding Title}"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
 
                 <StackPanel x:Name="PanelShortcuts"
@@ -732,7 +828,7 @@
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource SettingsRow}">
-                        <TextBlock Text="拖放中转、快速预览等扩展请在工具栏右上角“扩展”中按需开启；开启后对应的工具栏图标、快捷键与菜单项才会出现。"
+                        <TextBlock Text="扩展默认全部关闭；可在左侧「扩展」或工具栏右上角「扩展」开关中心按需开启，开启后对应的工具栏图标、快捷键与菜单项才会出现。"
                                    Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
                     </Border>
                 </StackPanel>

@@ -772,8 +772,15 @@ public partial class MainWindow : FluentWindow
         var detailsPane = AppSettings.Current.ShowDetailsPane;
         var bookmarkBar = AppSettings.Current.ShowBookmarkBar;
         var nativeSidebar = AppSettings.Current.ShowNativeSidebar;
+        var extensionsBefore = ExtensionsRegistry.Snapshot().ToDictionary(
+            feature => feature.Id,
+            feature => AppSettings.Current.IsExtensionEnabled(feature.Id));
         var window = new SettingsWindow { Owner = this };
         window.ShowDialog();
+        if (window.DialogResult == true)
+        {
+            ExtensionToolbarCoordinator.ApplyExtensionsFromSettings(extensionsBefore);
+        }
         ApplyCaptureExplorerSetting();
         // 搜索排序开关改动后立即生效，不必等重启。
         OmniboxSearchCoordinator.ApplySearchSort();

@@ -108,6 +108,23 @@ public sealed partial class SourceGuardTests
         Assert.Contains("RenavigateCurrentLocation();", body);
     }
 
+    [Fact]
+    public void SettingsPage_ExposesExtensionsAndAppliesOnConfirm()
+    {
+        // 扩展默认关闭的语义由 ExtensionSettingsLogic 保证；这里守住设置页里
+        // 的扩展列表与确认后的生命周期同步，防止只存设置不刷新工具栏。
+        var settingsXaml = ReadSource("Views", "SettingsWindow.xaml");
+        var settingsCode = ReadSource("Views", "SettingsWindow.xaml.cs");
+        var main = ReadSource("Views", "MainWindow.xaml.cs");
+        var coordinator = ReadSource("Controllers", "ExtensionToolbarCoordinator.cs");
+
+        Assert.Contains("x:Name=\"PanelExtensions\"", settingsXaml);
+        Assert.Contains("x:Name=\"ExtensionList\"", settingsXaml);
+        Assert.Contains("ExtensionSettingsLogic.SetEnabled(", settingsCode);
+        Assert.Contains("ExtensionToolbarCoordinator.ApplyExtensionsFromSettings(", main);
+        Assert.Contains("internal void ApplyExtensionsFromSettings(", coordinator);
+    }
+
     /// <summary>MainWindow.xaml.cs 非空源码行的红线（PRD 第十章：&lt;= 1,500 行）。</summary>
     private const int MainWindowLineBudget = 1_500;
 

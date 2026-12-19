@@ -151,6 +151,27 @@ internal sealed class ExtensionToolbarCoordinator
         SyncExtensionButtonActiveStates();
     }
 
+    /// <summary>
+    /// 设置窗口点击「确定」后同步扩展开关：对状态有变化的扩展跑生命周期，
+    /// 再重建工具栏并刷新开关中心，避免设置页与工具栏两处状态不同步。
+    /// </summary>
+    internal void ApplyExtensionsFromSettings(IReadOnlyDictionary<string, bool> previousStates)
+    {
+        var changed = false;
+        foreach (var feature in ExtensionsRegistry.Snapshot())
+        {
+            var enabled = AppSettings.Current.IsExtensionEnabled(feature.Id);
+            var before = previousStates.TryGetValue(feature.Id, out var value) && value;
+            if (enabled == before) continue;
+            changed = true;
+            ApplyExtensionLifecycle(feature, enabled);
+        }
+        if (!changed) return;
+        RebuildExtensionToolbar();
+        RefreshExtensionSwitchRows();
+        _window.SyncToolbarMenuState();
+    }
+
     /// <summary>仅开关/排序变化时重建按钮；SizeChanged 只切 Visibility。</summary>
     private void RebuildExtensionToolbar()
     {

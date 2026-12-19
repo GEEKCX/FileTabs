@@ -31,17 +31,24 @@ public partial class SettingsWindow : Window
     private readonly Dictionary<ShortcutAction, ShortcutBinding> _shortcuts;
     private readonly Dictionary<ShortcutAction, ShortcutBinding> _shortcutsOnOpen;
     private readonly List<ShortcutRow> _shortcutRows = new();
+    private readonly List<SettingsExtensionRow> _extensionRows = new();
+    private readonly Dictionary<string, bool> _extensionsOnOpen = new(StringComparer.Ordinal);
     private ShortcutRow? _capturingRow;
     private bool _saved;
 
     public SettingsWindow()
     {
         InitializeComponent();
+        InitializeExtensionRows();
         _shortcuts = AppSettings.Current.GetShortcutBindings();
         _shortcutsOnOpen = _shortcuts.ToDictionary(
             pair => pair.Key, pair => pair.Value.Clone());
         RefreshShortcutRows();
-        Loaded += (_, _) => FitToWorkArea();
+        Loaded += async (_, _) =>
+        {
+            FitToWorkArea();
+            await RefreshExternalToolsAsync();
+        };
         Closing += SettingsWindow_Closing;
         ThemeCombo.SelectedIndex = AppSettings.Current.Theme switch
         {
@@ -91,6 +98,53 @@ public partial class SettingsWindow : Window
     private void Nav_Checked(object sender, RoutedEventArgs e)
         => ContentScroll?.ScrollToTop();
 
+    // ---------- 扩展开关 ----------
+
+    private void InitializeExtensionRows()
+    {
+        foreach (var feature in ExtensionsRegistry.Snapshot())
+        {
+            var enabled = AppSettings.Current.IsExtensionEnabled(feature.Id);
+            _extensionsOnOpen[feature.Id] = enabled;
+            _extensionRows.Add(new SettingsExtensionRow(feature, enabled));
+        }
+        ExtensionList.ItemsSource = _extensionRows;
+    }
+
+    // ---------- 外部工具状态 ----------
+
+    /// <summary>
+    /// Everything 的 IPC 查询和注册表探测都可能轻微阻塞，放到后台线程做；
+    /// 结果回来前两行显示「正在检测…」，不拦设置窗口打开。
+    /// </summary>
+    private async Task RefreshExternalToolsAsync()
+    {
+        var (everything, nekoDrop) = await Task.Run(() =>
+        (
+            ExternalTools.DetectEverything(),
+            NekoDropSender.FindExecutable()
+        ));
+        ApplyExternalToolStatus(EverythingToolStatusText, EverythingDownloadButton,
+            ExternalTools.GetEverythingStatus(everything));
+        ApplyExternalToolStatus(NekoDropToolStatusText, NekoDropDownloadButton,
+            ExternalTools.GetNekoDropStatus(nekoDrop));
+    }
+
+    private static void ApplyExternalToolStatus(
+        System.Windows.Controls.TextBlock statusText,
+        System.Windows.Controls.Button downloadButton,
+        ExternalTools.ToolStatus status)
+    {
+        statusText.Text = status.Hint;
+        downloadButton.Visibility = status.ShowDownload ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OpenEverythingDownload_Click(object sender, RoutedEventArgs e)
+        => OpenExternalUrl(ExternalTools.EverythingDownloadUrl);
+
+    private void OpenNekoDropDownload_Click(object sender, RoutedEventArgs e)
+        => OpenExternalUrl(NekoDropSender.ReleasesUrl);
+
     // ---------- 未保存更改 ----------
 
     private void SettingsWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -136,6 +190,10 @@ public partial class SettingsWindow : Window
         if ((SearchSortByNameCheckBox.IsChecked == true) != AppSettings.Current.SearchSortByName) return true;
         if ((FastRecycleEnabledCheckBox.IsChecked == true) != AppSettings.Current.FastRecycleEnabled) return true;
         if ((AutoCheckUpdatesCheckBox.IsChecked == true) != AppSettings.Current.AutoCheckUpdates) return true;
+        foreach (var row in _extensionRows)
+        {
+            if (row.IsEnabled != _extensionsOnOpen[row.Feature.Id]) return true;
+        }
         foreach (var (action, initial) in _shortcutsOnOpen)
         {
             var current = _shortcuts[action];
@@ -724,6 +782,11 @@ public partial class SettingsWindow : Window
         AppSettings.Current.AutoCheckUpdates = AutoCheckUpdatesCheckBox.IsChecked == true;
         AppSettings.Current.Terminal = SelectedTerminal();
         AppSettings.Current.RedirectFolders = wantRedirect;
+        foreach (var row in _extensionRows)
+        {
+            ExtensionSettingsLogic.SetEnabled(
+                AppSettings.Current.Extensions, row.Feature.Id, row.IsEnabled);
+        }
         AppSettings.Current.SetShortcutBindings(_shortcuts);
         var theme = SelectedTheme();
         AppSettings.Current.Theme = theme.ToString();
@@ -735,4 +798,39 @@ public partial class SettingsWindow : Window
         DialogResult = true;
         Close();
     }
+}
+
+/// <summary>设置页「扩展」列表的一行：开关双向绑定，确定时统一写回 AppSettings。</summary>
+internal sealed class SettingsExtensionRow : INotifyPropertyChanged
+{
+    private bool _isEnabled;
+
+    public SettingsExtensionRow(ExtensionFeature feature, bool isEnabled)
+    {
+        Feature = feature;
+        _isEnabled = isEnabled;
+    }
+
+    public ExtensionFeature Feature { get; }
+
+    public string Title => Feature.Title;
+
+    public string Description => Feature.Description;
+
+    public LucideIconKind Icon => Feature.Icon;
+
+    public string ToggleAutomationId => "ExtensionToggle_" + Feature.Id;
+
+    public bool IsEnabled
+    {
+        get => _isEnabled;
+        set
+        {
+            if (_isEnabled == value) return;
+            _isEnabled = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsEnabled)));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
