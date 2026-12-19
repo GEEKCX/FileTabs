@@ -9,6 +9,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-19
+
+### Added
+
+- **终端类型新增 Herdr**：设置 → 标签页与浏览的终端下拉框加入 Herdr 选项，优先启动 `%LOCALAPPDATA%\Programs\herdr-app\herdr-app.exe`，找不到时回退到 Windows Terminal / 命令提示符。
+
+### Fixed
+
+- **运行时深色切回浅色后文件列表仍是深色（1.7.1 的修复不彻底）**：进程级 preferred app mode 只在 shell 新建视图时读取，旧 `ExplorerBrowser` 实例里重新导航仍按旧模式绘制。现在有效深浅变化时把各标签的原生视图整体拆掉重建（后台标签休眠、激活标签重建），副窗格走新的 `RebuildSecondaryForTheme`，并在 `ThemeManager.Apply` 补调 `RefreshImmersiveColorPolicyState` 刷新系统配色策略缓存。
+
+### Changed
+
+- **设置页「数据与更新」并入「关于」**：左侧导航去掉独立分类，数据目录、备份恢复、更新检查与自动更新开关改在「关于」页内作为子分区展示。
+
 ## [1.7.1] - 2026-12-19
 
 ### Added
