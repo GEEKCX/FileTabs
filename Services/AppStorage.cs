@@ -356,6 +356,7 @@ public enum TerminalKind
     PowerShell,
     CommandPrompt,
     Warp,
+    Herdr,
 }
 
 /// <summary>

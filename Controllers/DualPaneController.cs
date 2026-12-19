@@ -351,6 +351,42 @@ internal sealed class DualPaneController
     }
 
     /// <summary>
+    /// 运行时有效深浅色变化后重建副窗格的原生 shell 视图。ExplorerBrowser
+    /// 只在创建时读取进程级 preferred app mode，旧实例里重新导航仍停留在旧
+    /// 主题；这里整只拆掉重建。沿用同一个 BrowserTab 对象，所以外部订阅的
+    /// 导航/选区/快捷键等事件与 SuppressNativeNavigationPane 原样保留。
+    /// </summary>
+    internal void RebuildSecondaryForTheme()
+    {
+        if (_secondary is not { IsMaterialized: true } tab) return;
+        if (tab.Host is { } oldHost) _window.SplitRightPane.Children.Remove(oldHost);
+        tab.Hibernate();
+        _secondaryInitialNavigationDone = false;
+        _expectedSecondarySyncPath = null;
+        try
+        {
+            tab.Materialize();
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Second pane materialization failed: {ex}");
+            tab.Dispose();
+            _secondary = null;
+            SetSecondPaneVisible(false);
+            return;
+        }
+        SyncWindowOverrides();
+        if (tab.Host is { } host)
+        {
+            host.Visibility = Visibility.Visible;
+            _window.SplitRightPane.Children.Add(host);
+        }
+        _window.Dispatcher.BeginInvoke(
+            DispatcherPriority.Background,
+            new Action(tab.StartInitialNavigation));
+    }
+
+    /// <summary>
     /// 主窗格 host 在 ViewContainer 与 SplitLeftPane 之间换父级。
     /// Contains 判断让重复调用幂等：未物化的标签没有 host，等
     /// EnsureTabMaterialized 时按 PrimaryHostContainer 落位即可。

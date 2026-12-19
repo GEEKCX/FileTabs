@@ -344,15 +344,6 @@
                             <TextBlock Text="搜索与文件" FontSize="13" VerticalAlignment="Center"/>
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton x:Name="NavData" Style="{StaticResource SettingsNavItem}"
-                                 GroupName="SettingsNav" Checked="Nav_Checked"
-                                 AutomationProperties.Name="数据与更新">
-                        <StackPanel Orientation="Horizontal">
-                            <ui:SymbolIcon Symbol="ArrowSync24" FontSize="16" Margin="0,0,10,0"
-                                           VerticalAlignment="Center"/>
-                            <TextBlock Text="数据与更新" FontSize="13" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </RadioButton>
                     <RadioButton x:Name="NavAbout" Style="{StaticResource SettingsNavItem}"
                                  GroupName="SettingsNav" Checked="Nav_Checked"
                                  AutomationProperties.Name="关于">
@@ -655,6 +646,7 @@
                                 <ComboBoxItem Content="PowerShell" Tag="PowerShell"/>
                                 <ComboBoxItem Content="命令提示符" Tag="CommandPrompt"/>
                                 <ComboBoxItem Content="Warp" Tag="Warp"/>
+                                <ComboBoxItem Content="Herdr" Tag="Herdr"/>
                             </ComboBox>
                         </Grid>
                     </Border>
@@ -833,78 +825,6 @@
                     </Border>
                 </StackPanel>
 
-                <StackPanel x:Name="PanelData"
-                            Visibility="{Binding IsChecked, ElementName=NavData, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="数据与更新" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                    <Border Style="{StaticResource SettingsRow}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="数据目录" Style="{StaticResource SettingsRowTitle}"/>
-                                <TextBlock x:Name="DataDirectoryText"
-                                           Style="{StaticResource SettingsRowHint}"/>
-                                <TextBlock Text="恢复会用每个文件的上一版（.bak）覆盖当前内容，完成后 FileTabs 会自动重启。"
-                                           Style="{StaticResource SettingsRowHint}"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal"
-                                        VerticalAlignment="Center" Margin="16,0,0,0">
-                                <Button Content="打开数据目录" Height="30" Padding="12,0"
-                                        Style="{StaticResource SettingsButton}"
-                                        Click="OpenDataDirectory_Click"/>
-                                <Button Content="恢复最近备份" Height="30" Padding="12,0"
-                                        Margin="8,0,0,0" Style="{StaticResource SettingsButton}"
-                                        Click="RestoreBackup_Click"/>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingsRow}">
-                        <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="更新" Style="{StaticResource SettingsRowTitle}"/>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal"
-                                            VerticalAlignment="Center" Margin="16,0,0,0">
-                                    <Button x:Name="CheckUpdateButton" Content="检查更新" Height="30" Padding="12,0"
-                                            Style="{StaticResource SettingsButton}"
-                                            Click="CheckUpdate_Click"/>
-                                    <Button x:Name="InstallUpdateButton" Content="下载并安装" Height="30" Padding="12,0"
-                                            Margin="8,0,0,0" Style="{StaticResource SettingsButton}"
-                                            Visibility="Collapsed" Click="InstallUpdate_Click"/>
-                                    <Button x:Name="SkipUpdateButton" Content="跳过此版本" Height="30" Padding="12,0"
-                                            Margin="8,0,0,0" Style="{StaticResource SettingsButton}"
-                                            Visibility="Collapsed" Click="SkipUpdate_Click"/>
-                                </StackPanel>
-                            </Grid>
-                            <TextBlock Text="检查 GitHub Releases 上的新版本；下载后校验 SHA-256，校验通过才会启动安装。"
-                                       Style="{StaticResource SettingsRowHint}"/>
-                            <TextBlock x:Name="UpdateStatusText" Text="尚未检查更新。"
-                                       Style="{StaticResource SettingsRowHint}" Margin="0,4,0,0"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource SettingsRow}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="启动后检查更新（每 24 小时一次）"
-                                       Style="{StaticResource SettingsRowTitle}"/>
-                            <ui:ToggleSwitch x:Name="AutoCheckUpdatesCheckBox" Grid.Column="1"
-                                             Margin="16,0,0,0" VerticalAlignment="Center"
-                                             AutomationProperties.Name="启动后检查更新（每 24 小时一次）"
-                                             Checked="AutoCheckUpdates_Changed"
-                                             Unchecked="AutoCheckUpdates_Changed"/>
-                        </Grid>
-                    </Border>
-                </StackPanel>
-
                 <StackPanel x:Name="PanelAbout"
                             Visibility="{Binding IsChecked, ElementName=NavAbout, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="关于" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
@@ -982,6 +902,77 @@
                                     Click="OpenIssues_Click"
                                     AutomationProperties.Name="提交 Issue"
                                     AutomationProperties.HelpText="在浏览器中打开 GitHub Issues 的新建页面"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- 「数据与更新」并入「关于」页，作为同一屏内的子分区。 -->
+                    <TextBlock Text="数据与更新" FontSize="13" FontWeight="SemiBold"
+                               Margin="4,16,0,8"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="数据目录" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock x:Name="DataDirectoryText"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                                <TextBlock Text="恢复会用每个文件的上一版（.bak）覆盖当前内容，完成后 FileTabs 会自动重启。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal"
+                                        VerticalAlignment="Center" Margin="16,0,0,0">
+                                <Button Content="打开数据目录" Height="30" Padding="12,0"
+                                        Style="{StaticResource SettingsButton}"
+                                        Click="OpenDataDirectory_Click"/>
+                                <Button Content="恢复最近备份" Height="30" Padding="12,0"
+                                        Margin="8,0,0,0" Style="{StaticResource SettingsButton}"
+                                        Click="RestoreBackup_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="更新" Style="{StaticResource SettingsRowTitle}"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal"
+                                            VerticalAlignment="Center" Margin="16,0,0,0">
+                                    <Button x:Name="CheckUpdateButton" Content="检查更新" Height="30" Padding="12,0"
+                                            Style="{StaticResource SettingsButton}"
+                                            Click="CheckUpdate_Click"/>
+                                    <Button x:Name="InstallUpdateButton" Content="下载并安装" Height="30" Padding="12,0"
+                                            Margin="8,0,0,0" Style="{StaticResource SettingsButton}"
+                                            Visibility="Collapsed" Click="InstallUpdate_Click"/>
+                                    <Button x:Name="SkipUpdateButton" Content="跳过此版本" Height="30" Padding="12,0"
+                                            Margin="8,0,0,0" Style="{StaticResource SettingsButton}"
+                                            Visibility="Collapsed" Click="SkipUpdate_Click"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="检查 GitHub Releases 上的新版本；下载后校验 SHA-256，校验通过才会启动安装。"
+                                       Style="{StaticResource SettingsRowHint}"/>
+                            <TextBlock x:Name="UpdateStatusText" Text="尚未检查更新。"
+                                       Style="{StaticResource SettingsRowHint}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="启动后检查更新（每 24 小时一次）"
+                                       Style="{StaticResource SettingsRowTitle}"/>
+                            <ui:ToggleSwitch x:Name="AutoCheckUpdatesCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="启动后检查更新（每 24 小时一次）"
+                                             Checked="AutoCheckUpdates_Changed"
+                                             Unchecked="AutoCheckUpdates_Changed"/>
                         </Grid>
                     </Border>
                 </StackPanel>

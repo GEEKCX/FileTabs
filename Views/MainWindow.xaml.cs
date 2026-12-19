@@ -785,29 +785,40 @@ public partial class MainWindow : FluentWindow
         // 搜索排序开关改动后立即生效，不必等重启。
         OmniboxSearchCoordinator.ApplySearchSort();
         // 比有效深浅而不是主题字符串：深色 → 跟随系统（系统也是深色）无需重建视图。
-        if (ThemeManager.IsDarkActive() != wasDark)
+        // 进程级 preferred app mode 只在 shell 新建视图时读取，旧 ExplorerBrowser
+        // 实例缓存主题，重新导航仍会停在旧配色；有效深浅变化时整只拆掉重建。
+        var themeChanged = ThemeManager.IsDarkActive() != wasDark;
+        if (themeChanged)
         {
-            foreach (var tab in AllTabs())
+            foreach (var tab in TabStripController.Tabs)
             {
-                tab.RebuildShellForTheme();
+                if (!tab.IsMaterialized) continue;
+                DualPaneController.DetachTabHost(tab);
+                tab.Hibernate();
+                if (ReferenceEquals(tab, TabStripController.Active))
+                {
+                    TabStripController.ShowTabLoadingOverlay(tab);
+                    TabStripController.EnsureTabMaterialized(tab);
+                }
             }
+            DualPaneController.RebuildSecondaryForTheme();
         }
         SyncAppearanceMenuChecks();
-        if (AppSettings.Current.ShowNativeCommandBar != nativeCommandBar)
+        if (!themeChanged && AppSettings.Current.ShowNativeCommandBar != nativeCommandBar)
         {
             foreach (var tab in AllTabs())
             {
                 tab.ApplyNativeCommandBarVisibility(AppSettings.Current.ShowNativeCommandBar);
             }
         }
-        if (AppSettings.Current.ShowNativeSidebar != nativeSidebar)
+        if (!themeChanged && AppSettings.Current.ShowNativeSidebar != nativeSidebar)
         {
             foreach (var tab in AllTabs())
             {
                 tab.ApplyNativeSidebarVisibility(AppSettings.Current.ShowNativeSidebar);
             }
         }
-        if (AppSettings.Current.ShowPreviewPane != previewPane)
+        if (!themeChanged && AppSettings.Current.ShowPreviewPane != previewPane)
         {
             foreach (var tab in AllTabs())
             {
@@ -816,9 +827,12 @@ public partial class MainWindow : FluentWindow
         }
         if (AppSettings.Current.ShowDetailsPane != detailsPane)
         {
-            foreach (var tab in AllTabs())
+            if (!themeChanged)
             {
-                tab.ApplyDetailsPaneVisibility(AppSettings.Current.ShowDetailsPane);
+                foreach (var tab in AllTabs())
+                {
+                    tab.ApplyDetailsPaneVisibility(AppSettings.Current.ShowDetailsPane);
+                }
             }
             FileCommandCoordinator.UpdateStatusBar();
         }

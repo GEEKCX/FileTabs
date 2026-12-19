@@ -91,21 +91,36 @@ public sealed partial class SourceGuardTests
     [Fact]
     public void RuntimeThemeSwitch_RebuildsShellViews()
     {
-        // 进程级 preferred app mode 只在 shell 新建视图时读取，冷启动由
-        // ThemeManager.Apply 提前设好；运行时从深色切回浅色时只调
-        // ApplyShellTheme 改不了已建好的 DirectUI 列表，必须重新导航重建视图。
-        // 这条守卫防止有人把切换链路改回"只重贴 per-window 主题"。
+        // 进程级 preferred app mode 只在 shell 新建视图时读取，已建好的
+        // DirectUI 列表不会跟着重绘。运行时有效深浅变化必须把原生
+        // ExplorerBrowser 整体拆掉重建（后台标签休眠、激活时重建），
+        // 不能只在旧实例里重新导航或只重贴 per-window 主题。
         var main = ReadSource("Views", "MainWindow.xaml.cs");
         var browserTab = ReadSource("Controls", "BrowserTab.cs");
+        var dualPane = ReadSource("Controllers", "DualPaneController.cs");
+        var themeManager = ReadSource("App", "ThemeManager.cs");
 
-        Assert.Contains("tab.RebuildShellForTheme();", main);
-        var start = browserTab.IndexOf("public void RebuildShellForTheme()", StringComparison.Ordinal);
-        Assert.True(start >= 0, "BrowserTab 缺少 RebuildShellForTheme()");
-        var end = browserTab.IndexOf("\n    }", start, StringComparison.Ordinal);
-        Assert.True(end > start, "RebuildShellForTheme() 方法体未闭合");
-        var body = browserTab[start..end];
-        Assert.Contains("ApplyShellTheme();", body);
-        Assert.Contains("RenavigateCurrentLocation();", body);
+        Assert.Contains("RefreshImmersiveColorPolicyState();", themeManager);
+        Assert.DoesNotContain("public void RebuildShellForTheme()", browserTab);
+        Assert.DoesNotContain("tab.RebuildShellForTheme();", main);
+
+        Assert.Contains("var themeChanged = ThemeManager.IsDarkActive() != wasDark;", main);
+        Assert.Contains("DualPaneController.DetachTabHost(tab);", main);
+        Assert.Contains("tab.Hibernate();", main);
+        Assert.Contains("TabStripController.EnsureTabMaterialized(tab);", main);
+        Assert.Contains("DualPaneController.RebuildSecondaryForTheme();", main);
+
+        var start = dualPane.IndexOf(
+            "internal void RebuildSecondaryForTheme()", StringComparison.Ordinal);
+        Assert.True(start >= 0, "DualPaneController 缺少 RebuildSecondaryForTheme()");
+        var end = dualPane.IndexOf("\n    }", start, StringComparison.Ordinal);
+        Assert.True(end > start, "RebuildSecondaryForTheme() 方法体未闭合");
+        var body = dualPane[start..end];
+        Assert.Contains("tab.Hibernate();", body);
+        Assert.Contains("tab.Materialize();", body);
+        Assert.Contains("SyncWindowOverrides();", body);
+        Assert.Contains("_window.SplitRightPane.Children.Add(host);", body);
+        Assert.Contains("tab.StartInitialNavigation", body);
     }
 
     [Fact]

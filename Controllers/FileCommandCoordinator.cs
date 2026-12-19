@@ -853,6 +853,12 @@ internal sealed class FileCommandCoordinator
                     StartWindowsTerminalOrCommandPrompt(directory);
                 }
                 break;
+            case TerminalKind.Herdr:
+                if (!TryStartHerdr(directory))
+                {
+                    StartWindowsTerminalOrCommandPrompt(directory);
+                }
+                break;
             default:
                 StartWindowsTerminalOrCommandPrompt(directory);
                 break;
@@ -903,6 +909,28 @@ internal sealed class FileCommandCoordinator
         catch (Exception)
         {
             // Warp is optional; let the caller fall back like Windows Terminal.
+            return false;
+        }
+    }
+
+    private static bool TryStartHerdr(string directory)
+    {
+        try
+        {
+            var herdr = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs", "herdr-app", "herdr-app.exe");
+            if (File.Exists(herdr))
+            {
+                StartProcess(herdr, string.Empty, directory);
+                return true;
+            }
+            StartProcess("herdr-app.exe", string.Empty, directory);
+            return true;
+        }
+        catch (Exception)
+        {
+            // Herdr is optional; let the caller fall back like Windows Terminal.
             return false;
         }
     }

@@ -35,6 +35,9 @@ public static class ThemeManager
     [DllImport("uxtheme.dll", EntryPoint = "#136")]
     private static extern void FlushMenuThemes();
 
+    [DllImport("uxtheme.dll", EntryPoint = "#104")]
+    private static extern void RefreshImmersiveColorPolicyState();
+
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
     private static extern int SetWindowTheme(IntPtr hwnd, string? subAppName, string? subIdList);
 
@@ -72,6 +75,7 @@ public static class ThemeManager
             _preferredAppModeDark = dark;
             SetPreferredAppMode(dark ? PreferredAppModeForceDark : PreferredAppModeForceLight);
             FlushMenuThemes();
+            RefreshImmersiveColorPolicyState();
         }
 
         if (dark == _currentDark)
