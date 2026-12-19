@@ -65,12 +65,13 @@ public static class ThemeManager
     private const uint RdwUpdateNow = 0x0100;
     private const uint RdwFrame = 0x0400;
 
+    // 不要加入 SHELLDLL_DefView：它承载文件列表，对它的 HWND 调 SetWindowTheme
+    // 会让 DirectUI 列表丢失选中项高亮（实测 Win11：仍能选中，但行底色不再绘制）。
     private static readonly HashSet<string> ThemedShellClasses = new(StringComparer.Ordinal)
     {
         "ExplorerBrowserControl",
         "DUIViewWndClassName",
         "DirectUIHWND",
-        "SHELLDLL_DefView",
         "CtrlNotifySink",
     };
 

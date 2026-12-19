@@ -124,6 +124,23 @@ public sealed partial class SourceGuardTests
     }
 
     [Fact]
+    public void ShellTheme_DoesNotRethemeDefViewChildren()
+    {
+        // 对 SHELLDLL_DefView 调 SetWindowTheme 会让文件列表的选中项高亮消失
+        // （列表仍能选中，但行底色不再绘制）。ThemedShellClasses 必须只覆盖
+        // 外层框架节点，不能把 DefView 加回去。
+        var themeManager = ReadSource("App", "ThemeManager.cs");
+        var start = themeManager.IndexOf("ThemedShellClasses = new", StringComparison.Ordinal);
+        Assert.True(start >= 0, "ThemeManager 缺少 ThemedShellClasses");
+        var end = themeManager.IndexOf("};", start, StringComparison.Ordinal);
+        Assert.True(end > start, "ThemedShellClasses 未闭合");
+        var block = themeManager[start..end];
+        Assert.DoesNotContain(
+            "\"" + ShellFocusTarget.DefViewClassName + "\"", block, StringComparison.Ordinal);
+        Assert.Contains("\"DirectUIHWND\"", block, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SettingsPage_ExposesExtensionsAndAppliesOnConfirm()
     {
         // 扩展默认关闭的语义由 ExtensionSettingsLogic 保证；这里守住设置页里
