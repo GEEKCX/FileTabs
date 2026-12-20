@@ -9,10 +9,14 @@ namespace FileTabs;
 public static class TabHibernationPolicy
 {
     /// <summary>
-    /// The most recently activated materialized tabs always stay alive, so a
-    /// user flipping between a few folders never pays a rebuild.
+    /// Cap on live native views: the most recently used materialized
+    /// tabs up to this many always stay alive, so an ordinary tab set ("a few
+    /// folders") never pays a rebuild when switching. Only tabs beyond that
+    /// quota are candidates. Recreating a released shell view takes noticeably
+    /// longer than flipping between live ones (worst after the working set was
+    /// trimmed), so small sets must not be released at all.
     /// </summary>
-    public const int KeepRecentCount = 3;
+    public const int MaxLiveViews = 8;
 
     /// <summary>Grace period after a tab stops being active.</summary>
     public static readonly TimeSpan IdleThreshold = TimeSpan.FromMinutes(2);
@@ -34,7 +38,7 @@ public static class TabHibernationPolicy
         foreach (var index in Enumerable.Range(0, tabs.Count)
                      .Where(index => tabs[index].IsMaterialized)
                      .OrderByDescending(index => tabs[index].LastActivatedUtc)
-                     .Take(KeepRecentCount))
+                     .Take(MaxLiveViews))
         {
             keep.Add(index);
         }

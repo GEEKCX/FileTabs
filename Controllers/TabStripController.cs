@@ -57,6 +57,7 @@ internal sealed class TabStripController
         _tabLoadingWatchdog.Tick += (_, _) => HandleTabLoadingTimeout();
         _tabHibernationTimer.Tick += (_, _) => HibernateIdleTabs();
         _tabHibernationTimer.Start();
+        _tabHoverPrefetchTimer.Tick += (_, _) => CommitHoverPrefetch();
     }
 
     /// <summary>主标签栏的运行时集合；其它领域只读它，增删与激活一律走这里。</summary>
@@ -83,9 +84,17 @@ internal sealed class TabStripController
     private System.Windows.Point _titleBarDragStart;
     private bool _isTitleBarDragArmed;
     private readonly DispatcherTimer _tabLoadingWatchdog = new() { Interval = TimeSpan.FromSeconds(3) };
-    // 后台标签休眠：每 30 秒扫一次，非活动超过 2 分钟且不在最近 3 个里的
-    // 标签释放原生 shell 视图（每个标签数 MB），下次激活时重建。
+    // 后台标签休眠：每 30 秒扫一次，活跃视图超过配额（最近使用的 8 个之外）
+    // 且空闲满 2 分钟的标签才释放原生 shell 视图（每个标签数 MB），下次激活时
+    // 重建。配额以内的标签永远不拆视图，切回零等待。
     private readonly DispatcherTimer _tabHibernationTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    // 休眠标签悬停预取：指针在休眠标签上停留约 0.2 秒才动手重建视图，
+    // 只是划过标签条不会把一串标签全部重新物化。
+    private readonly DispatcherTimer _tabHoverPrefetchTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(180),
+    };
+    private BrowserTab? _hoverPrefetchTarget;
     private BrowserTab? _loadingTab;
     private bool _loadingFallbackApplied;
 
@@ -268,6 +277,51 @@ internal sealed class TabStripController
         }
     }
 
+    /// <summary>
+    /// 悬停预取：指针在休眠标签上停留片刻后，把它的原生视图在后台重建出来
+    /// （仍不可见、不改变激活标签）。随后点击时 <see cref="ActivateTab"/> 命中的
+    /// 已经是物化（通常已导航完成）的标签，省掉切回时重建 shell 视图的等待。
+    /// 未休眠的标签调用是空操作。
+    /// </summary>
+    internal void PrefetchTab(BrowserTab tab)
+    {
+        if (_isClosing || tab.IsMaterialized || ReferenceEquals(tab, _active)) return;
+        if (!_tabs.Contains(tab)) return;
+
+        try
+        {
+            tab.Materialize();
+            // 休眠标签不在激活态，SyncWindowOverrides 管不到它；单独套上窗口级
+            // 覆盖（双栏隐藏预览/详细信息窗格），赶在首次导航前设置，shell 建
+            // 视图时直接按最终状态建，免得预取出来的视图再重建一次。
+            _window.DualPaneController.ApplyWindowOverridesTo(tab);
+            StartupTiming.Mark($"tab-prefetch {tab.Title}");
+            if (tab.Host is { } host)
+            {
+                // 不能像普通后台标签那样把宿主设成 Hidden 塞进 ViewContainer：
+                // WindowsFormsHost 只有可见时才会建出子 HWND，隐藏的宿主永远
+                // 不物化 shell 视图（实测 handle 一直是 false）。放到窗口可视区
+                // 之外的 PrefetchStage 并保持可见，视图才能真的建出来；激活该
+                // 标签时 MoveActiveHost 会把它移回正常容器。
+                _window.PrefetchStage.Children.Add(host);
+                host.Visibility = Visibility.Visible;
+            }
+            // 预取视同一次“最近使用”：休眠计时器不能马上把刚预热的视图又拆掉
+            // （用户很可能下一秒就点它）。
+            tab.LastActivatedUtc = DateTime.UtcNow;
+            _window.Dispatcher.BeginInvoke(
+                DispatcherPriority.Background,
+                new Action(tab.StartInitialNavigation));
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Tab prefetch failed for {tab.CurrentPath}: {ex}");
+            // 半成品视图不能留着：清干净，下次激活走正常的物化流程重建。
+            _window.DualPaneController.DetachTabHost(tab);
+            tab.Dispose();
+        }
+    }
+
     internal void ShowTabLoadingOverlay(BrowserTab tab)
     {
         if (!ReferenceEquals(_loadingTab, tab))
@@ -430,7 +484,9 @@ internal sealed class TabStripController
         foreach (var t in _tabs)
         {
             t.IsActive = ReferenceEquals(t, tab);
-            if (t.Host is { } host)
+            // 悬停预取的宿主暂存在窗口外、必须保持可见（隐藏就不建 HWND，
+            // 视图也就物化不出来）；它不在可视区，没必要跟着显隐。
+            if (t.Host is { } host && !_window.DualPaneController.IsHostStaged(host))
             {
                 host.Visibility = t.IsActive && t.HasCompletedNavigation
                     ? Visibility.Visible
@@ -443,6 +499,14 @@ internal sealed class TabStripController
         // 可能还留在另一个（此刻折叠的）容器里，直接显示会得到一块空白。
         // 按当前模式归位，Contains 判断保证重复调用幂等。
         _window.DualPaneController.MoveActiveHost(intoSplit: _window.DualPaneController.IsSecondPaneVisible);
+        // 从悬停预取区搬回来的宿主还没被上面的循环动过可见性，按导航状态补一次：
+        // 已导航完的立即可见，还在导航的先藏（外层有加载浮层），完成事件里会再显示。
+        if (tab.Host is { } activeHost)
+        {
+            activeHost.Visibility = tab.HasCompletedNavigation
+                ? Visibility.Visible
+                : Visibility.Hidden;
+        }
         UpdateTabCount();
         _window.AddressOmniboxController.SyncNavigationBar();
         _window.FileCommandCoordinator.UpdateStatusBar();
@@ -560,7 +624,7 @@ internal sealed class TabStripController
             _tabHibernationTimer.Stop();
             return;
         }
-        if (_tabs.Count <= TabHibernationPolicy.KeepRecentCount) return;
+        if (_tabs.Count <= TabHibernationPolicy.MaxLiveViews) return;
 
         var candidates = new TabHibernationPolicy.Candidate[_tabs.Count];
         for (var index = 0; index < _tabs.Count; index++)
@@ -718,6 +782,35 @@ internal sealed class TabStripController
         {
             ActivateTab(tab);
         }
+    }
+
+    // ---------- 休眠标签悬停预取 ----------
+    // 指针进入休眠标签先起计时，停留够久才重建视图；离开就取消。这样划过
+    // 一排标签不会把它们全部重新物化，停在目标上则点击时已经就绪。
+
+    internal void TabItem_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        if (tab.IsMaterialized || ReferenceEquals(tab, _active)) return;
+        _hoverPrefetchTarget = tab;
+        _tabHoverPrefetchTimer.Stop();
+        _tabHoverPrefetchTimer.Start();
+    }
+
+    internal void TabItem_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        if (!ReferenceEquals(tab, _hoverPrefetchTarget)) return;
+        _tabHoverPrefetchTimer.Stop();
+        _hoverPrefetchTarget = null;
+    }
+
+    private void CommitHoverPrefetch()
+    {
+        _tabHoverPrefetchTimer.Stop();
+        var tab = _hoverPrefetchTarget;
+        _hoverPrefetchTarget = null;
+        if (tab is not null) PrefetchTab(tab);
     }
 
     // The tab strip lives inside ui:TitleBar, whose own right-click handling

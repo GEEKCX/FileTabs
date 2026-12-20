@@ -364,6 +364,10 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemContainerStyle>
                                 <Style TargetType="ContentPresenter">
+                                    <!-- 休眠标签悬停预取：指针停在标签上片刻即后台重建
+                                         视图，点击切回时已就绪（见 TabStripController.PrefetchTab）。 -->
+                                    <EventSetter Event="MouseEnter" Handler="TabItem_MouseEnter"/>
+                                    <EventSetter Event="MouseLeave" Handler="TabItem_MouseLeave"/>
                                     <Style.Triggers>
                                         <!-- Keep the active tab visually on top of its neighbors -->
                                         <DataTrigger Binding="{Binding IsActive}" Value="True">
@@ -1175,6 +1179,14 @@
 
             <!-- one WindowsFormsHost per tab, stacked here; only active is visible -->
             <Grid x:Name="ViewContainer" Grid.Column="0"/>
+
+            <!-- 休眠标签悬停预取的暂存位：宿主放进来时必须保持“可见”（WindowsFormsHost
+                 只有可见时才会建出子 HWND，隐藏的宿主永远不物化 shell 视图），所以
+                 整块摆在窗口可视区之外，被窗口裁掉看不见；激活该标签时由
+                 DualPaneController.MoveActiveHost 移回 ViewContainer / SplitLeftPane。 -->
+            <Grid x:Name="PrefetchStage" Grid.Column="0"
+                  Width="800" Height="600" HorizontalAlignment="Left" VerticalAlignment="Top"
+                  Margin="-4000,0,0,0" IsHitTestVisible="False"/>
 
             <!-- 双栏视图：ViewContainer 的兄弟容器，两者互斥显示（同一时刻
                  只有一个可见，否则两块 WindowsFormsHost 会叠出 airspace）。

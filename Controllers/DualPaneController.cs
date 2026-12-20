@@ -394,19 +394,21 @@ internal sealed class DualPaneController
     internal void MoveActiveHost(bool intoSplit)
     {
         if (_active?.Host is not { } host) return;
-        if (intoSplit)
-        {
-            if (_window.SplitLeftPane.Children.Contains(host)) return;
-            _window.ViewContainer.Children.Remove(host);
-            _window.SplitLeftPane.Children.Add(host);
-        }
-        else
-        {
-            if (_window.ViewContainer.Children.Contains(host)) return;
-            _window.SplitLeftPane.Children.Remove(host);
-            _window.ViewContainer.Children.Add(host);
-        }
+        var target = intoSplit ? _window.SplitLeftPane : _window.ViewContainer;
+        if (target.Children.Contains(host)) return;
+        // 悬停预取出来的宿主暂存在窗口外的 PrefetchStage，首次激活时也要从那里搬走。
+        _window.PrefetchStage.Children.Remove(host);
+        var other = intoSplit ? _window.ViewContainer : _window.SplitLeftPane;
+        other.Children.Remove(host);
+        target.Children.Add(host);
     }
+
+    /// <summary>
+    /// 宿主是否暂存在窗口外的悬停预取区（未激活的预取标签）。那里的宿主必须
+    /// 保持可见才能建出子 HWND，别按普通后台标签的显隐规则去隐藏它。
+    /// </summary>
+    internal bool IsHostStaged(System.Windows.Forms.Integration.WindowsFormsHost host)
+        => _window.PrefetchStage.Children.Contains(host);
 
     /// <summary>
     /// 把标签宿主从任何可能的容器里摘除。双栏切换只移动 _active 的宿主，
@@ -417,6 +419,7 @@ internal sealed class DualPaneController
         if (tab.Host is not { } host) return;
         _window.ViewContainer.Children.Remove(host);
         _window.SplitLeftPane.Children.Remove(host);
+        _window.PrefetchStage.Children.Remove(host);
     }
 
     private void ApplySecondPaneWidth(double ratio)
@@ -515,12 +518,7 @@ internal sealed class DualPaneController
     /// </summary>
     internal void SyncWindowOverrides()
     {
-        var target = DualPaneOverridesLogic.Resolve(
-            IsSecondPaneDisplayed,
-            AppSettings.Current.ShowPreviewPane,
-            AppSettings.Current.ShowDetailsPane,
-            AppSettings.Current.ShowBookmarkBar,
-            AppSettings.Current.HideBookmarkBarInDualPane);
+        var target = ResolveWindowOverrides();
 
         // 不缓存"已覆盖"状态：目标值只取决于「两栏是否在显示 + 用户设置」，
         // 每次按实际状态收敛。BrowserTab 的两个方法在状态未变时直接返回，
@@ -534,6 +532,28 @@ internal sealed class DualPaneController
         _window.BookmarkBar.Visibility =
             target.Bookmark ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    /// <summary>
+    /// 按当前窗口级覆盖收敛单个标签的预览/详细信息窗格可见性。给不在激活态
+    /// 的标签用（悬停预取在后台物化休眠标签时，SyncWindowOverrides 只覆盖
+    /// _active/_secondary，管不到它）；必须在首次导航之前调用，shell 建视图
+    /// 时直接按最终状态建，不用再重建一次。
+    /// </summary>
+    internal void ApplyWindowOverridesTo(BrowserTab tab)
+    {
+        var target = ResolveWindowOverrides();
+        tab.ApplyPreviewPaneVisibility(target.Preview);
+        tab.ApplyDetailsPaneVisibility(target.Details);
+    }
+
+    private (bool Preview, bool Details, bool Bookmark) ResolveWindowOverrides()
+        => DualPaneOverridesLogic.Resolve(
+            IsSecondPaneDisplayed,
+            AppSettings.Current.ShowPreviewPane,
+            AppSettings.Current.ShowDetailsPane,
+            AppSettings.Current.ShowBookmarkBar,
+            AppSettings.Current.HideBookmarkBarInDualPane);
+
 
     internal void SplitPaneSplitter_DragStarted(
         object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e)

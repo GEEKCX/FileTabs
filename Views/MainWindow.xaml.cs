@@ -1234,6 +1234,8 @@ public partial class MainWindow : FluentWindow
     private void TabBar_DragLeave(object sender, DragEventArgs e) => TabDropCoordinator.TabBar_DragLeave(sender, e);
     private void TabBar_Drop(object sender, DragEventArgs e) => TabDropCoordinator.TabBar_Drop(sender, e);
     private void TabItem_MouseDown(object sender, MouseButtonEventArgs e) => TabStripController.TabItem_MouseDown(sender, e);
+    private void TabItem_MouseEnter(object sender, MouseEventArgs e) => TabStripController.TabItem_MouseEnter(sender, e);
+    private void TabItem_MouseLeave(object sender, MouseEventArgs e) => TabStripController.TabItem_MouseLeave(sender, e);
     private void TabItem_RightButtonUp(object sender, MouseButtonEventArgs e) => TabStripController.TabItem_RightButtonUp(sender, e);
     private void TabClose_Click(object sender, RoutedEventArgs e) => TabStripController.TabClose_Click(sender, e);
     private void TabPin_Click(object sender, RoutedEventArgs e) => TabStripController.TabPin_Click(sender, e);

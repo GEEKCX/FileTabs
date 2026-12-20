@@ -4,7 +4,7 @@
 ; the value below, which must match <Version> in FileTabs.csproj.
 
 #ifndef MyAppVersion
-#define MyAppVersion "1.7.3"
+#define MyAppVersion "1.7.4"
 #endif
 
 #define MyAppName "FileTabs"
