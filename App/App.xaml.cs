@@ -67,6 +67,10 @@ public partial class App : Application
             // UnauthorizedAccessException is the one that actually bites: when
             // the running instance is exiting, Local\ named objects can still
             // exist while their ACL denies access.
+            // 本进程是被前台程序（资源管理器或外部软件）拉起的，系统允许它
+            // 转交前台权限；不转交的话运行中的实例 SetForegroundWindow 会被
+            // 前台锁拒绝，窗口只闪不聚焦。
+            ForegroundActivation.AllowRunningInstanceToTakeForeground();
             try
             {
                 _restoreSignal = EventWaitHandle.OpenExisting(RestoreEventName);
@@ -185,6 +189,9 @@ public partial class App : Application
             main.ShowActivated = false;
             main.Show();
             main.Hide();
+            // ShowActivated 只该管静默启动这一次：不还原的话，之后从托盘、
+            // 管道或资源管理器接管重新 Show 的窗口永远不会自动激活。
+            main.ShowActivated = true;
             StartupTiming.Mark("window-hidden");
         }
 

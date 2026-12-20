@@ -88,6 +88,27 @@ public sealed partial class SourceGuardTests
     }
 
     [Fact]
+    public void ExternalOpen_ActivatesMainWindowWithForegroundHandoff()
+    {
+        // 外部软件打开文件夹时前台锁在发起方手里，必须走 ForegroundActivation
+        // 的逐级解锁，并读回 GetForegroundWindow 确认，而不是只调 Activate()。
+        var main = ReadSource("Views", "MainWindow.xaml.cs");
+        Assert.Contains("ForegroundActivation.BringToForeground(hwnd)", main);
+
+        // 第二实例与被拉起的 --api CLI 都把前台权限转交给运行中的实例。
+        var app = ReadSource("App", "App.xaml.cs");
+        Assert.Contains("ForegroundActivation.AllowRunningInstanceToTakeForeground();", app);
+        var api = ReadSource("Services", "IntegrationApi.cs");
+        Assert.Contains("ForegroundActivation.AllowRunningInstanceToTakeForeground();", api);
+
+        // 静默启动用过的 ShowActivated=false 必须还原，否则后续 Show 永不激活。
+        var silentShow = app.IndexOf("main.ShowActivated = false;", StringComparison.Ordinal);
+        var restore = app.IndexOf("main.ShowActivated = true;", StringComparison.Ordinal);
+        Assert.True(silentShow >= 0 && restore > silentShow,
+            "静默启动 Show/Hide 之后没有还原 ShowActivated");
+    }
+
+    [Fact]
     public void InstallerScript_OffersChineseAndEnglish()
     {
         var iss = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "installer.iss"));

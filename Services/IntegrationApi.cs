@@ -290,6 +290,10 @@ internal static class IntegrationApiCli
         // state / commands 有本地快照可用；open / run 必须交给运行中的实例。
         var localFallback = request.Command is "state" or "commands";
 
+        // 外部工具拉起的 CLI 进程同样是「由前台程序启动」，把前台权限转交
+        // 给运行中的实例，open 才能真正把 FileTabs 窗口带到最前面。
+        if (request.Command == "open") ForegroundActivation.AllowRunningInstanceToTakeForeground();
+
         if (TryForward(request, out var response) && response.Length > 0)
         {
             Console.WriteLine(response);

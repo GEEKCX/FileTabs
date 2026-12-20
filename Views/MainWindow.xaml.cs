@@ -710,16 +710,22 @@ public partial class MainWindow : FluentWindow
         }
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (ForegroundActivation.IsForeground(hwnd)) return;
         Activate();
-        if (IsActive) return;
-        // 发起打开动作的软件通常正持有前台锁，Activate 会被拒绝；先借用当前前台
-        // 线程输入队列切前景，再用短暂 Topmost 翻转兜底 z-order。
-        ExplorerCaptureService.BringToForeground(new WindowInteropHelper(this).Handle);
-        Activate();
-        if (IsActive) return;
+        if (ForegroundActivation.IsForeground(hwnd)) return;
+        // 发起打开动作的软件通常正持有前台锁，Activate 会被拒绝；交给
+        // ForegroundActivation 逐级解锁，最后用短暂 Topmost 翻转兜底 z-order。
+        if (ForegroundActivation.BringToForeground(hwnd)) return;
         Topmost = true;
         Topmost = false;
         Activate();
+        if (!ForegroundActivation.IsForeground(hwnd))
+        {
+            AppStorage.Log(
+                $"Foreground handoff failed: target=0x{hwnd.ToInt64():X} " +
+                $"foreground=0x{ForegroundActivation.GetForegroundWindowHandle().ToInt64():X}");
+        }
     }
 
     /// <summary>来自本程序自己 shell 视图的文件夹激活：当前标签原地导航。</summary>

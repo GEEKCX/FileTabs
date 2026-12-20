@@ -9,6 +9,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **从外部软件 / 资源管理器打开后 FileTabs 不在最前台**：外部软件触发的重定向第二实例、`--api open` 与原生 Explorer 接管路径原先只做一次 `Activate()` 或用 AttachThreadInput 直接 `SetForegroundWindow`，在前台锁仍由发起程序持有（管理员进程或现代应用时 UIPI 拒绝输入队列附加）的情况下被系统静默拒绝，窗口只在任务栏闪烁，需要手动点任务栏切回。现在第二实例与 `--api open` 进程先调用 `AllowSetForegroundWindow` 把前台权限转交运行中的实例；主窗口改用新的 `ForegroundActivation.BringToForeground`，按「输入队列附加 → Alt 解锁前台锁 → SwitchToThisWindow」逐级兜底并用 `GetForegroundWindow` 读回确认；同时修复了静默启动设置 `ShowActivated=false` 后从未还原、导致后续重新 `Show()` 的窗口不自动激活的问题。
+
 ## [1.7.4] - 2026-12-20
 
 ### Fixed

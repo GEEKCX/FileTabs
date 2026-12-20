@@ -206,31 +206,6 @@ internal sealed class ExplorerCaptureService : IDisposable
         _ = PostMessage(new IntPtr(hwnd), WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
     }
 
-    /// <summary>
-    /// Reliably transfer foreground focus to our own window even when another
-    /// app currently owns the Windows foreground lock.
-    /// </summary>
-    internal static void BringToForeground(IntPtr hwnd)
-    {
-        if (hwnd == IntPtr.Zero) return;
-        var fg = GetForegroundWindow();
-        if (fg == hwnd) return;
-
-        var currentThread = GetCurrentThreadId();
-        var fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0u;
-        var attached = fgThread != 0 && fgThread != currentThread
-            && AttachThreadInput(fgThread, currentThread, true);
-        try
-        {
-            _ = BringWindowToTop(hwnd);
-            _ = SetForegroundWindow(hwnd);
-        }
-        finally
-        {
-            if (attached) _ = AttachThreadInput(fgThread, currentThread, false);
-        }
-    }
-
     private void WinEventProc(
         IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild,
         uint threadId, uint time)
@@ -695,24 +670,6 @@ internal sealed class ExplorerCaptureService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-
-    [DllImport("user32.dll")]
-    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hwnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool BringWindowToTop(IntPtr hwnd);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
 
     private const int SW_HIDE = 0;
     private const int SW_SHOW = 5;
