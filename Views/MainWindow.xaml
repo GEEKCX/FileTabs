@@ -191,80 +191,89 @@
         </Popup>
 
         <!-- 收藏夹菜单：文件列表空白处双击后在鼠标位置弹出。卡片四周留出
-             阴影空间（Margin），StaysOpen=False 让点击外部自动收起。
-             二级菜单放在同一个 Popup 里：两个独立 Popup 会互相抢占鼠标
-             捕获，悬浮切换子菜单就收不到 MouseEnter 了。 -->
-        <Popup x:Name="FavoritesMenuPopup" Placement="Mouse" StaysOpen="False"
+             阴影空间（Margin）。
+             一级卡片和二级子菜单各用一个 Popup，两个都设 StaysOpen=True：
+             StaysOpen=False 会抢占鼠标捕获；子菜单若放进同一个 Popup，切换时
+             会改变 Popup 内容尺寸，WPF 会按鼠标锚点重新定位（翻到鼠标上方或
+             贴屏幕边缘），导致悬浮闪烁、子菜单错位。点击外部由
+             FavoritesMenuController 监听后收起。 -->
+        <Popup x:Name="FavoritesMenuPopup" Placement="Mouse" StaysOpen="True"
                AllowsTransparency="True" PopupAnimation="Fade" Closed="FavoritesMenuPopup_Closed">
-            <StackPanel Orientation="Horizontal" Margin="10">
-                <Border x:Name="FavoritesMenuCard" Focusable="True" FocusVisualStyle="{x:Null}"
-                        Padding="4" MinWidth="210" CornerRadius="10"
-                        VerticalAlignment="Top"
-                        Background="{DynamicResource FileTabs.FavoritesMenuSurfaceBrush}"
-                        BorderBrush="{DynamicResource FileTabs.FavoritesMenuBorderBrush}"
-                        BorderThickness="1"
-                        Effect="{StaticResource FavoritesMenuShadow}"
-                        PreviewKeyDown="FavoritesMenu_PreviewKeyDown">
-                    <StackPanel>
-                        <Grid Height="30" Margin="6,2,4,4">
-                            <TextBlock Text="收藏夹" FontSize="12" FontWeight="SemiBold"
-                                       VerticalAlignment="Center"
-                                       Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"/>
-                            <local:LucideIcon Kind="Star" Width="14" Height="14"
-                                              HorizontalAlignment="Right" VerticalAlignment="Center"
-                                              Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"/>
-                        </Grid>
-                        <ItemsControl x:Name="FavoritesMenuItems">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="{x:Type local:FavoriteMenuEntry}">
-                                    <Grid>
-                                        <Border x:Name="SeparatorRow" Height="1" Margin="10,4"
-                                                Visibility="Collapsed"
-                                                Background="{DynamicResource FileTabs.FavoritesMenuSeparatorBrush}"/>
-                                        <Button x:Name="RowButton" Style="{StaticResource FavoritesMenuRowStyle}"
-                                                Click="FavoritesMenuItem_Click"
-                                                MouseEnter="FavoritesMenuRow_MouseEnter">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="18"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="12"/>
-                                                </Grid.ColumnDefinitions>
-                                                <local:LucideIcon Grid.Column="0" Kind="{Binding Icon}"
-                                                                  Width="14" Height="14" VerticalAlignment="Center"
-                                                                  Foreground="{DynamicResource FileTabs.FavoritesMenuIconBrush}"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="8,0,0,0"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource FileTabs.FavoritesMenuTextBrush}"/>
-                                                <local:LucideIcon Grid.Column="2" Kind="ChevronRight"
-                                                                  Width="12" Height="12" VerticalAlignment="Center"
-                                                                  Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"
-                                                                  Visibility="{Binding HasSubmenu, Converter={StaticResource BoolToVisibility}}"/>
-                                            </Grid>
-                                        </Button>
-                                    </Grid>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsSeparator}" Value="True">
-                                            <Setter TargetName="RowButton" Property="Visibility" Value="Collapsed"/>
-                                            <Setter TargetName="SeparatorRow" Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </Border>
-                <Border x:Name="FavoritesSubmenuCard" Visibility="Collapsed"
-                        Margin="8,0,0,0" Padding="4" MinWidth="180" CornerRadius="10"
-                        VerticalAlignment="Top"
-                        Background="{DynamicResource FileTabs.FavoritesMenuSurfaceBrush}"
-                        BorderBrush="{DynamicResource FileTabs.FavoritesMenuBorderBrush}"
-                        BorderThickness="1"
-                        Effect="{StaticResource FavoritesMenuShadow}">
-                    <ScrollViewer x:Name="FavoritesSubmenuScroll"
-                                  VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled">
-                        <ItemsControl x:Name="FavoritesSubmenuItems">
+            <Border x:Name="FavoritesMenuCard" Focusable="True" FocusVisualStyle="{x:Null}"
+                    Margin="10" Padding="4" MinWidth="210" CornerRadius="10"
+                    VerticalAlignment="Top"
+                    Background="{DynamicResource FileTabs.FavoritesMenuSurfaceBrush}"
+                    BorderBrush="{DynamicResource FileTabs.FavoritesMenuBorderBrush}"
+                    BorderThickness="1"
+                    Effect="{StaticResource FavoritesMenuShadow}"
+                    PreviewKeyDown="FavoritesMenu_PreviewKeyDown">
+                <StackPanel>
+                    <Grid Height="30" Margin="6,2,4,4">
+                        <TextBlock Text="收藏夹" FontSize="12" FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"/>
+                        <local:LucideIcon Kind="Star" Width="14" Height="14"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center"
+                                          Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"/>
+                    </Grid>
+                    <ItemsControl x:Name="FavoritesMenuItems">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:FavoriteMenuEntry}">
+                                <Grid>
+                                    <Border x:Name="SeparatorRow" Height="1" Margin="10,4"
+                                            Visibility="Collapsed"
+                                            Background="{DynamicResource FileTabs.FavoritesMenuSeparatorBrush}"/>
+                                    <Button x:Name="RowButton" Style="{StaticResource FavoritesMenuRowStyle}"
+                                            Click="FavoritesMenuItem_Click"
+                                            MouseEnter="FavoritesMenuRow_MouseEnter"
+                                            MouseLeave="FavoritesMenuRow_MouseLeave">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="18"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="12"/>
+                                            </Grid.ColumnDefinitions>
+                                            <local:LucideIcon Grid.Column="0" Kind="{Binding Icon}"
+                                                              Width="14" Height="14" VerticalAlignment="Center"
+                                                              Foreground="{DynamicResource FileTabs.FavoritesMenuIconBrush}"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="8,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource FileTabs.FavoritesMenuTextBrush}"/>
+                                            <local:LucideIcon Grid.Column="2" Kind="ChevronRight"
+                                                              Width="12" Height="12" VerticalAlignment="Center"
+                                                              Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"
+                                                              Visibility="{Binding HasSubmenu, Converter={StaticResource BoolToVisibility}}"/>
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsSeparator}" Value="True">
+                                        <Setter TargetName="RowButton" Property="Visibility" Value="Collapsed"/>
+                                        <Setter TargetName="SeparatorRow" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- 二级子菜单：独立 Popup，以悬停行 Button 为 PlacementTarget 贴行展开
+             （偏移由 FavoriteMenuLogic.ComputeSubmenuOffsets 计算），右侧/下方放不下
+             时由 WPF 自动翻转；一级 Popup 内容尺寸不变，不会再被重新定位。 -->
+        <Popup x:Name="FavoritesSubmenuPopup" Placement="Right" StaysOpen="True"
+               AllowsTransparency="True" PopupAnimation="None">
+            <Border x:Name="FavoritesSubmenuCard" Margin="10" Padding="4" MinWidth="180" CornerRadius="10"
+                    VerticalAlignment="Top"
+                    Background="{DynamicResource FileTabs.FavoritesMenuSurfaceBrush}"
+                    BorderBrush="{DynamicResource FileTabs.FavoritesMenuBorderBrush}"
+                    BorderThickness="1"
+                    Effect="{StaticResource FavoritesMenuShadow}">
+                <ScrollViewer x:Name="FavoritesSubmenuScroll" MaxHeight="460"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="FavoritesSubmenuItems">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Grid>
@@ -291,10 +300,9 @@
                                 </DataTemplate.Triggers>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </Border>
-            </StackPanel>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
         </Popup>
 
         <!-- Menu popup: zero-size, so it must not be the DockPanel's last child

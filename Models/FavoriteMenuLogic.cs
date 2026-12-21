@@ -205,4 +205,22 @@ public static class FavoriteMenuLogic
         if (string.IsNullOrEmpty(drive)) drive = rootPath;
         return string.IsNullOrWhiteSpace(volumeLabel) ? drive : $"{volumeLabel.Trim()} ({drive})";
     }
+
+    // 子菜单 Popup 的卡片四周留 10 像素给阴影（与 XAML 里的 Margin 一致），
+    // 定位偏移要扣掉这部分，否则可视卡片会离一级卡片/悬停行多出一截。
+    private const double SubmenuShadowMargin = 10;
+    private const double SubmenuGap = 8;
+    private const double SubmenuRowOverlap = 4;
+
+    /// <summary>
+    /// 二级子菜单 Popup 以悬停行 Button 为 PlacementTarget、Placement=Right 时的
+    /// 偏移量。目标：子菜单可视卡片左缘贴一级卡片右缘外 8 像素，顶缘比悬停行
+    /// 顶边高 4 像素（视觉上贴着这一行）。rowRightInCard 是悬停行右缘在一级
+    /// 卡片坐标里的 X（卡片边框+内边距之外，通常等于 cardWidth - 5）。
+    /// </summary>
+    public static (double HorizontalOffset, double VerticalOffset) ComputeSubmenuOffsets(
+        double cardWidth,
+        double rowRightInCard)
+        => (SubmenuGap + (cardWidth - rowRightInCard) - SubmenuShadowMargin,
+            -SubmenuRowOverlap - SubmenuShadowMargin);
 }

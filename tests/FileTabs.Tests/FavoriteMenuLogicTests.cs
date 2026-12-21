@@ -209,6 +209,19 @@ public sealed class FavoriteMenuLogicTests
     }
 
     [Fact]
+    public void SubmenuOffsets_AlignCardToRowRightAndTop()
+    {
+        // 一级卡片宽 210，悬停行右缘在卡片坐标 205（卡片边框 1 + 内边距 4）。
+        // 子菜单卡片在 Popup 内有 10px 阴影留白：Placement=Right 时 Popup 左缘
+        // = 行右缘 + H，可视卡片左缘 = Popup 左缘 + 10，要求落在卡片右缘外 8px：
+        // 205 + H + 10 = 210 + 8 → H = 3；同理可视顶缘 = 行顶 + V + 10，要求比
+        // 行顶高 4px → V = -14。
+        var (horizontal, vertical) = FavoriteMenuLogic.ComputeSubmenuOffsets(210, 205);
+        Assert.Equal(3, horizontal, 3);
+        Assert.Equal(-14, vertical, 3);
+    }
+
+    [Fact]
     public void DoubleClickSecondPress_AcceptsPressWithinTimeAndDistance()
     {
         Assert.True(FavoriteMenuLogic.IsDoubleClickSecondPress(

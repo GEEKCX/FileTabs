@@ -311,6 +311,7 @@ internal sealed class DualPaneController
         tab.ShellFocusEntered += (_, _) => OnSecondaryShellFocusEntered();
         // 副窗格的空白双击同样弹收藏夹菜单，触发窗格就是副窗格自己。
         tab.BlankAreaDoubleClicked += (_, _) => _window.FavoritesMenuController.ShowFor(tab);
+        tab.ShellPointerPressed += (_, _) => _window.FavoritesMenuController.CloseIfOpen();
         // Alt/Ctrl + 方向键作用于副窗格自己的历史或焦点窗格，由统一映射分发；
         // 绝不能走 CycleTabBy——副窗格不在标签体系里。
         tab.ShortcutRequested += _window.ShortcutRouter.HandleShellDirectionShortcut;

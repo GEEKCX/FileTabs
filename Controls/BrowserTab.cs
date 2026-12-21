@@ -86,6 +86,13 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public event EventHandler? BlankAreaDoubleClicked;
 
     /// <summary>
+    /// 本标签的 shell 视图（含子窗口）收到鼠标左/右/中键按下时触发。收藏夹菜单
+    /// 的两个 Popup 都设了 StaysOpen=True、不抢鼠标捕获，点击落在原生 shell 上
+    /// 不会经过 WPF 的 PreviewMouseDown，订阅方靠这个事件收起菜单。只通知不吞消息。
+    /// </summary>
+    public event EventHandler? ShellPointerPressed;
+
+    /// <summary>
     /// 该标签第一次真正拿到非零视图项时触发一次。NavigationComplete 只代表
     /// 地址切换完成，此时 DirectUI 列表还没填充；用它收起等待提示会让用户
     /// 只剩系统那句"正在处理…"。这里以 ItemsChanged 且项数 &gt; 0 为准。
@@ -1344,7 +1351,6 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (hwnd == IntPtr.Zero || !_shellSubclassed.Add(hwnd)) return;
         ShellSubclassOwners[hwnd] = this;
         SetWindowSubclass(hwnd, ShellSubclassProcRef, UIntPtr.Zero, IntPtr.Zero);
-        FavoritesMenuController.Diag($"install subclass hwnd=0x{hwnd.ToString("X")} class={GetClassNameOf(hwnd)}");
     }
 
     // ---------- shell 宿主窗口的 1px 边框 ----------
@@ -1477,6 +1483,11 @@ public sealed class BrowserTab : INotifyPropertyChanged
         // 消息流：MSAA 命中测试和弹 Popup 都投递到 Dispatcher 再做。
         if (msg is WmLeftButtonDown or WmLeftButtonUp or WmRightButtonDown or WmMiddleButtonDown)
         {
+            if (msg != WmLeftButtonUp)
+            {
+                // 按下就通知（不等抬起），菜单在鼠标按下的瞬间收起。
+                tab.ShellPointerPressed?.Invoke(tab, EventArgs.Empty);
+            }
             tab.TrackMouseClick(hwnd, msg, lParam);
         }
 
@@ -1600,7 +1611,6 @@ public sealed class BrowserTab : INotifyPropertyChanged
                 && Math.Abs(y - _pressedY) <= ClickSlop;
             if (_secondPress && isClick && hwnd == _pressedHwnd && _pressedOnList)
             {
-                FavoritesMenuController.Diag($"trigger at up hwnd=0x{hwnd.ToString("X")} pt={x},{y}");
                 var hwndAtPress = _pressedHwnd;
                 var pressX = _pressedX;
                 var pressY = _pressedY;
@@ -1623,7 +1633,6 @@ public sealed class BrowserTab : INotifyPropertyChanged
         _pressedX = x;
         _pressedY = y;
         _pressedOnList = IsFileListWindowHandle(hwnd);
-        FavoritesMenuController.Diag($"down hwnd=0x{hwnd.ToString("X")} class={GetClassNameOf(hwnd)} list={_pressedOnList} pt={x},{y} lastTicks={_lastClickTicks} lastHwnd=0x{_lastClickHwnd.ToString("X")}");
         _secondPress = _pressedOnList
             && _lastClickTicks != 0
             && hwnd == _lastClickHwnd
@@ -1639,7 +1648,6 @@ public sealed class BrowserTab : INotifyPropertyChanged
                 GetSystemMetrics(SmCyDoubleClk));
         if (_secondPress)
         {
-            FavoritesMenuController.Diag($"second press hwnd=0x{hwnd.ToString("X")} pt={x},{y}");
             // 触发后立刻清空，避免第三次按下又和这次配成一对。
             _lastClickTicks = 0;
         }
@@ -1663,22 +1671,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     private void HandleBlankAreaDoubleClick(IntPtr hwnd, int clientX, int clientY)
     {
-        FavoritesMenuController.Diag($"HandleBlankAreaDoubleClick hwnd=0x{hwnd.ToString("X")} pt={clientX},{clientY} list={IsFileListWindowHandle(hwnd)} browser={(Browser is null ? "null" : Browser.IsDisposed.ToString())}");
         if (Browser is not { IsDisposed: false } || !IsFileListWindowHandle(hwnd)) return;
         if (!ShellPointHitTest.TryIsBlankArea(hwnd, clientX, clientY, out var isBlank) || !isBlank)
         {
-            FavoritesMenuController.Diag($"hit test not blank (ok={true})");
             return;
         }
-        FavoritesMenuController.Diag($"blank hit -> subscribers={BlankAreaDoubleClicked?.GetInvocationList().Length ?? 0}");
         BlankAreaDoubleClicked?.Invoke(this, EventArgs.Empty);
-    }
-
-    private static string GetClassNameOf(IntPtr hwnd)
-    {
-        Span<char> buffer = stackalloc char[128];
-        var length = GetClassName(hwnd, ref MemoryMarshal.GetReference(buffer), buffer.Length);
-        return length > 0 ? new string(buffer[..length]) : string.Empty;
     }
 
     private static bool IsFileListWindowHandle(IntPtr hwnd)

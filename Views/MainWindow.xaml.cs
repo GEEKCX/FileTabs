@@ -1361,6 +1361,7 @@ public partial class MainWindow : FluentWindow
     // FavoritesMenuController（文件列表空白处双击弹出的收藏夹菜单）
     private void FavoritesMenuItem_Click(object sender, RoutedEventArgs e) => FavoritesMenuController.Item_Click(sender, e);
     private void FavoritesMenuRow_MouseEnter(object sender, MouseEventArgs e) => FavoritesMenuController.RowMouseEnter(sender, e);
+    private void FavoritesMenuRow_MouseLeave(object sender, MouseEventArgs e) => FavoritesMenuController.RowMouseLeave(sender, e);
     private void FavoritesSubmenuItem_Click(object sender, RoutedEventArgs e) => FavoritesMenuController.SubmenuItem_Click(sender, e);
     private void FavoritesMenu_PreviewKeyDown(object sender, KeyEventArgs e) => FavoritesMenuController.PreviewKeyDown(sender, e);
     private void FavoritesMenuPopup_Closed(object? sender, EventArgs e) => FavoritesMenuController.OnPrimaryPopupClosed();

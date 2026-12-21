@@ -15,17 +15,16 @@ namespace FileTabs;
 /// 收藏夹菜单领域：文件列表空白处双击后，在鼠标位置弹出 Listary 风格面板。
 /// 触发窗格由 BrowserTab.BlankAreaDoubleClicked 带过来（不用 FocusedTab：
 /// 它只在 WM_SETFOCUS 时更新，和双击存在时序竞态）。
-/// 一级面板和二级面板是同一个 Popup 里的两张卡片（两个独立 Popup 会互相
-/// 抢鼠标捕获，悬浮切换子菜单就收不到 MouseEnter）；子菜单数据在悬浮
-/// 到对应行时才构建，避免每次双击都枚举驱动器/读历史。
+/// 一级卡片和二级子菜单各用一个 Popup，两个都设 StaysOpen=True：StaysOpen=False
+/// 会抢占鼠标捕获，悬浮切换子菜单就收不到 MouseEnter；点击外部改由本类监听
+/// 主窗口与原生 shell 的鼠标按下后收起。子菜单是独立 Popup，以悬停行 Button
+/// 为 PlacementTarget 贴行展开：悬浮切换子菜单时一级 Popup 的内容尺寸不变，
+/// 不会再触发 WPF Popup 的重新定位（翻到鼠标上方或贴屏幕边缘）而抖动。
+/// 子菜单数据在悬浮到对应行时才构建，避免每次双击都枚举驱动器/读历史。
 /// </summary>
 internal sealed class FavoritesMenuController
 {
     private const int MaxSubmenuItems = 20;
-    private const double MaxSubmenuHeight = 460;
-    private const double SubmenuMinHeight = 120;
-    // Popup 根 StackPanel 的 Margin(10) 加上阴影留白，避免滚动条贴到屏幕边缘。
-    private const double SubmenuBottomPadding = 24;
 
     private readonly MainWindow _window;
     private readonly IReadOnlyList<FavoriteMenuEntry> _entries = FavoriteMenuLogic.BuildPrimaryEntries();
@@ -35,16 +34,6 @@ internal sealed class FavoritesMenuController
     private readonly DispatcherTimer _hoverTimer;
     private FrameworkElement? _hoverRow;
     private bool _suppressRestoreOnClose;
-
-    internal static void Diag(string message)
-    {
-        try
-        {
-            File.AppendAllText(@"C:\Users\Administrator\AppData\Local\Temp\fttest\dbg.log",
-                $"{DateTime.Now:HH:mm:ss.fff} [{Environment.CurrentManagedThreadId}] {message}\n");
-        }
-        catch { }
-    }
 
     internal FavoritesMenuController(MainWindow window)
     {
@@ -62,9 +51,17 @@ internal sealed class FavoritesMenuController
                 OpenSubmenu(entry, row, _triggerTab);
             }
         };
-        // 切到别的窗口时收起面板（StaysOpen=False 的 Popup 不会自己让位）；
-        // 与搜索面板同一思路。
-        _window.Deactivated += (_, _) => { Diag("window Deactivated -> Close"); Close(); };
+        // 两个 Popup 都设 StaysOpen=True，点击外部/切走窗口不会再自动收起，
+        // 这里手动补齐：WPF 客户区点击、原生 shell 点击、窗口失活、拖动/最大化。
+        _window.PreviewMouseDown += (_, _) => CloseIfOpen();
+        _window.Deactivated += (_, _) => CloseIfOpen();
+        _window.LocationChanged += (_, _) => CloseIfOpen();
+        _window.StateChanged += (_, _) => CloseIfOpen();
+    }
+
+    private void CloseIfOpen()
+    {
+        if (_window.FavoritesMenuPopup.IsOpen || _window.FavoritesSubmenuPopup.IsOpen) Close();
     }
 
     /// <summary>
@@ -90,12 +87,19 @@ internal sealed class FavoritesMenuController
         _hoverTimer.Start();
     }
 
+    /// <summary>鼠标离开某一行：取消尚未触发的延迟展开，避免离开菜单后子菜单才弹出。</summary>
+    internal void RowMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (!ReferenceEquals(_hoverRow, sender)) return;
+        _hoverRow = null;
+        _hoverTimer.Stop();
+    }
+
     internal IReadOnlyList<FavoriteMenuEntry> Entries => _entries;
 
     /// <summary>在鼠标位置为指定标签弹出收藏夹面板。</summary>
     internal void ShowFor(BrowserTab tab)
     {
-        Diag($"ShowFor tab path={tab.CurrentPath} browserNull={tab.Browser is null} closing={_window.IsClosing} enabled={AppSettings.Current.EnableFavoritesMenu}");
         if (_window.IsClosing || tab.Browser is null || !AppSettings.Current.EnableFavoritesMenu) return;
         _triggerTab = tab;
         _hoverRow = null;
@@ -103,24 +107,25 @@ internal sealed class FavoritesMenuController
         CloseSubmenu();
         _window.FavoritesMenuItems.ItemsSource = _entries;
         var popup = _window.FavoritesMenuPopup;
+        // 每次都在当前鼠标位置重新展开：先关再开让 Popup 重新读取鼠标锚点。
         if (popup.IsOpen) popup.IsOpen = false;
         popup.PlacementTarget = null;
         popup.Placement = PlacementMode.Mouse;
         popup.IsOpen = true;
-        Diag($"popup opened IsOpen={popup.IsOpen} child={popup.Child?.GetType().Name}");
         // 面板打开后把键盘焦点放到卡片上，Esc 才能关掉它；焦点离开 shell
-        // 不影响 FocusedTab（它只在 WM_SETFOCUS 时更新）。
+        // 不影响 FocusedTab（它只在 WM_SETFOCUS 时更新）。PopupRoot 带
+        // WS_EX_NOACTIVATE，WPF 不会因此调用 Win32 SetFocus，主窗口不失活。
         _window.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
-            Diag($"focus deferred: popup.IsOpen={popup.IsOpen}");
             if (popup.IsOpen) _window.FavoritesMenuCard.Focus();
         }));
     }
 
     internal void Close()
     {
-        Diag("Close()");
         CloseSubmenu();
+        _hoverRow = null;
+        _hoverTimer.Stop();
         if (_window.FavoritesMenuPopup.IsOpen)
         {
             _suppressRestoreOnClose = true;
@@ -174,12 +179,13 @@ internal sealed class FavoritesMenuController
         e.Handled = true;
     }
 
-    // 面板因点击外部自动关闭时，键盘焦点跟着关闭的 Popup 一起丢了；窗口
-    // 仍在前台且焦点不在窗口内时，把焦点还给触发窗格的 shell 视图。
+    // 面板关闭后，窗口仍在前台且焦点不在窗口内时，把焦点还给触发窗格的
+    // shell 视图。手动关闭时 _triggerTab 已被 Close() 清空，这里只兜底
+    // Popup 被外部关闭的情况。
     internal void OnPrimaryPopupClosed()
     {
-        Diag($"OnPrimaryPopupClosed suppress={_suppressRestoreOnClose} submenu={_submenuAction} active={_window.IsActive} focusWithin={_window.IsKeyboardFocusWithin} trigger={_triggerTab is not null}");
         CloseSubmenu();
+        _hoverRow = null;
         _hoverTimer.Stop();
         if (_suppressRestoreOnClose) return;
         var tab = _triggerTab;
@@ -200,58 +206,41 @@ internal sealed class FavoritesMenuController
     {
         _submenuRow = null;
         _submenuAction = FavoriteMenuAction.None;
-        _window.FavoritesSubmenuCard.Visibility = Visibility.Collapsed;
-        _window.FavoritesSubmenuItems.ItemsSource = null;
+        var popup = _window.FavoritesSubmenuPopup;
+        if (popup.IsOpen) popup.IsOpen = false;
+        popup.PlacementTarget = null;
+        if (_window.FavoritesSubmenuItems.ItemsSource is not null)
+        {
+            _window.FavoritesSubmenuItems.ItemsSource = null;
+        }
     }
 
     private void OpenSubmenu(FavoriteMenuEntry entry, FrameworkElement row, BrowserTab? tab)
     {
+        var popup = _window.FavoritesSubmenuPopup;
         // 同一行的子菜单已经开着：悬浮会在行内反复触发 MouseEnter，不能重建。
-        if (ReferenceEquals(_submenuRow, row) && _submenuAction == entry.Action
-            && _window.FavoritesSubmenuCard.Visibility == Visibility.Visible)
+        if (ReferenceEquals(_submenuRow, row) && _submenuAction == entry.Action && popup.IsOpen)
         {
             return;
         }
 
-        // 两个卡片在同一个 StackPanel 里，行坐标直接换算到一级卡片，
-        // 不用经过屏幕坐标（卡片的 Margin 只影响它在 Popup 里的位置）。
-        var offset = row.TranslatePoint(new Point(0, 0), _window.FavoritesMenuCard);
-        var top = Math.Max(0, offset.Y - 4);
+        // 子菜单 Popup 以悬停行 Button 为 PlacementTarget、Placement=Right：
+        // 右侧放不下时 WPF 会自动翻到左侧或改为底部对齐，一级 Popup 不受影响。
+        var card = _window.FavoritesMenuCard;
+        var rowRightInCard = row.TranslatePoint(new Point(row.ActualWidth, 0), card).X;
+        var (horizontalOffset, verticalOffset) = FavoriteMenuLogic.ComputeSubmenuOffsets(
+            card.ActualWidth, rowRightInCard);
         _submenuRow = row;
         _submenuAction = entry.Action;
         _window.FavoritesSubmenuItems.ItemsSource = BuildSubmenuRows(entry.Action, tab);
-        // 历史记录 / 命令最多 20 项，不限高会把面板拉出屏幕；按剩余工作区
-        // 计算滚动高度，靠底部时把子菜单整体上移而不是截断。
-        var maxHeight = ComputeSubmenuMaxHeight(top);
-        if (maxHeight < SubmenuMinHeight)
-        {
-            top = Math.Max(0, top - (SubmenuMinHeight - maxHeight));
-            maxHeight = ComputeSubmenuMaxHeight(top);
-        }
-        _window.FavoritesSubmenuScroll.MaxHeight = Math.Max(SubmenuMinHeight, maxHeight);
         _window.FavoritesSubmenuScroll.ScrollToTop();
-        _window.FavoritesSubmenuCard.Margin = new Thickness(8, top, 0, 0);
-        _window.FavoritesSubmenuCard.Visibility = Visibility.Visible;
-    }
-
-    private double ComputeSubmenuMaxHeight(double topInCard)
-    {
-        try
-        {
-            var source = PresentationSource.FromVisual(_window);
-            var scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-            if (scaleY <= 0) scaleY = 1.0;
-            var cardOrigin = _window.FavoritesMenuCard.PointToScreen(new Point(0, 0));
-            var submenuTop = cardOrigin.Y + topInCard * scaleY;
-            var screen = System.Windows.Forms.Screen.FromPoint(
-                new System.Drawing.Point((int)cardOrigin.X, (int)submenuTop));
-            var available = (screen.WorkingArea.Bottom - submenuTop) / scaleY - SubmenuBottomPadding;
-            return Math.Min(available, MaxSubmenuHeight);
-        }
-        catch (InvalidOperationException)
-        {
-            return MaxSubmenuHeight;
-        }
+        // 换行时 WPF 不会因为 PlacementTarget 变化就重新定位已打开的 Popup，
+        // 新旧子菜单尺寸恰好相同时也不会触发尺寸重算；先关再开强制按新行重算。
+        if (popup.IsOpen) popup.IsOpen = false;
+        popup.PlacementTarget = row;
+        popup.HorizontalOffset = horizontalOffset;
+        popup.VerticalOffset = verticalOffset;
+        popup.IsOpen = true;
     }
 
     internal sealed record SubmenuRow(
