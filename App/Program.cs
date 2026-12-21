@@ -23,46 +23,58 @@ internal static class Program
 
         if (args.Length > 0)
         {
-            // The redirect verbs accept --dry-run to preview without writing;
-            // detect it before the switch so verb and flag can appear in
-            // either order (Program.cs has no WPF object yet, so printing to
-            // the console here is safe).
-            bool redirectDryRun =
-                args.Contains("--dry-run", StringComparer.Ordinal);
-            switch (args[0])
+            // Registry-redirected Directory/Drive opens arrive here before any
+            // WPF object exists: a transient IShellWindows handshake may need
+            // to run, and a hot start should return without constructing App.
+            if (ShellOpenBroker.TryGetShellOpenPath(args, out var shellOpenPath))
             {
-                case "--install-redirect":
-                    if (redirectDryRun)
-                    {
+                var outcome = ShellOpenBroker.Handle(shellOpenPath);
+                if (!outcome.StartApplication) return 0;
+                App.PendingShellOpen = outcome.Target;
+            }
+            else
+            {
+                // The redirect verbs accept --dry-run to preview without writing;
+                // detect it before the switch so verb and flag can appear in
+                // either order (Program.cs has no WPF object yet, so printing to
+                // the console here is safe).
+                bool redirectDryRun =
+                    args.Contains("--dry-run", StringComparer.Ordinal);
+                switch (args[0])
+                {
+                    case "--install-redirect":
+                        if (redirectDryRun)
+                        {
+                            EnsureConsole();
+                            NativeRedirect.PreviewInstall();
+                        }
+                        else
+                        {
+                            NativeRedirect.Install();
+                        }
+                        return 0;
+                    case "--uninstall-redirect":
+                        if (redirectDryRun)
+                        {
+                            EnsureConsole();
+                            NativeRedirect.PreviewUninstall();
+                        }
+                        else
+                        {
+                            NativeRedirect.Uninstall();
+                        }
+                        return 0;
+                    // 外部工具集成协议（只读 + 导航）：输出一行 JSON，不创建
+                    // 窗口。有运行中的实例时经管道转发，否则 state / commands
+                    // 读数据目录快照。
+                    case "--api":
                         EnsureConsole();
-                        NativeRedirect.PreviewInstall();
-                    }
-                    else
-                    {
-                        NativeRedirect.Install();
-                    }
-                    return 0;
-                case "--uninstall-redirect":
-                    if (redirectDryRun)
-                    {
-                        EnsureConsole();
-                        NativeRedirect.PreviewUninstall();
-                    }
-                    else
-                    {
-                        NativeRedirect.Uninstall();
-                    }
-                    return 0;
-                // 外部工具集成协议（只读 + 导航）：输出一行 JSON，不创建
-                // 窗口。有运行中的实例时经管道转发，否则 state / commands
-                // 读数据目录快照。
-                case "--api":
-                    EnsureConsole();
-                    return IntegrationApiCli.Run(args);
-                // Benchmarks the filesystem paths that make the UI stall. It
-                // runs before WPF exists and returns without a message loop.
-                case "--bench":
-                    return BenchCommand.Run(args);
+                        return IntegrationApiCli.Run(args);
+                    // Benchmarks the filesystem paths that make the UI stall. It
+                    // runs before WPF exists and returns without a message loop.
+                    case "--bench":
+                        return BenchCommand.Run(args);
+                }
             }
         }
 

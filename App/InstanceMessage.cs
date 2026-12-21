@@ -28,6 +28,14 @@ public static class InstanceMessage
     /// <summary>单实例管道名；App 的管道服务与 --api CLI 共用这一个定义。</summary>
     public static string PipeName => "FileTabs.SingleInstance.Pipe" + InstanceKeySuffix;
 
+    /// <summary>单实例互斥体名；App 与 --shell-open 的前置检测共用。</summary>
+    public static string SingleInstanceMutexName =>
+        @"Local\FileTabs.SingleInstance" + InstanceKeySuffix;
+
+    /// <summary>唤醒运行中实例的命名事件；App 与 --shell-open 共用。</summary>
+    public static string RestoreEventName =>
+        @"Local\FileTabs.RestoreSignal" + InstanceKeySuffix;
+
     public static string ForNewTab(string path) => path;
 
     public static string ForInPlaceNavigation(string path) => NavigateInPlacePrefix + path;

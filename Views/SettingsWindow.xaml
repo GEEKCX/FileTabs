@@ -601,7 +601,7 @@
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="接管新打开的文件资源管理器窗口"
                                            Style="{StaticResource SettingsRowTitle}"/>
-                                <TextBlock Text="Win+E / 双击文件夹打开的资源管理器窗口会转为 FileTabs 标签页；按住 Ctrl+Shift 打开可临时绕过。桌面双击文件夹时系统会先拉起原生窗口再被接管，可能看到一闪而过。"
+                                <TextBlock Text="通过预透明遮蔽把新打开的资源管理器窗口转为 FileTabs 标签页（不闪现原生窗口），覆盖「此电脑 / 回收站」及直接调用 explorer.exe 的外部场景；按住 Ctrl+Shift 打开可临时绕过。"
                                            Style="{StaticResource SettingsRowHint}"/>
                             </StackPanel>
                             <ui:ToggleSwitch x:Name="CaptureExplorerCheckBox" Grid.Column="1"
@@ -618,7 +618,7 @@
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="双击文件夹 / 驱动器时用 FileTabs 打开"
                                            Style="{StaticResource SettingsRowTitle}"/>
-                                <TextBlock Text="通过当前用户的注册表重定向，无需管理员权限，可随时取消。为保留外部软件「在文件夹中显示」的文件选中高亮，不覆盖系统默认动词；在 Win11 上桌面双击仍会走原生窗口（开启上方接管后转为标签，可能一闪而过）。"
+                                <TextBlock Text="通过当前用户的注册表重定向默认打开动作，无需管理员权限，可随时取消。桌面双击文件夹与驱动器直达 FileTabs（不拉起原生窗口、无闪烁），同时保留外部软件「在文件夹中显示」的文件选中高亮与控制面板原生打开。"
                                            Style="{StaticResource SettingsRowHint}"/>
                             </StackPanel>
                             <ui:ToggleSwitch x:Name="RedirectFoldersCheckBox" Grid.Column="1"

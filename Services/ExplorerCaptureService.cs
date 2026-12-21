@@ -34,10 +34,16 @@ internal readonly record struct ExplorerCaptureDecision(
 /// divert them into FileTabs. Uses EVENT_OBJECT_SHOW rather than *_CREATE:
 /// Windows does not raise a create event for the top-level CabinetWClass
 /// window (only for its children), but it does raise a show event.
+/// To avoid the native window flashing before SHOW arrives, we also watch
+/// EVENT_OBJECT_CREATE for the first children (ShellTabWindowClass):
+/// explorer creates it 50-200ms before showing the top-level window, so we
+/// can pre-mask the still-hidden root window (fully transparent, no taskbar
+/// button, DWM open/close animation disabled) before it is ever displayed.
 /// </summary>
 internal sealed class ExplorerCaptureService : IDisposable
 {
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    private const uint EVENT_OBJECT_CREATE = 0x8000;
     private const uint EVENT_OBJECT_SHOW = 0x8002;
     // Windows 8+: a cloaked window (virtual desktop / suspended UWP) becoming
     // visible again. Explorer windows can surface through this path too.
@@ -46,6 +52,19 @@ internal sealed class ExplorerCaptureService : IDisposable
     private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     private const int OBJID_WINDOW = 0;
     private const string ExplorerWindowClass = "CabinetWClass";
+    private const string ShellTabWindowClass = "ShellTabWindowClass";
+    private const int GWL_EXSTYLE = -20;
+    private const int GA_ROOT = 2;
+    private const nint WS_EX_LAYERED = 0x00080000;
+    private const nint WS_EX_TOOLWINDOW = 0x00000080;
+    private const nint WS_EX_NOACTIVATE = 0x08000000;
+    private const uint LWA_ALPHA = 0x00000002;
+    private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
 
     /// <summary>How long a reveal request's selection gets to show up before
     /// the viewed folder is used. Kept short: file reveals resolve on the
@@ -66,11 +85,15 @@ internal sealed class ExplorerCaptureService : IDisposable
     // A captured window stays hidden until its tab exists. Anything that tries
     // to show/foreground/uncloak it again is answered with another SW_HIDE.
     private readonly ConcurrentDictionary<int, byte> _pendingHwnds = new();
+    // Original GWL_EXSTYLE of windows pre-masked at CREATE time, so Unmask can
+    // put the exact style back (Control Panel hand-back, Stop, timeouts).
+    private readonly ConcurrentDictionary<int, nint> _maskedExStyles = new();
     private readonly BlockingCollection<int> _captureQueue = new();
     // SetWinEventHook only stores the raw function pointer; without a strong
     // managed reference the delegate is collected and Windows calls freed
     // memory (failfast "callback on a garbage collected delegate").
     private readonly WinEventDelegate _winEventProcKeepAlive;
+    private IntPtr _createHook;
     private IntPtr _showHook;
     private IntPtr _foregroundHook;
     private IntPtr _uncloakHook;
@@ -113,6 +136,11 @@ internal sealed class ExplorerCaptureService : IDisposable
             _worker.SetApartmentState(ApartmentState.STA);
             _worker.Start();
 
+            _createHook = SetWinEventHook(
+                EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE,
+                IntPtr.Zero, _winEventProcKeepAlive,
+                idProcess: 0, idThread: 0,
+                dwFlags: WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             _showHook = SetWinEventHook(
                 EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
                 IntPtr.Zero, _winEventProcKeepAlive,
@@ -131,7 +159,7 @@ internal sealed class ExplorerCaptureService : IDisposable
         }
         AppStorage.Log(
             $"{nameof(ExplorerCaptureService)} started, hooks=" +
-            $"{_showHook}/{_foregroundHook}/{_uncloakHook}");
+            $"{_createHook}/{_showHook}/{_foregroundHook}/{_uncloakHook}");
     }
 
     public void Stop()
@@ -166,11 +194,20 @@ internal sealed class ExplorerCaptureService : IDisposable
         {
             GiveBack(hwnd, "service stopped");
         }
+        // Windows that were pre-masked at CREATE but never shown/captured must
+        // not keep our hidden style bits after the service stops.
+        foreach (var hwnd in _maskedExStyles.Keys)
+        {
+            var ptr = new IntPtr(hwnd);
+            if (IsWindow(ptr)) UnmaskWindow(ptr);
+            else _ = _maskedExStyles.TryRemove(hwnd, out _);
+        }
         AppStorage.Log($"{nameof(ExplorerCaptureService)} stopped.");
     }
 
     private void UnhookAll()
     {
+        Unhook(ref _createHook);
         Unhook(ref _showHook);
         Unhook(ref _foregroundHook);
         Unhook(ref _uncloakHook);
@@ -212,6 +249,13 @@ internal sealed class ExplorerCaptureService : IDisposable
     {
         // Top-level window only; child controls raise their own show events.
         if (idObject != OBJID_WINDOW || idChild != 0 || hwnd == IntPtr.Zero) return;
+
+        if (evt == EVENT_OBJECT_CREATE)
+        {
+            HandleObjectCreate(hwnd);
+            return;
+        }
+
         if (!IsExplorerWindow(hwnd)) return;
 
         var captured = (int)hwnd;
@@ -237,7 +281,18 @@ internal sealed class ExplorerCaptureService : IDisposable
         if (_pruneCounter++ % 64 == 0) PruneSeenEntries(now);
 
         // Ctrl+Shift is the documented escape hatch: force a real window.
-        if (IsKeyDown(VK_CONTROL) && IsKeyDown(VK_SHIFT)) return;
+        if (IsKeyDown(VK_CONTROL) && IsKeyDown(VK_SHIFT))
+        {
+            // Undo any pre-mask applied when this window was created, so the
+            // escape hatch still yields a normal, visible Explorer window.
+            UnmaskWindow(hwnd);
+            return;
+        }
+
+        // A window that skipped the child-CREATE path (e.g. a reused
+        // window) must still be masked before we hide it, otherwise its
+        // close/open transition can flash on the way out.
+        TryMaskWindow(hwnd);
 
         // Mark pending before hiding: the SW_HIDE / activation events that
         // follow are then recognised as "already being captured".
@@ -252,6 +307,95 @@ internal sealed class ExplorerCaptureService : IDisposable
         {
             GiveBack(captured, "queue closed", forgetWindow: true);
         }
+    }
+
+    /// <summary>
+    /// Runs on the EVENT_OBJECT_CREATE fast path (must stay allocation-free).
+    /// Explorer creates the hidden top-level CabinetWClass and then its
+    /// ShellTabWindowClass children 50-200ms before showing the root
+    /// window; masking the root here keeps the native window fully invisible
+    /// and animation-free when ShowWindow finally runs.
+    /// </summary>
+    private void HandleObjectCreate(IntPtr hwnd)
+    {
+        Span<char> buffer = stackalloc char[32];
+        var len = GetClassName(hwnd, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+        if (len <= 0) return;
+
+        IntPtr root;
+        if (buffer[..len].Equals(ShellTabWindowClass, StringComparison.OrdinalIgnoreCase))
+        {
+            root = GetAncestor(hwnd, GA_ROOT);
+            if (root == IntPtr.Zero || !IsExplorerWindow(root)) return;
+        }
+        else if (buffer[..len].Equals(ExplorerWindowClass, StringComparison.OrdinalIgnoreCase))
+        {
+            // Only a top-level CabinetWClass is our target.
+            if (GetParent(hwnd) != IntPtr.Zero) return;
+            root = hwnd;
+        }
+        else
+        {
+            return;
+        }
+
+        // Do not add the root to _seenHwnds here: the later EVENT_OBJECT_SHOW
+        // must still be able to claim and enqueue it.
+        if (_seenHwnds.ContainsKey((int)root)) return;
+        if (IsKeyDown(VK_CONTROL) && IsKeyDown(VK_SHIFT)) return;
+        TryMaskWindow(root);
+    }
+
+    /// <summary>
+    /// Make a not-yet-shown Explorer root invisible and animation-free:
+    /// fully transparent layered window, hidden from taskbar/Alt-Tab, and DWM
+    /// open/close transitions disabled. Idempotent; the original extended
+    /// style is remembered for UnmaskWindow.
+    /// </summary>
+    private void TryMaskWindow(IntPtr root)
+    {
+        var key = (int)root;
+        if (_maskedExStyles.ContainsKey(key)) return;
+        nint originalExStyle = GetWindowLongPtr(root, GWL_EXSTYLE);
+        if (!_maskedExStyles.TryAdd(key, originalExStyle)) return;
+
+        nint maskedExStyle = originalExStyle | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        _ = SetWindowLongPtr(root, GWL_EXSTYLE, maskedExStyle);
+        _ = SetLayeredWindowAttributes(root, 0, 0, LWA_ALPHA);
+        int disabled = 1;
+        _ = DwmSetWindowAttribute(
+            root, DWMWA_TRANSITIONS_FORCEDISABLED, ref disabled, sizeof(int));
+        _ = SetWindowPos(
+            root, IntPtr.Zero, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
+    /// <summary>
+    /// Restore a window masked by TryMaskWindow to its exact original state.
+    /// No-op when the window was never masked, so hand-back paths that never
+    /// saw a CREATE event stay untouched.
+    /// </summary>
+    private void UnmaskWindow(IntPtr hwnd)
+    {
+        if (!_maskedExStyles.TryRemove((int)hwnd, out var originalExStyle)) return;
+
+        if ((originalExStyle & WS_EX_LAYERED) == 0)
+        {
+            _ = SetWindowLongPtr(hwnd, GWL_EXSTYLE, originalExStyle);
+        }
+        else
+        {
+            // The window was layered before us; make it opaque again before
+            // putting its original style back.
+            _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            _ = SetWindowLongPtr(hwnd, GWL_EXSTYLE, originalExStyle);
+        }
+        int zero = 0;
+        _ = DwmSetWindowAttribute(
+            hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref zero, sizeof(int));
+        _ = SetWindowPos(
+            hwnd, IntPtr.Zero, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 
     private void CaptureLoop(CancellationToken token)
@@ -412,6 +556,7 @@ internal sealed class ExplorerCaptureService : IDisposable
         // Close before notifying: the tab still has to be created, and the
         // native window must not stay on screen for that whole round-trip.
         CloseWindow(hwnd);
+        _ = _maskedExStyles.TryRemove(hwnd, out _);
         AppStorage.Log(
             $"Captured hwnd={hwnd} folder='{target.FolderPath}' " +
             $"reveal='{target.RevealPath}' resolved in " +
@@ -437,7 +582,11 @@ internal sealed class ExplorerCaptureService : IDisposable
         {
             _ = _seenHwnds.TryRemove(hwnd, out _);
         }
-        _ = ShowWindow(new IntPtr(hwnd), SW_SHOW);
+        var ptr = new IntPtr(hwnd);
+        // Undo the pre-mask before showing: Control Panel and other hand-back
+        // windows must come back fully visible with their original styles.
+        UnmaskWindow(ptr);
+        _ = ShowWindow(ptr, SW_SHOW);
         AppStorage.Log($"Capture gave back hwnd={hwnd} ({reason}).");
     }
 
@@ -469,6 +618,16 @@ internal sealed class ExplorerCaptureService : IDisposable
             if (now - kv.Value > 300_000)
             {
                 _ = _seenHwnds.TryRemove(kv.Key, out _);
+            }
+        }
+        // A window that triggered CREATE but never SHOW may have been destroyed
+        // (or was never shown at all); drop its saved style so the map cannot
+        // grow forever.
+        foreach (var kv in _maskedExStyles)
+        {
+            if (!IsWindow(new IntPtr(kv.Key)))
+            {
+                _ = _maskedExStyles.TryRemove(kv.Key, out _);
             }
         }
     }
@@ -670,6 +829,46 @@ internal sealed class ExplorerCaptureService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr64(IntPtr hwnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong32(IntPtr hwnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr64(IntPtr hwnd, int nIndex, nint dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static extern int SetWindowLong32(IntPtr hwnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetLayeredWindowAttributes(
+        IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(
+        IntPtr hwnd, IntPtr hwndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(
+        IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    private static nint GetWindowLongPtr(IntPtr hwnd, int nIndex)
+        => IntPtr.Size == 8
+            ? GetWindowLongPtr64(hwnd, nIndex)
+            : GetWindowLong32(hwnd, nIndex);
+
+    private static nint SetWindowLongPtr(IntPtr hwnd, int nIndex, nint dwNewLong)
+        => IntPtr.Size == 8
+            ? SetWindowLongPtr64(hwnd, nIndex, dwNewLong)
+            : SetWindowLong32(hwnd, nIndex, dwNewLong.ToInt32());
 
     private const int SW_HIDE = 0;
     private const int SW_SHOW = 5;

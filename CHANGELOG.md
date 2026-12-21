@@ -9,6 +9,11 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **桌面双击文件夹先闪出原生资源管理器（#2）**：`Directory` / `Drive` 的默认打开动词改为 `open`，命令指向 `"FileTabs.exe" --shell-open "%1"`；`Folder\shell\open` 保持原样不动，控制面板等虚拟目录继续走系统原生逻辑。`--shell-open` 在 WPF 启动前先用隐藏窗口向 `IShellWindows` 瞬态注册浏览器桩（`IWebBrowserApp` / `IShellBrowser` / `IShellView`）：普通双击握手约 45ms 后直接通知运行中的 FileTabs 打开标签，全程不再创建原生资源管理器窗口；外部软件的「在文件夹中显示」（`SHOpenFolderAndSelectItems`）在握手窗口内回调 `IShellView::SelectItem` 时解析出选中项并转交主实例，高亮不再丢失，也不再返回 `E_ABORT`。旧版已开启重定向的安装启动时自动平滑升级。
+- **仍需窗口接管的场景闪现 / 缩放晃动（#2）**：`ExplorerCaptureService` 新增 `EVENT_OBJECT_CREATE` 钩子，在桌面 `explorer.exe` 创建子窗口 `ShellTabWindowClass` 时（早于顶层 `CabinetWClass` 显示约 50–200ms）提前给尚未显示的顶层窗口设置全透明（`WS_EX_LAYERED` + `Alpha=0`）、隐藏任务栏按钮，并用 `DWMWA_TRANSITIONS_FORCEDISABLED` 关闭 Win11 弹出缩放过渡动画；控制面板归还窗口或停止接管时精确还原原始扩展样式。
+
 ## [1.7.5] - 2026-12-21
 
 ### Fixed

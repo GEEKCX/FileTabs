@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.IO;
 using System.IO.Pipes;
@@ -15,12 +14,17 @@ namespace FileTabs;
 
 public partial class App : Application
 {
-    // 沙箱/测试实例用 FILETABS_INSTANCE_KEY 隔离；管道名由 InstanceMessage
-    // 统一给出，--api CLI 与管道服务必须用同一个名字。
-    private static readonly string InstanceSuffix = InstanceMessage.InstanceKeySuffix;
+    // 沙箱/测试实例用 FILETABS_INSTANCE_KEY 隔离；管道/互斥体/事件名由
+    // InstanceMessage 统一给出，--shell-open 前置检测与 App 必须用同一套名字。
+    private static readonly string MutexName = InstanceMessage.SingleInstanceMutexName;
+    private static readonly string RestoreEventName = InstanceMessage.RestoreEventName;
 
-    private static readonly string MutexName = @"Local\FileTabs.SingleInstance" + InstanceSuffix;
-    private static readonly string RestoreEventName = @"Local\FileTabs.RestoreSignal" + InstanceSuffix;
+    /// <summary>
+    /// Cold-start target produced by <see cref="ShellOpenBroker"/> before any
+    /// WPF object exists; Program.Main sets it when --shell-open decides this
+    /// process should start the app.
+    /// </summary>
+    internal static ShellOpenTarget? PendingShellOpen { get; set; }
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsSingleInstanceMutex;
@@ -89,7 +93,22 @@ public partial class App : Application
             {
                 // Opened, then disposed by the owner mid-set.
             }
-            TrySendPathToRunningInstance(e.Args);
+            // A --shell-open cold start may lose the race against another
+            // instance starting at the same time; forward the pending target
+            // instead of letting e.Args ("--shell-open <path>") be ignored.
+            if (PendingShellOpen is { } pendingShellOpen)
+            {
+                PendingShellOpen = null;
+                _ = ShellOpenBroker.SendPipeMessage(
+                    pendingShellOpen.SelectedItemPath is null
+                        ? InstanceMessage.ForNewTab(pendingShellOpen.FolderPath)
+                        : InstanceMessage.ForSelect(
+                            pendingShellOpen.FolderPath, pendingShellOpen.SelectedItemPath));
+            }
+            else
+            {
+                TrySendPathToRunningInstance(e.Args);
+            }
             Shutdown();
             return;
         }
@@ -231,9 +250,22 @@ public partial class App : Application
         _ = Task.Run(() => PipeServerLoopAsync(_pipeCts.Token));
         StartupTiming.Mark("pipe-started");
 
-        // Handle the path we ourselves were started with. /select and a bare
-        // file path open the containing folder and select the file.
-        if (e.Args.Length > 0)
+        // Handle the path we ourselves were started with. --shell-open leaves
+        // a pre-resolved target (folder + optional revealed item); otherwise
+        // /select and a bare file path open the containing folder and select.
+        var pendingStartup = PendingShellOpen;
+        PendingShellOpen = null;
+        if (pendingStartup is { } pending)
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (Current?.MainWindow is MainWindow main)
+                {
+                    main.OpenPathInNewTab(pending.FolderPath, pending.SelectedItemPath);
+                }
+            });
+        }
+        else if (e.Args.Length > 0)
         {
             if (InstanceMessage.TryParseSelectArguments(
                     e.Args, out var selectFolder, out var selectFile))
@@ -248,7 +280,7 @@ public partial class App : Application
             }
             else
             {
-                string path = NormalizeShellPath(e.Args[0]);
+                string path = ShellOpenBroker.NormalizeShellPath(e.Args[0]);
                 if (Directory.Exists(path))
                 {
                     _ = Dispatcher.BeginInvoke(() =>
@@ -269,6 +301,11 @@ public partial class App : Application
             // Older builds also redirected the Folder base class, which broke
             // "show in folder" system-wide. Put those verbs back on startup.
             NativeRedirect.RestoreBaseClassRedirect();
+            // Old redirect installs used a bare "%1" command and no default
+            // verb; upgrade them once to --shell-open + Directory/Drive
+            // default "open" so desktop double-click works without re-saving
+            // settings.
+            NativeRedirect.UpgradeIfLegacyInstalled();
         });
     }
 
@@ -433,24 +470,6 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    /// <summary>
-    /// Verbs redirected to this executable use the shell's
-    /// "exe" "%1" shape. When %1 is a drive root ("C:\"),
-    /// CommandLineToArgvW treats the closing \" as an escaped quote, so the
-    /// process receives C:" (the backslash is consumed by the escape).
-    /// Restore it; otherwise Directory.Exists rejects the path and the open
-    /// request is silently dropped.
-    /// </summary>
-    private static string NormalizeShellPath(string raw)
-    {
-        var path = raw.Trim();
-        if (path.Length >= 2 && path[^1] == '"')
-        {
-            path = path[..^1] + '\\';
-        }
-        return path;
-    }
-
     private static void TrySendPathToRunningInstance(string[] args)
     {
         if (args.Length == 0) return;
@@ -461,81 +480,14 @@ public partial class App : Application
         }
         else
         {
-            string path = NormalizeShellPath(args[0]);
+            string path = ShellOpenBroker.NormalizeShellPath(args[0]);
             if (!Directory.Exists(path)) return;
-            message = IsLaunchedByOwnShellView()
+            message = ShellOpenBroker.IsLaunchedByOwnShellView()
                 ? InstanceMessage.ForInPlaceNavigation(path)
                 : InstanceMessage.ForNewTab(path);
         }
-        try
-        {
-            using var client = new NamedPipeClientStream(".", InstanceMessage.PipeName, PipeDirection.Out);
-            client.Connect(timeout: 1500);
-            using var writer = new StreamWriter(client) { AutoFlush = true };
-            writer.WriteLine(message);
-        }
-        catch (Exception)
-        {
-            // Best-effort: this instance only notifies. If the pipe is not up,
-            // is closing, or access is denied, exiting quietly is correct —
-            // letting anything escape would crash the short-lived process for
-            // no user-visible benefit.
-        }
+        _ = ShellOpenBroker.SendPipeMessage(message);
     }
-
-    /// <summary>
-    /// The Explorer view hosted inside FileTabs activates a folder through the
-    /// shell, and the registry redirect turns that into a new FileTabs process.
-    /// When that happens the parent process is FileTabs itself: the user is
-    /// browsing inside a tab, not asking for another one, so the request must
-    /// navigate in place.
-    /// </summary>
-    private static bool IsLaunchedByOwnShellView()
-    {
-        int parentId = GetParentProcessId();
-        if (parentId <= 0) return false;
-        try
-        {
-            using var parent = Process.GetProcessById(parentId);
-            using var self = Process.GetCurrentProcess();
-            return string.Equals(
-                parent.ProcessName, self.ProcessName, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex)
-            when (ex is ArgumentException or InvalidOperationException
-                or System.ComponentModel.Win32Exception)
-        {
-            return false;
-        }
-    }
-
-    private static int GetParentProcessId()
-    {
-        using var self = Process.GetCurrentProcess();
-        var info = new ProcessBasicInformation();
-        int status = NtQueryInformationProcess(
-            self.Handle, 0, ref info, Marshal.SizeOf<ProcessBasicInformation>(), out _);
-        return status == 0 ? (int)info.InheritedFromUniqueProcessId : 0;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessBasicInformation
-    {
-        public IntPtr Reserved1;
-        public IntPtr PebBaseAddress;
-        public IntPtr Reserved2A;
-        public IntPtr Reserved2B;
-        public IntPtr UniqueProcessId;
-        public IntPtr InheritedFromUniqueProcessId;
-    }
-
-    [DllImport("ntdll.dll")]
-    private static extern int NtQueryInformationProcess(
-        IntPtr processHandle,
-        int processInformationClass,
-        ref ProcessBasicInformation processInformation,
-        int processInformationLength,
-        out int returnLength);
 
     private async Task PipeServerLoopAsync(CancellationToken token)
     {
@@ -567,8 +519,8 @@ public partial class App : Application
                 // 「打开文件夹并选中文件」：捕获接管与 /select 的第二实例都走这里。
                 if (InstanceMessage.TryParseSelect(line, out var selectFolder, out var selectFile))
                 {
-                    var folder = NormalizeShellPath(selectFolder);
-                    var file = selectFile is null ? null : NormalizeShellPath(selectFile);
+                    var folder = ShellOpenBroker.NormalizeShellPath(selectFolder);
+                    var file = selectFile is null ? null : ShellOpenBroker.NormalizeShellPath(selectFile);
                     if (Directory.Exists(folder))
                     {
                         _ = Dispatcher.BeginInvoke(() =>
@@ -583,7 +535,7 @@ public partial class App : Application
                 }
                 if (InstanceMessage.TryParse(line, out var receivedPath, out var navigateInPlace))
                 {
-                    var path = NormalizeShellPath(receivedPath);
+                    var path = ShellOpenBroker.NormalizeShellPath(receivedPath);
                     if (Directory.Exists(path))
                     {
                         _ = Dispatcher.BeginInvoke(() =>
