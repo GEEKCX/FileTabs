@@ -59,7 +59,7 @@ internal sealed class FavoritesMenuController
         _window.StateChanged += (_, _) => CloseIfOpen();
     }
 
-    private void CloseIfOpen()
+    internal void CloseIfOpen()
     {
         if (_window.FavoritesMenuPopup.IsOpen || _window.FavoritesSubmenuPopup.IsOpen) Close();
     }
