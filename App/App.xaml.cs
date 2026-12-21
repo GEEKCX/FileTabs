@@ -186,12 +186,24 @@ public partial class App : Application
             // 静默启动仍要窗口句柄：DropPoint 的全局热键走
             // PresentationSource.FromVisual，没有 HWND 就静默失败；托盘和二次
             // 启动的激活也需要它。Show 后立即隐藏，句柄留下、窗口不出现。
+            // WPF 不允许 ShowActivated=false 与 WindowState=Maximized 同时
+            // Show；保存的是最大化布局时，登录自启会直接抛
+            // InvalidOperationException。先降为 Normal 显示，隐藏后再恢复。
+            var wasMaximized = main.WindowState == WindowState.Maximized;
+            if (wasMaximized) main.WindowState = WindowState.Normal;
             main.ShowActivated = false;
-            main.Show();
-            main.Hide();
-            // ShowActivated 只该管静默启动这一次：不还原的话，之后从托盘、
-            // 管道或资源管理器接管重新 Show 的窗口永远不会自动激活。
-            main.ShowActivated = true;
+            try
+            {
+                main.Show();
+                main.Hide();
+            }
+            finally
+            {
+                // ShowActivated 只该管静默启动这一次：不还原的话，之后从托盘、
+                // 管道或资源管理器接管重新 Show 的窗口永远不会自动激活。
+                main.ShowActivated = true;
+            }
+            if (wasMaximized) main.WindowState = WindowState.Maximized;
             StartupTiming.Mark("window-hidden");
         }
 

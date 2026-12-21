@@ -548,6 +548,9 @@ public partial class MainWindow : FluentWindow
         if (WindowState == WindowState.Minimized) return;
         _maximizedBeforeMinimize = WindowState == WindowState.Maximized;
         if (WindowState != WindowState.Normal) return;
+        // 静默启动会把最大化窗口临时降为 Normal 再 Show，此时尚未布局，
+        // ActualWidth 为 0；别用它覆盖已经恢复好的正常窗口宽度。
+        if (ActualWidth <= 0) return;
         _normalWindowBounds = new Rect(Left, Top, ActualWidth, Height);
     }
 
