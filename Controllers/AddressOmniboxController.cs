@@ -505,7 +505,7 @@ internal sealed class AddressOmniboxController
                 var item = new MenuItem { Header = folder.Name, ToolTip = folder.Path, Tag = folder.Path };
                 if (BreadcrumbCollapse.IsSameFolder(folder.Path, currentPath))
                 {
-                    item.FontWeight = FontWeights.Bold; // 当前段加粗（Arke 口径）
+                    item.FontWeight = FontWeights.Bold; // 当前段加粗标识
                 }
                 item.Click += SiblingFolderMenu_Click;
                 menu.Items.Add(item);

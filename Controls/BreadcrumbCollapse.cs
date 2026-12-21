@@ -39,7 +39,6 @@ public sealed record SiblingFolderListing(IReadOnlyList<SiblingFolder> Folders, 
 /// <summary>
 /// 地址栏一行的纯逻辑：面包屑折叠、行内项目计数文案、同级目录枚举。
 /// 与窗口和 shell view 解耦，折叠算法与文案可以脱离 UI 单测。
-/// 折叠算法移植自 Arke `explorer_layout.rs:329-381` 的 `collapse_crumbs`。
 /// </summary>
 public static class BreadcrumbCollapse
 {
@@ -50,11 +49,11 @@ public static class BreadcrumbCollapse
     public const int ReferenceLabelLength = 8;
 
     /// <summary>
-    /// 折叠算法核心（Arke `collapse_crumbs` 的直译）：放得下全部显示；
-    /// 放不下从中间层（整数除法自动偏向盘符一侧）开始隐藏，左右交替扩展，
-    /// 优先保留靠近当前文件夹的层；循环里永不折叠首段（盘符）和末段
-    /// （当前文件夹）。连首尾之间的层全藏都放不下时，盘符也藏（Arke 一致），
-    /// 只剩「… › 当前文件夹」。
+    /// 折叠算法核心：放得下全部显示；放不下时从中间层（整除结果自然偏向盘符
+    /// 一侧）开始隐藏一层，之后每轮在左右各藏一层之间交替，先藏靠近盘符的
+    /// 祖先层、再藏靠近当前文件夹的层，尽量多保留靠近当前文件夹的层级。
+    /// 扩展过程中始终保留首段（盘符）和末段（当前文件夹）；若夹在两者之间的
+    /// 层全藏了仍放不下，再把盘符也并入隐藏区，只留「… › 当前文件夹」。
     /// </summary>
     public static BreadcrumbCollapsePlan Plan(
         IReadOnlyList<double> widths,
@@ -63,43 +62,45 @@ public static class BreadcrumbCollapse
     {
         var n = widths.Count;
         if (n < 3) return BreadcrumbCollapsePlan.None;
-        double total = 0;
-        for (var i = 0; i < n; i++) total += widths[i];
+
+        // 前缀和：prefix[i] 为 widths[0..i) 的宽度之和，便于 O(1) 取隐藏区宽度。
+        var prefix = new double[n + 1];
+        for (var i = 0; i < n; i++) prefix[i + 1] = prefix[i] + widths[i];
+        var total = prefix[n];
         if (total <= available) return BreadcrumbCollapsePlan.None;
 
-        double ShownWidth(int start, int count)
+        // 隐藏区间记作 [prefixKept, n - suffixKept)：
+        // prefixKept = 左侧保留的段数，suffixKept = 右侧保留的段数。
+        var prefixKept = Math.Max(1, (n - 1) / 2);
+        var suffixKept = n - prefixKept - 1;
+        var hideLeftNext = true;
+
+        double ShownWidth()
         {
-            double hiddenWidth = 0;
-            for (var i = start; i < start + count; i++) hiddenWidth += widths[i];
+            var hiddenWidth = prefix[n - suffixKept] - prefix[prefixKept];
             return total - hiddenWidth + ellipsisWidth;
         }
 
-        var start = Math.Max(1, (n - 1) / 2);
-        var count = 1;
-        var leftTurn = true;
-        while (ShownWidth(start, count) > available)
+        while (ShownWidth() > available)
         {
-            var canLeft = start > 1;
-            var canRight = start + count < n - 1;
-            if (!canLeft && !canRight) break;
-            var goLeft = canLeft && (!canRight || leftTurn);
-            if (goLeft)
-            {
-                start--;
-                count++;
-            }
+            var canHideLeft = prefixKept > 1;
+            var canHideRight = suffixKept > 1;
+            if (!canHideLeft && !canHideRight) break;
+
+            if (canHideLeft && (!canHideRight || hideLeftNext))
+                prefixKept--;
             else
-            {
-                count++;
-            }
-            leftTurn = !leftTurn;
+                suffixKept--;
+            hideLeftNext = !hideLeftNext;
         }
-        if (ShownWidth(start, count) > available)
+
+        if (ShownWidth() > available)
         {
-            count += start;
-            start = 0;
+            // 盘符 + 当前文件夹仍放不下：盘符也并入隐藏区，只剩当前文件夹可见。
+            prefixKept = 0;
         }
-        return new BreadcrumbCollapsePlan(start, count);
+
+        return new BreadcrumbCollapsePlan(prefixKept, n - prefixKept - suffixKept);
     }
 
     /// <summary>

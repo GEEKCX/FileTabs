@@ -1,5 +1,7 @@
 # Arke 地址栏行研究：FileTabs 可学习的点
 
+> 本文是界面行为研究，不包含第三方源码；FileTabs 中的相关实现均为独立编写，仅记录可观察行为作为参考。
+
 研究对象：Arke（Koimsurai/Arke，Rust + GPUI 文件管理器）v0.10.x 截图中标签栏下方那行——向上按钮、面包屑路径、项目计数/隐藏项提示、新建文件夹、排序、视图切换、窗格布局切换。
 
 源码获取方式：`gh repo clone Koimsurai/Arke`（浅克隆到 `%TEMP%\arke-study`），以下所有行号均基于克隆时 `main` 分支的工作树。
@@ -41,7 +43,7 @@
 - **交互全表**：段点击导航；空白末尾点击进入编辑（也有 Ctrl+L、Alt+D）；段间 `›` 列出其左侧层级的所有文件夹（当前项加粗）供跳同级；末尾 `›` 列出当前文件夹的子文件夹；折叠「…」列出被隐藏的层级；首段前的 `›` 列出 Home、Documents、每个驱动器（附剩余空间）和打开过的网络共享（#354）。菜单默认开在栏下方，下方没空间时开在上方。
 - 实现：`roots_chevron`（`explorer_path.rs:823`）、`tail_chevron`（`explorer_path.rs:839`）、`render_path_bar`（`explorer_path.rs:873`）。末尾保留至少 40px 空白（`path_blank_min`，`explorer_path.rs:28-30`）保证任何时候都有地方点进编辑态。
 - **长路径省略策略**（两层）：
-  - 层级折叠：`crumbs_to_hide`（`explorer_path.rs:764-786`）→ `collapse_crumbs`（`crates/app/src/explorer_layout.rs:329-381`）。算法：总宽放得下则全部显示；否则从中间层（偏向盘符一侧取整）开始，左右交替扩展隐藏范围，优先保留靠近当前文件夹的层级；边界永不折叠盘符（首段）和当前文件夹（末段）；实在放不下就隐藏到只剩「… › 当前文件夹」且当前文件夹名截断。
+  - 层级折叠（仅记录可观察行为）：总宽放得下则全部显示；否则从中间层（偏向盘符一侧取整）开始，左右交替扩展隐藏范围，优先保留靠近当前文件夹的层级；边界永不折叠盘符（首段）和当前文件夹（末段）；实在放不下就隐藏到只剩「… › 当前文件夹」且当前文件夹名截断。
   - 单段截断：`crumb_elements`（`explorer_path.rs:992-1050`）给每段设 `flex_shrink` 权重——中间层 1000（最先缩）、当前文件夹 1（最后缩）、「…」和盘符 0（永不缩）。注释解释盘符不缩是因为宽度决策用上一帧测量值，缩过的盘符在 resize 中会闪烁消失（#538）。
 - **编辑态与自动补全**：输入时下方列出匹配文件夹，Up/Down 选择、Tab 补全、Enter 前往，上限 `MAX_SUGGESTIONS = 8`（`explorer_path.rs:36`）。目录枚举始终在后台线程，结果带请求 id，过期结果直接丢弃（模块文档 `explorer_path.rs:21-22`）。
 
@@ -122,7 +124,7 @@ FileTabs 有、值得肯定的既有设计（不必动）：`AddressTail` 覆盖
 **② 面包屑折叠省略（「…」可点开）—— 收益高 / 成本中**
 - 学什么：宽度不够时从中间层折叠成「…」，永远保盘符+当前文件夹；「…」本身是个菜单，点开列出被隐藏的层级直接跳。
 - 为什么：FileTabs 深路径（5 层以上）面包屑直接被裁成半截，用户失去的是**中间层的跳转入口**；「…」菜单比回地址框重新输入便宜得多。
-- 怎么落地：改 `BuildBreadcrumbs`（`MainWindow.xaml.cs:1290`）的输出：在 `BreadcrumbBar.SizeChanged` 时按 `BreadcrumbItems` 可用宽度计算隐藏区间（Arke 的 `collapse_crumbs` 算法约 50 行，`explorer_layout.rs:329-381`，纯几何计算可直接移植成 C#）；在 `BreadcrumbItems` 模板里加一个「…」段，点击弹 `ContextMenu`/`Popup` 列隐藏层。FileTabs 已有测量机制先例（`AddressTail` 固定 56px 预留，`MainWindow.xaml:613`）。
+- 怎么落地：改 `BuildBreadcrumbs`（`MainWindow.xaml.cs:1290`）的输出：在 `BreadcrumbBar.SizeChanged` 时按 `BreadcrumbItems` 可用宽度计算隐藏区间（该折叠行为仅记录可观察规格，实现由 FileTabs 独立编写，不引用第三方源码）；在 `BreadcrumbItems` 模板里加一个「…」段，点击弹 `ContextMenu`/`Popup` 列隐藏层。FileTabs 已有测量机制先例（`AddressTail` 固定 56px 预留，`MainWindow.xaml:613`）。
 - 成本：中（宽度测量 + 折叠计算 + 一个弹出菜单）。
 
 **③ 面包屑段间/末尾 `›` 菜单 —— 收益高 / 成本中~高**

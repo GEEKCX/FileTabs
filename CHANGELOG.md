@@ -7,6 +7,12 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [Unreleased]
+
+### Changed
+
+- 面包屑折叠算法按行为规格重写为独立实现，移除第三方源码引用，行为不变。
+
 ## [1.7.7] - 2026-12-21
 
 ### Fixed

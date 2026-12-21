@@ -7,7 +7,7 @@ namespace FileTabs.Tests;
 
 /// <summary>
 /// 面包屑折叠与地址栏行纯逻辑（BreadcrumbCollapse）的单元测试。
-/// 折叠算法是 Arke collapse_crumbs（explorer_layout.rs:329-381）的移植。
+/// 折叠算法按行为规格验证：隐藏区间从中间层起步，左右交替扩展。
 /// </summary>
 public sealed class BreadcrumbCollapseTests
 {
@@ -64,7 +64,7 @@ public sealed class BreadcrumbCollapseTests
     public void PlanHidesDriveTooWhenEvenFirstPlusLastOverflows()
     {
         // 总宽 440，可用 150：「盘符+…+当前文件夹」需要 164 > 150，
-        // 按 Arke 回退把盘符也藏掉（fallback 分支，只剩「… › 当前文件夹」）。
+        // 回退分支把盘符也藏掉（只剩「… › 当前文件夹」）。
         var plan = BreadcrumbCollapse.Plan(
             new double[] { 50, 100, 100, 100, 90 }, available: 150, ellipsisWidth: 24);
         Assert.True(plan.HasHidden);
@@ -75,7 +75,7 @@ public sealed class BreadcrumbCollapseTests
     [Fact]
     public void PlanFallsBackToEllipsisPlusCurrentFolderWhenTiny()
     {
-        // 3 段且空间极小（30）：中间层不够藏，按 Arke 回退把盘符也藏掉，
+        // 3 段且空间极小（30）：中间层不够藏，回退把盘符也藏掉，
         // 只剩「… › 当前文件夹」。
         var plan = BreadcrumbCollapse.Plan(
             new double[] { 50, 100, 90 }, available: 30, ellipsisWidth: 24);
@@ -85,9 +85,25 @@ public sealed class BreadcrumbCollapseTests
     }
 
     [Fact]
+    public void PlanAlternatesLeftAndRightExpansion()
+    {
+        // n=7，起手藏段3；总宽 160，省略号 24。
+        // 可用 70：先左扩 [2,4)（74 > 70），再右扩 [2,5)（64 ≤ 70）→ (2,3)。
+        var widths = new double[] { 10, 10, 10, 100, 10, 10, 10 };
+        var first = BreadcrumbCollapse.Plan(widths, available: 70, ellipsisWidth: 24);
+        Assert.Equal(2, first.HiddenStart);
+        Assert.Equal(3, first.HiddenCount);
+
+        // 可用 60：左右各扩一次后仍未放下，下一轮回到左侧 [1,5)（54 ≤ 60）→ (1,4)。
+        var second = BreadcrumbCollapse.Plan(widths, available: 60, ellipsisWidth: 24);
+        Assert.Equal(1, second.HiddenStart);
+        Assert.Equal(4, second.HiddenCount);
+    }
+
+    [Fact]
     public void PlanSkipsCollapseForFewerThanThreeSegments()
     {
-        // 2 段没有"中间层"可折叠；Arke 对 n<3 同样直接返回 None。
+        // 2 段没有"中间层"可折叠，n<3 直接返回 None。
         var plan = BreadcrumbCollapse.Plan(
             new double[] { 50, 60 }, available: 10, ellipsisWidth: 24);
         Assert.False(plan.HasHidden);
