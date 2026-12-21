@@ -7,6 +7,12 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [1.7.7] - 2026-12-21
+
+### Fixed
+
+- **桌面双击文件夹打开 VLC 等其他程序**：`Directory` / `Drive` 的 `open` 动词若带有 `ProgrammaticAccessOnly` 值，交互式 Shell 在解析默认动词时会跳过它，落到第一个可见动词（本机为 VLC 的「添加到播放列表」）。现在安装与启动升级会移除该值并保留备份供卸载还原，同时 `IsInstalled` 检测到该值时触发自修复。
+
 ## [1.7.6] - 2026-12-21
 
 ### Fixed

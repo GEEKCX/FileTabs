@@ -200,6 +200,29 @@ public sealed class NativeRedirectTests
     }
 
     [Fact]
+    public void Install_ClearsProgrammaticAccessOnlyFromOpenVerb()
+    {
+        using var sandbox = new Sandbox();
+        sandbox.SeedValue(@"Classes\Directory\shell\open", "ProgrammaticAccessOnly", "");
+        sandbox.SeedValue(@"Classes\Drive\shell\open", "ProgrammaticAccessOnly", "");
+
+        Assert.False(sandbox.Context.IsInstalled());
+
+        sandbox.Context.Install();
+
+        Assert.Null(sandbox.GetValue(@"Classes\Directory\shell\open", "ProgrammaticAccessOnly"));
+        Assert.Null(sandbox.GetValue(@"Classes\Drive\shell\open", "ProgrammaticAccessOnly"));
+        Assert.True(sandbox.Context.IsInstalled());
+
+        sandbox.Context.Uninstall();
+
+        Assert.Equal(string.Empty,
+            sandbox.GetValue(@"Classes\Directory\shell\open", "ProgrammaticAccessOnly"));
+        Assert.Equal(string.Empty,
+            sandbox.GetValue(@"Classes\Drive\shell\open", "ProgrammaticAccessOnly"));
+    }
+
+    [Fact]
     public void UpgradeIfLegacyInstalled_IsNoOpOnCleanMachine()
     {
         using var sandbox = new Sandbox();

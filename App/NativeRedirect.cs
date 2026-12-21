@@ -203,6 +203,13 @@ internal sealed class NativeRedirectContext
         // A non-empty DelegateExecute means the shell still hands off to the
         // Explorer COM handler, so the redirect would not actually work.
         if (command.GetValue("DelegateExecute") is string { Length: > 0 }) return false;
+        // ProgrammaticAccessOnly hides "open" from the interactive shell, so
+        // desktop double-click falls back to the first visible verb (for
+        // example VLC's "Add to playlist") instead of our redirect.
+        using var directoryOpen = _root.OpenSubKey(ClassesPath(@"Directory\shell\open"));
+        using var driveOpen = _root.OpenSubKey(ClassesPath(@"Drive\shell\open"));
+        if (directoryOpen?.GetValue("ProgrammaticAccessOnly") is not null ||
+            driveOpen?.GetValue("ProgrammaticAccessOnly") is not null) return false;
         using var shell = _root.OpenSubKey(ClassesPath(@"Directory\shell"));
         return shell?.GetValue(null) as string is { } defaultVerb &&
                string.Equals(defaultVerb, "open", StringComparison.OrdinalIgnoreCase);
@@ -317,6 +324,11 @@ internal sealed class NativeRedirectContext
         foreach (var verb in _redirectVerbs)
         {
             AppendPlannedWrite(lines, verb, $"\"{exe}\" --shell-open \"%1\"");
+            using var key = _root.OpenSubKey(verb);
+            if (key?.GetValue("ProgrammaticAccessOnly") is not null)
+            {
+                lines.Add($"  ProgrammaticAccessOnly                   =>  <removed>");
+            }
         }
         AppendPlannedWrite(lines, _winEVerb, $"\"{exe}\"");
         foreach (var shell in _defaultVerbShells)
@@ -426,6 +438,11 @@ internal sealed class NativeRedirectContext
         // Slot written by the first iteration of this feature, which put the
         // value on the verb key where the shell never reads it.
         BackupValue(verbKeyPath, "DelegateExecute");
+        // ProgrammaticAccessOnly makes the shell skip "open" when resolving
+        // the interactive default verb: desktop double-click then lands on
+        // whatever other verb sorts first (VLC's playlist enqueue on the
+        // machine that reported this). Remove it so "open" stays the default.
+        BackupValue(verbKeyPath, "ProgrammaticAccessOnly");
 
         using var command = _root.CreateSubKey(commandKeyPath);
         command.SetValue(null, commandLine, RegistryValueKind.String);
@@ -440,6 +457,7 @@ internal sealed class NativeRedirectContext
         {
             verb.DeleteValue("DelegateExecute", throwOnMissingValue: false);
         }
+        verb?.DeleteValue("ProgrammaticAccessOnly", throwOnMissingValue: false);
     }
 
     /// <summary>Runs in reverse order of PatchVerb: deepest keys first, so the
@@ -450,6 +468,7 @@ internal sealed class NativeRedirectContext
         bool touched = RestoreValue($@"{verbKeyPath}\command", null);
         touched |= RestoreValue($@"{verbKeyPath}\command", "DelegateExecute");
         touched |= RestoreValue(verbKeyPath, "DelegateExecute");
+        touched |= RestoreValue(verbKeyPath, "ProgrammaticAccessOnly");
         // Only trim when we actually had backups, so a spurious uninstall on a
         // clean machine never deletes anything.
         if (touched) TrimEmptyKeys($@"{verbKeyPath}\command");
