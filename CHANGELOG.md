@@ -7,7 +7,7 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
-## [Unreleased]
+## [1.7.6] - 2026-12-21
 
 ### Fixed
 
