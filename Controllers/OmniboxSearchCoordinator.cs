@@ -106,6 +106,17 @@ internal sealed class OmniboxSearchCoordinator
         });
     }
 
+    /// <summary>
+    /// 低端电脑模式（DeferEverythingProbe）下启动时不探测 Everything，推迟到
+    /// 首次聚焦/展开搜索框再探测；30 秒节流与“已在探测”守卫和启动路径一致。
+    /// </summary>
+    internal void EnsureEverythingProbed()
+    {
+        if (_reprobeInFlight || _everythingAvailable) return;
+        if (Environment.TickCount64 - _lastProbeAt < ReprobeIntervalMilliseconds) return;
+        ProbeEverythingAvailability();
+    }
+
     /// <summary>搜索框外观与提示文字跟着后端走；没有 Everything 时搜索框照样可用。</summary>
     private void ApplyBackendChrome()
     {
@@ -133,6 +144,8 @@ internal sealed class OmniboxSearchCoordinator
 
     internal void FocusSearchBox()
     {
+        // 延迟探测：打开搜索面板/聚焦搜索框时再问一次 Everything。
+        EnsureEverythingProbed();
         // 窄窗口下搜索框被折叠；先展开再聚焦，否则对 Collapsed 元素 Focus 是空操作。
         if (_window.SearchPanel.Visibility != Visibility.Visible || _window.SearchBox.Visibility != Visibility.Visible)
         {
@@ -629,10 +642,11 @@ internal sealed class OmniboxSearchCoordinator
         var stopwatch = Stopwatch.StartNew();
         long firstResultsAt = -1;
         var failures = 0;
+        var searchOptions = PerformanceSettingsLogic.BuildLocalSearchOptions(AppSettings.Current);
         var result = await Task.Run(() => LocalDirectorySearchService.Search(
             root,
             query,
-            LocalSearchOptions.Default,
+            searchOptions,
             localCts.Token,
             progress =>
             {
@@ -692,7 +706,7 @@ internal sealed class OmniboxSearchCoordinator
             LocalSearchStopReason.HitLimit =>
                 $"已显示前 {results.Count} 项结果（本地扫描已达上限，部分深层目录未遍历）。",
             LocalSearchStopReason.Timeout =>
-                $"已显示前 {results.Count} 项结果（本地扫描已达 5 秒上限，部分深层目录未遍历）。",
+                $"已显示前 {results.Count} 项结果（本地扫描已达 {PerformanceSettingsLogic.FormatBudgetSeconds(TimeSpan.FromMilliseconds(PerformanceSettingsLogic.ResolveLocalSearchTimeBudgetMs(AppSettings.Current.LocalSearchTimeBudgetMs)))} 秒上限，部分深层目录未遍历）。",
             LocalSearchStopReason.Cancelled => $"已停止，共找到 {results.Count} 项。",
             _ => results.Count == 0
                 ? $"在当前目录及子目录中未找到 \"{query}\" 的匹配项。"
@@ -726,11 +740,12 @@ internal sealed class OmniboxSearchCoordinator
         _window.OpenEverythingLink.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
         if (local)
         {
+            var limitsText = PerformanceSettingsLogic.DescribeLocalSearchLimits(AppSettings.Current);
             _window.LocalSearchHintText.Text = notice
                 ?? (_everythingAvailable
                     // Everything 在线但用户主动选了本地 / 刚超时：不必再劝人安装。
-                    ? "本地扫描模式（上限 2,000 项 / 5 秒）。"
-                    : "未检测到 Everything，当前使用内置本地扫描（上限 2,000 项 / 5 秒）。");
+                    ? $"本地扫描模式（{limitsText}）。"
+                    : $"未检测到 Everything，当前使用内置本地扫描（{limitsText}）。");
             UpdateLocalHintVisibility();
         }
         else

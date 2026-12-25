@@ -104,6 +104,7 @@ public partial class MainWindow : FluentWindow
         ExtensionToolbarCoordinator = new ExtensionToolbarCoordinator(this);
         FavoritesMenuController = new FavoritesMenuController(this);
         InitializeComponent();
+        ApplyPerformanceVisualSettings();
         // Popup 点空白处自动关闭时不经过取消按钮，需要在这里统一清掉重命名目标。
         RenamePopup.Closed += (_, _) => BookmarkController.OnRenamePopupClosed();
         StartupTiming.Mark("mainwindow-xaml-loaded");
@@ -143,7 +144,10 @@ public partial class MainWindow : FluentWindow
         Deactivated += (_, _) => AddressOmniboxController.CancelBreadcrumbInteraction();
         SourceInitialized += (_, _) => ((HwndSource?)PresentationSource.FromVisual(this))?.AddHook(WndProcHook);
 
-        OmniboxSearchCoordinator.ProbeEverythingAvailability();
+        if (!AppSettings.Current.DeferEverythingProbe)
+        {
+            OmniboxSearchCoordinator.ProbeEverythingAvailability();
+        }
         _ = CheckForUpdatesOnStartupAsync();
         _sizeMoveWatchdog.Tick += (_, _) => HandleSizeMoveWatchdog();
         _captureService.NewExplorerWindow += OnExplorerWindowCaptured;
@@ -784,6 +788,7 @@ public partial class MainWindow : FluentWindow
         var extensionsBefore = ExtensionsRegistry.Snapshot().ToDictionary(
             feature => feature.Id,
             feature => AppSettings.Current.IsExtensionEnabled(feature.Id));
+        var performanceBefore = CapturePerformanceSnapshot();
         var window = new SettingsWindow { Owner = this };
         window.ShowDialog();
         if (window.DialogResult == true)
@@ -791,6 +796,7 @@ public partial class MainWindow : FluentWindow
             ExtensionToolbarCoordinator.ApplyExtensionsFromSettings(extensionsBefore);
         }
         ApplyCaptureExplorerSetting();
+        ApplyPerformanceSettingsAfterDialog(performanceBefore);
         // 搜索排序开关改动后立即生效，不必等重启。
         OmniboxSearchCoordinator.ApplySearchSort();
         // 比有效深浅而不是主题字符串：深色 → 跟随系统（系统也是深色）无需重建视图。
@@ -982,6 +988,12 @@ public partial class MainWindow : FluentWindow
             "ExtraLargeIcon" => 256,
             _ => (int?)null,
         };
+        if (AppSettings.Current.DisableThumbnailViews
+            && PerformanceSettingsLogic.IsThumbnailViewTag(tag))
+        {
+            mode = ExplorerBrowserViewMode.Details;
+            thumbnailSize = null;
+        }
         DualPaneController.FocusedTab.SetViewMode(mode, thumbnailSize);
         SyncViewMenuChecks();
         // 菜单项点击后焦点在 WPF 菜单上，文件视图收不到快捷键；归还焦点。
@@ -1009,9 +1021,14 @@ public partial class MainWindow : FluentWindow
         }
         var isThumbnailView = current is ExplorerBrowserViewMode.Thumbnail
             or ExplorerBrowserViewMode.ThumbStrip;
+        var disableThumbnails = AppSettings.Current.DisableThumbnailViews;
         foreach (var item in ViewMenu.Items.OfType<MenuItem>())
         {
             if (item.Tag is not string tag) continue;
+            if (PerformanceSettingsLogic.IsThumbnailViewTag(tag))
+            {
+                item.IsEnabled = !disableThumbnails;
+            }
             item.IsChecked = tag switch
             {
                 "Details" => current == ExplorerBrowserViewMode.Details,
@@ -1071,6 +1088,13 @@ public partial class MainWindow : FluentWindow
         _applyingFolderView = true;
         try
         {
+            if (AppSettings.Current.DisableThumbnailViews)
+            {
+                // 禁用缩略图视图时连 shell 文件夹模板的大图标也一起覆盖掉，
+                // 导航落地后强制详细信息，避免记住的/模板的缩略图模式偷偷生效。
+                tab.SetViewMode(ExplorerBrowserViewMode.Details, null);
+                return;
+            }
             var path = tab.CurrentPath;
             var entry = AppSettings.Current.FolderViews.FirstOrDefault(item =>
                 string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));

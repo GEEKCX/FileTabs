@@ -392,7 +392,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(
                 DispatcherPriority.Background, new Action(() =>
                 {
-                    ApplyShellTheme();
+                    // 首次下发（上面那行）永远是深色模式的正确性要求；这里只
+                    // 受低端开关控制是否补第二次，子类树照常补齐晚创建的子窗口。
+                    if (AppSettings.Current.ShellThemeOnNavigate) ApplyShellTheme();
                     InstallShellSubclassTree();
                 }));
             ContinuePaneRebuild(e.NewLocation);
@@ -1230,6 +1232,14 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public void SetViewMode(ExplorerBrowserViewMode mode, int? thumbnailSize = null)
     {
+        // 禁用缩略图视图时把所有入口（菜单/记忆恢复/快捷键）统一收口到详细信息，
+        // 不依赖各个调用点各自判断。
+        if (AppSettings.Current.DisableThumbnailViews
+            && mode is ExplorerBrowserViewMode.Thumbnail or ExplorerBrowserViewMode.ThumbStrip)
+        {
+            mode = ExplorerBrowserViewMode.Details;
+            thumbnailSize = null;
+        }
         _requestedViewMode = mode;
         _requestedThumbnailSize = thumbnailSize;
         if (Browser is { IsHandleCreated: true })
@@ -1266,17 +1276,6 @@ public sealed class BrowserTab : INotifyPropertyChanged
     }
 
     // ---------- native input bridge ----------
-
-    // Ctrl+wheel walks this ladder, the zoom stops of the View menu in order.
-    private static readonly (ExplorerBrowserViewMode Mode, int? ThumbnailSize)[] ViewWheelLadder =
-    {
-        (ExplorerBrowserViewMode.Details, null),
-        (ExplorerBrowserViewMode.List, null),
-        (ExplorerBrowserViewMode.SmallIcon, null),
-        (ExplorerBrowserViewMode.Icon, null),
-        (ExplorerBrowserViewMode.Thumbnail, 96),
-        (ExplorerBrowserViewMode.Thumbnail, 256),
-    };
 
     private const uint WmNcDestroy = 0x0082;
     private const uint WmLeftButtonDown = 0x0201;
@@ -1507,7 +1506,8 @@ public sealed class BrowserTab : INotifyPropertyChanged
             tab.QueueBlankAreaDoubleClick(hwnd, clientX, clientY);
         }
 
-        if (msg == WmMouseWheel && (GetKeyState(VkControl) & 0x8000) != 0)
+        if (msg == WmMouseWheel && (GetKeyState(VkControl) & 0x8000) != 0
+            && AppSettings.Current.EnableWheelViewSwitch)
         {
             var delta = unchecked((short)((long)wParam >> 16));
             tab.StepViewByWheel(delta > 0 ? 1 : -1);
@@ -1698,13 +1698,16 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     private void StepViewByWheel(int direction)
     {
+        if (!AppSettings.Current.EnableWheelViewSwitch) return;
         if (Browser is not { IsHandleCreated: true } browser || browser.IsDisposed) return;
         try
         {
-            var index = CurrentWheelLadderIndex();
-            var next = Math.Clamp(index + direction, 0, ViewWheelLadder.Length - 1);
+            var ladder = PerformanceSettingsLogic.BuildWheelViewLadder(
+                allowThumbnails: !AppSettings.Current.DisableThumbnailViews);
+            var index = Math.Min(CurrentWheelLadderIndex(), ladder.Count - 1);
+            var next = Math.Clamp(index + direction, 0, ladder.Count - 1);
             if (next == index) return;
-            var (mode, size) = ViewWheelLadder[next];
+            var (mode, size) = ladder[next];
             SetViewMode(mode, size);
         }
         catch (COMException)

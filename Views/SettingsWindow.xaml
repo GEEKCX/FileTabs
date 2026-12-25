@@ -344,6 +344,15 @@
                             <TextBlock Text="搜索与文件" FontSize="13" VerticalAlignment="Center"/>
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavPerformance" Style="{StaticResource SettingsNavItem}"
+                                 GroupName="SettingsNav" Checked="Nav_Checked"
+                                 AutomationProperties.Name="低端电脑 / 性能">
+                        <StackPanel Orientation="Horizontal">
+                            <local:LucideIcon Kind="Zap" Width="16" Height="16" Margin="0,0,10,0"
+                                             VerticalAlignment="Center"/>
+                            <TextBlock Text="低端电脑 / 性能" FontSize="13" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="NavAbout" Style="{StaticResource SettingsNavItem}"
                                  GroupName="SettingsNav" Checked="Nav_Checked"
                                  AutomationProperties.Name="关于">
@@ -821,6 +830,302 @@
                     </Border>
                     <Border Style="{StaticResource SettingsRow}">
                         <TextBlock Text="扩展默认全部关闭；可在左侧「扩展」或工具栏右上角「扩展」开关中心按需开启，开启后对应的工具栏图标、快捷键与菜单项才会出现。"
+                                   Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="PanelPerformance"
+                            Visibility="{Binding IsChecked, ElementName=NavPerformance, Converter={StaticResource BoolToVis}}">
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock Text="低端电脑 / 性能" FontSize="20" FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                        <Button x:Name="PerformanceResetButton" Content="恢复默认" Height="30" Padding="12,0"
+                                HorizontalAlignment="Right" Click="PerformanceReset_Click"
+                                Style="{StaticResource SettingsButton}"
+                                AutomationProperties.Name="恢复性能相关设置为默认值"/>
+                    </Grid>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="低端电脑模式" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="一键套用下面的推荐值：关闭详细信息窗格、原生侧边栏、书签栏、文件夹自动大小统计与缩略图/大图标视图；限制存活标签数并缩短休眠阈值；关闭悬停预取、地址补全、滚轮切视图、弹窗动画/阴影/分层弹窗；推迟 Everything 探测、收紧本地搜索限流、减少壳层主题下发与重绘等待。关闭总开关会把上述项目恢复为默认值；点击「确定」后生效。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="LowEndModeCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             Checked="LowEndMode_Changed" Unchecked="LowEndMode_Changed"
+                                             AutomationProperties.Name="低端电脑模式"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="自动统计所选文件夹的大小" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="在文件列表选中文件夹时递归扫描并显示总大小；关闭后状态栏只显示数量，机械盘上避免长时间随机读写。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="AutoFolderSizeCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="自动统计所选文件夹的大小"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="最多同时保留的原生视图数" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="超出配额且空闲够久的后台标签会释放原生 Shell 视图，下次激活时重建；过小会在慢盘上增加切回等待。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="MaxLiveViewsCombo" Grid.Column="1" Width="160"
+                                      Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
+                                      AutomationProperties.Name="最多同时保留的原生视图数">
+                                <ComboBoxItem Content="2 个" Tag="2"/>
+                                <ComboBoxItem Content="3 个（低端建议）" Tag="3"/>
+                                <ComboBoxItem Content="4 个" Tag="4"/>
+                                <ComboBoxItem Content="6 个" Tag="6"/>
+                                <ComboBoxItem Content="8 个（默认）" Tag="8"/>
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="后台标签休眠空闲阈值" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="后台标签离开激活超过该时长才允许释放视图；休眠定时器每 30 秒扫描一次。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="IdleThresholdCombo" Grid.Column="1" Width="160"
+                                      Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
+                                      AutomationProperties.Name="后台标签休眠空闲阈值">
+                                <ComboBoxItem Content="30 秒（低端建议）" Tag="30"/>
+                                <ComboBoxItem Content="60 秒" Tag="60"/>
+                                <ComboBoxItem Content="120 秒（默认）" Tag="120"/>
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="禁用缩略图 / 大图标视图" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="从视图菜单、Ctrl+滚轮与按文件夹记忆的视图恢复中移除大图标/超大图标档，导航后强制详细信息视图，避免大图片目录连续解码。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="DisableThumbnailViewsCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="禁用缩略图和大图标视图"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="悬停休眠标签时预取视图" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="指针在休眠标签上停留约 0.2 秒就提前重建它的原生视图；关闭后只在点击时重建。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="EnableHoverPrefetchCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="悬停休眠标签时预取视图"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="地址栏自动补全" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="编辑地址栏时在后台扫描同级目录与最近位置给出候选项；关闭后不再扫描目录。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="EnableAddressSuggestionsCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="地址栏自动补全"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Ctrl+滚轮切换视图模式" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="关闭后文件列表里的 Ctrl+滚轮不再在详细信息/列表/图标/缩略图之间切换。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="EnableWheelViewSwitchCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="Ctrl+滚轮切换视图模式"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="禁用弹窗动画与阴影" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="移除收藏夹菜单的 DropShadowEffect 阴影、弹窗淡入动画与 DropPoint 计数动画。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="DisableEffectsCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="禁用弹窗动画与阴影"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="弹窗不使用分层透明窗口" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="关闭主窗弹窗的 AllowsTransparency（改为不透明普通窗口），减少无独显机器上的软件合成开销。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="DisableLayeredPopupsCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="弹窗不使用分层透明窗口"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="推迟 Everything 探测" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="启动时不探测 Everything，改为首次聚焦或展开搜索框时再探测；探测完成前的第一次搜索会走本地兜底。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="DeferEverythingProbeCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="推迟 Everything 探测"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="本地搜索兜底：最多返回结果数" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="无 Everything 时对当前文件夹（或所选范围）递归扫描；命中数触顶即停。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="LocalSearchMaxResultsCombo" Grid.Column="1" Width="160"
+                                      Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
+                                      AutomationProperties.Name="本地搜索兜底最多返回结果数">
+                                <ComboBoxItem Content="500 项（低端建议）" Tag="500"/>
+                                <ComboBoxItem Content="1000 项" Tag="1000"/>
+                                <ComboBoxItem Content="2000 项（默认）" Tag="2000"/>
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="本地搜索兜底：最长扫描时间" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="扫描超过该时长即停止并显示已找到的结果。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="LocalSearchTimeBudgetCombo" Grid.Column="1" Width="160"
+                                      Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
+                                      AutomationProperties.Name="本地搜索兜底最长扫描时间">
+                                <ComboBoxItem Content="2 秒（低端建议）" Tag="2000"/>
+                                <ComboBoxItem Content="3 秒" Tag="3000"/>
+                                <ComboBoxItem Content="5 秒（默认）" Tag="5000"/>
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="本地搜索兜底：进度刷新间隔" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="扫描过程中把中间结果刷新到结果列表的最小间隔；加大可减少大结果集的 UI 重绘。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="LocalSearchProgressIntervalCombo" Grid.Column="1" Width="160"
+                                      Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
+                                      AutomationProperties.Name="本地搜索兜底进度刷新间隔">
+                                <ComboBoxItem Content="100 毫秒（默认）" Tag="100"/>
+                                <ComboBoxItem Content="200 毫秒" Tag="200"/>
+                                <ComboBoxItem Content="300 毫秒（低端建议）" Tag="300"/>
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="导航后在后台补发壳层主题" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="导航完成时首次主题下发始终保留（深色模式必需）；关闭后跳过 Background 优先级的第二次补发，减少慢盘切目录的壳层消息。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="ShellThemeOnNavigateCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="导航后在后台补发壳层主题"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="壳层重绘等待完成" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="关闭后 RedrawWindow 只用 RdwInvalidate 异步重绘，不再同步等待整棵壳层子窗口重绘完成，切目录更跟手。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="ShellRedrawWaitCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="壳层重绘等待完成"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <TextBlock Text="另外，低端电脑模式还会关闭「外观」页的详细信息窗格、原生侧边栏与书签栏；这三项仍可在「外观」页单独调整。扩展开重视用户配置，预设不会改动。"
                                    Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
                     </Border>
                 </StackPanel>

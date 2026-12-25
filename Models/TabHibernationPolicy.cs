@@ -33,12 +33,20 @@ public static class TabHibernationPolicy
     /// </summary>
     public static IReadOnlyList<int> SelectForHibernation(
         IReadOnlyList<Candidate> tabs, DateTime nowUtc)
+        => SelectForHibernation(tabs, nowUtc, MaxLiveViews, IdleThreshold);
+
+    /// <summary>
+    /// 可配置配额与空闲阈值的版本：低端电脑模式用更小的配额和更短的空闲
+    /// 阈值（AppSettings.MaxLiveViews / IdleThresholdSeconds）。
+    /// </summary>
+    public static IReadOnlyList<int> SelectForHibernation(
+        IReadOnlyList<Candidate> tabs, DateTime nowUtc, int maxLiveViews, TimeSpan idleThreshold)
     {
         var keep = new HashSet<int>();
         foreach (var index in Enumerable.Range(0, tabs.Count)
                      .Where(index => tabs[index].IsMaterialized)
                      .OrderByDescending(index => tabs[index].LastActivatedUtc)
-                     .Take(MaxLiveViews))
+                     .Take(Math.Max(1, maxLiveViews)))
         {
             keep.Add(index);
         }
@@ -54,7 +62,7 @@ public static class TabHibernationPolicy
             // A cross-tab drag keeps pointing at the target tab.
             if (candidate.IsDropTarget) continue;
             if (keep.Contains(index)) continue;
-            if (nowUtc - candidate.LastActivatedUtc < IdleThreshold) continue;
+            if (nowUtc - candidate.LastActivatedUtc < idleThreshold) continue;
             selected.Add(index);
         }
         return selected;

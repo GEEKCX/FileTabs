@@ -286,6 +286,7 @@ internal sealed class TabStripController
     /// </summary>
     internal void PrefetchTab(BrowserTab tab)
     {
+        if (!AppSettings.Current.EnableHoverPrefetch) return;
         if (_isClosing || tab.IsMaterialized || ReferenceEquals(tab, _active)) return;
         if (!_tabs.Contains(tab)) return;
 
@@ -625,7 +626,8 @@ internal sealed class TabStripController
             _tabHibernationTimer.Stop();
             return;
         }
-        if (_tabs.Count <= TabHibernationPolicy.MaxLiveViews) return;
+        var maxLiveViews = PerformanceSettingsLogic.ResolveMaxLiveViews(AppSettings.Current.MaxLiveViews);
+        if (_tabs.Count <= maxLiveViews) return;
 
         var candidates = new TabHibernationPolicy.Candidate[_tabs.Count];
         for (var index = 0; index < _tabs.Count; index++)
@@ -639,7 +641,10 @@ internal sealed class TabStripController
                 tab.LastActivatedUtc);
         }
 
-        foreach (var index in TabHibernationPolicy.SelectForHibernation(candidates, DateTime.UtcNow))
+        var idleThreshold = TimeSpan.FromSeconds(
+            PerformanceSettingsLogic.ResolveIdleThresholdSeconds(AppSettings.Current.IdleThresholdSeconds));
+        foreach (var index in TabHibernationPolicy.SelectForHibernation(
+                     candidates, DateTime.UtcNow, maxLiveViews, idleThreshold))
         {
             var tab = _tabs[index];
             if (ReferenceEquals(tab, _loadingTab)) continue;
@@ -791,6 +796,7 @@ internal sealed class TabStripController
 
     internal void TabItem_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        if (!AppSettings.Current.EnableHoverPrefetch) return;
         if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
         if (tab.IsMaterialized || ReferenceEquals(tab, _active)) return;
         _hoverPrefetchTarget = tab;
@@ -812,6 +818,20 @@ internal sealed class TabStripController
         var tab = _hoverPrefetchTarget;
         _hoverPrefetchTarget = null;
         if (tab is not null) PrefetchTab(tab);
+    }
+
+    /// <summary>设置页关闭悬停预取后，清掉已经起跑的 180 ms 计时。</summary>
+    internal void CancelHoverPrefetch()
+    {
+        _tabHoverPrefetchTimer.Stop();
+        _hoverPrefetchTarget = null;
+    }
+
+    /// <summary>设置页改了存活配额/空闲阈值后立刻按新值评估一次休眠。</summary>
+    internal void ReevaluateHibernation()
+    {
+        if (_isClosing) return;
+        HibernateIdleTabs();
     }
 
     // The tab strip lives inside ui:TitleBar, whose own right-click handling

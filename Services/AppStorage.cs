@@ -173,6 +173,62 @@ public sealed class AppSettings
     /// </summary>
     public bool EnableFavoritesMenu { get; set; } = true;
 
+    // ---------- 低端电脑 / 性能（设置页「低端电脑 / 性能」分组） ----------
+    // 所有字段默认取普通模式的值；旧 settings.json 没有这些字段时反序列化
+    // 落到属性初始化器，不改变既有行为。一键预设与恢复默认的清单见
+    // PerformanceSettingsLogic.ApplyLowEndPreset / ApplyDefaults。
+
+    /// <summary>Default / LowEnd；低端电脑模式总开关的持久化值。</summary>
+    public string PerformanceProfile { get; set; } = PerformanceSettingsLogic.ProfileDefault;
+
+    /// <summary>选中文件夹时是否自动递归统计大小（机械盘上大目录扫描很重）。</summary>
+    public bool AutoFolderSize { get; set; } = true;
+
+    /// <summary>同时保留原生 shell 视图的标签上限（最近使用的 N 个）。</summary>
+    public int MaxLiveViews { get; set; } = PerformanceSettingsLogic.DefaultMaxLiveViews;
+
+    /// <summary>后台标签离开激活多久后被休眠（秒）。</summary>
+    public int IdleThresholdSeconds { get; set; } = PerformanceSettingsLogic.DefaultIdleThresholdSeconds;
+
+    /// <summary>禁用缩略图/大图标视图并强制详细信息视图。</summary>
+    public bool DisableThumbnailViews { get; set; }
+
+    /// <summary>指针悬停休眠标签时是否预取并重建其原生视图。</summary>
+    public bool EnableHoverPrefetch { get; set; } = true;
+
+    /// <summary>地址栏输入时是否扫描同级目录给出补全。</summary>
+    public bool EnableAddressSuggestions { get; set; } = true;
+
+    /// <summary>文件列表里 Ctrl+滚轮是否切换视图模式。</summary>
+    public bool EnableWheelViewSwitch { get; set; } = true;
+
+    /// <summary>禁用收藏夹菜单阴影、弹窗淡入动画与 DropPoint 计数动画。</summary>
+    public bool DisableEffects { get; set; }
+
+    /// <summary>弹窗改为不透明普通窗口（关闭 AllowsTransparency）。</summary>
+    public bool DisableLayeredPopups { get; set; }
+
+    /// <summary>启动时不探测 Everything，推迟到首次聚焦/打开搜索框再探测。</summary>
+    public bool DeferEverythingProbe { get; set; }
+
+    /// <summary>本地搜索兜底单次最多返回的命中数。</summary>
+    public int LocalSearchMaxResults { get; set; } = PerformanceSettingsLogic.DefaultLocalSearchMaxResults;
+
+    /// <summary>本地搜索兜底的最长扫描时间（毫秒）。</summary>
+    public int LocalSearchTimeBudgetMs { get; set; } = PerformanceSettingsLogic.DefaultLocalSearchTimeBudgetMs;
+
+    /// <summary>本地搜索兜底的进度回调最小间隔（毫秒）。</summary>
+    public int LocalSearchProgressIntervalMs { get; set; } = PerformanceSettingsLogic.DefaultLocalSearchProgressIntervalMs;
+
+    /// <summary>
+    /// 导航完成后是否在 Background 补做第二遍壳层主题下发。首次下发永远是
+    /// 深色模式的正确性要求，不受此开关影响。
+    /// </summary>
+    public bool ShellThemeOnNavigate { get; set; } = true;
+
+    /// <summary>RdwUpdateNow（等待重绘完成）/ RdwInvalidate（异步重绘）。</summary>
+    public string ShellRedrawMode { get; set; } = PerformanceSettingsLogic.ShellRedrawUpdateNow;
+
     /// <summary>
     /// 按文件夹记住的视图模式，最多 500 条（新的在前）。没有记录的文件夹
     /// 交回 shell 自己的文件夹模板，不强行套用上一次的选择。

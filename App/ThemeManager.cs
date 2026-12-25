@@ -234,8 +234,12 @@ public static class ThemeManager
 
         _ = SendMessageTimeout(shellHwnd, WmThemeChanged, IntPtr.Zero, IntPtr.Zero,
             SmtoAbortIfHung, 200, out _);
-        _ = RedrawWindow(shellHwnd, IntPtr.Zero, IntPtr.Zero,
-            RdwInvalidate | RdwErase | RdwFrame | RdwAllChildren | RdwUpdateNow);
+        var redrawFlags = RdwInvalidate | RdwErase | RdwFrame | RdwAllChildren;
+        if (PerformanceSettingsLogic.ShouldUseImmediateRedraw(AppSettings.Current.ShellRedrawMode))
+        {
+            redrawFlags |= RdwUpdateNow;
+        }
+        _ = RedrawWindow(shellHwnd, IntPtr.Zero, IntPtr.Zero, redrawFlags);
     }
 
     /// <summary>

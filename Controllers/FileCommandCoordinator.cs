@@ -677,7 +677,12 @@ internal sealed class FileCommandCoordinator
         _window.StatusBarContent.IsHitTestVisible = true;
         _window.StatusText.Text = $"已选择 {snapshot.SelectedCount} 个项目";
         _window.StatusHintText.Text = $"{snapshot.TotalItemCount} 个项目 · 含 {snapshot.SelectedCount} 个文件夹";
-        if (snapshot.SelectedFolderPaths is { Count: > 0 } paths)
+        if (!AppSettings.Current.AutoFolderSize)
+        {
+            // 低端电脑模式关闭自动统计：只显示选中数量，取消尚未完成的递归扫描。
+            CancelFolderSizeSummary();
+        }
+        else if (snapshot.SelectedFolderPaths is { Count: > 0 } paths)
         {
             BeginFolderSizeSummary(paths);
         }

@@ -35,6 +35,7 @@ public partial class SettingsWindow : Window
     private readonly Dictionary<string, bool> _extensionsOnOpen = new(StringComparer.Ordinal);
     private ShortcutRow? _capturingRow;
     private bool _saved;
+    private bool _suppressPerformanceSettings;
 
     public SettingsWindow()
     {
@@ -47,6 +48,7 @@ public partial class SettingsWindow : Window
         Loaded += async (_, _) =>
         {
             FitToWorkArea();
+            ApplySettingsPopupEffects();
             await RefreshExternalToolsAsync();
         };
         Closing += SettingsWindow_Closing;
@@ -70,6 +72,7 @@ public partial class SettingsWindow : Window
         ShowNativeCommandBarCheckBox.IsChecked = AppSettings.Current.ShowNativeCommandBar;
         SearchSortByNameCheckBox.IsChecked = AppSettings.Current.SearchSortByName;
         FastRecycleEnabledCheckBox.IsChecked = AppSettings.Current.FastRecycleEnabled;
+        LoadPerformanceSettings();
         CaptureExplorerCheckBox.IsChecked = AppSettings.Current.CaptureExplorer;
         _redirectFoldersOnOpen = NativeRedirect.IsInstalled();
         RedirectFoldersCheckBox.IsChecked = _redirectFoldersOnOpen;
@@ -190,6 +193,7 @@ public partial class SettingsWindow : Window
         if ((SearchSortByNameCheckBox.IsChecked == true) != AppSettings.Current.SearchSortByName) return true;
         if ((FastRecycleEnabledCheckBox.IsChecked == true) != AppSettings.Current.FastRecycleEnabled) return true;
         if ((AutoCheckUpdatesCheckBox.IsChecked == true) != AppSettings.Current.AutoCheckUpdates) return true;
+        if (HasPerformanceUnsavedChanges()) return true;
         foreach (var row in _extensionRows)
         {
             if (row.IsEnabled != _extensionsOnOpen[row.Feature.Id]) return true;
@@ -216,6 +220,169 @@ public partial class SettingsWindow : Window
     private string SelectedTerminal()
         => (TerminalCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string
            ?? nameof(TerminalKind.WindowsTerminal);
+
+    // ---------- 低端电脑 / 性能 ----------
+
+    private void LoadPerformanceSettings() => BindPerformanceControls(AppSettings.Current);
+
+    /// <summary>
+    /// 把一份设置值回填到性能分组（以及「外观」页里被预设联动的三个开关）。
+    /// 总开关切换时也用同一方法把新 AppSettings 的预设/默认值套到控件上，
+    /// 保证界面上的预设值与 PerformanceSettingsLogic 永远同源。
+    /// </summary>
+    private void BindPerformanceControls(AppSettings values)
+    {
+        _suppressPerformanceSettings = true;
+        try
+        {
+            LowEndModeCheckBox.IsChecked = PerformanceSettingsLogic.IsLowEndProfile(values);
+            ShowDetailsPaneCheckBox.IsChecked = values.ShowDetailsPane;
+            ShowNativeSidebarCheckBox.IsChecked = values.ShowNativeSidebar;
+            ShowBookmarkBarCheckBox.IsChecked = values.ShowBookmarkBar;
+            AutoFolderSizeCheckBox.IsChecked = values.AutoFolderSize;
+            SelectIntOption(MaxLiveViewsCombo,
+                PerformanceSettingsLogic.ResolveMaxLiveViews(values.MaxLiveViews),
+                PerformanceSettingsLogic.MaxLiveViewsOptions);
+            SelectIntOption(IdleThresholdCombo,
+                PerformanceSettingsLogic.ResolveIdleThresholdSeconds(values.IdleThresholdSeconds),
+                PerformanceSettingsLogic.IdleThresholdOptionsSeconds);
+            DisableThumbnailViewsCheckBox.IsChecked = values.DisableThumbnailViews;
+            EnableHoverPrefetchCheckBox.IsChecked = values.EnableHoverPrefetch;
+            EnableAddressSuggestionsCheckBox.IsChecked = values.EnableAddressSuggestions;
+            EnableWheelViewSwitchCheckBox.IsChecked = values.EnableWheelViewSwitch;
+            DisableEffectsCheckBox.IsChecked = values.DisableEffects;
+            DisableLayeredPopupsCheckBox.IsChecked = values.DisableLayeredPopups;
+            DeferEverythingProbeCheckBox.IsChecked = values.DeferEverythingProbe;
+            SelectIntOption(LocalSearchMaxResultsCombo,
+                PerformanceSettingsLogic.ResolveLocalSearchMaxResults(values.LocalSearchMaxResults),
+                PerformanceSettingsLogic.LocalSearchMaxResultsOptions);
+            SelectIntOption(LocalSearchTimeBudgetCombo,
+                PerformanceSettingsLogic.ResolveLocalSearchTimeBudgetMs(values.LocalSearchTimeBudgetMs),
+                PerformanceSettingsLogic.LocalSearchTimeBudgetOptionsMs);
+            SelectIntOption(LocalSearchProgressIntervalCombo,
+                PerformanceSettingsLogic.ResolveLocalSearchProgressIntervalMs(values.LocalSearchProgressIntervalMs),
+                PerformanceSettingsLogic.LocalSearchProgressIntervalOptionsMs);
+            ShellThemeOnNavigateCheckBox.IsChecked = values.ShellThemeOnNavigate;
+            ShellRedrawWaitCheckBox.IsChecked =
+                PerformanceSettingsLogic.ShouldUseImmediateRedraw(values.ShellRedrawMode);
+        }
+        finally
+        {
+            _suppressPerformanceSettings = false;
+        }
+    }
+
+    private static void SelectIntOption(
+        System.Windows.Controls.ComboBox combo, int value, IReadOnlyList<int> options)
+        => combo.SelectedIndex = PerformanceSettingsLogic.ClosestOptionIndex(options, value);
+
+    private static int SelectedIntOption(
+        System.Windows.Controls.ComboBox combo, int fallback, int min, int max)
+        => (combo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag is string tag
+           && int.TryParse(tag, out var value)
+            ? Math.Clamp(value, min, max)
+            : fallback;
+
+    private void LowEndMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressPerformanceSettings) return;
+        // 只改界面上的值；取消对话框不会落盘，确定时统一写回 AppSettings。
+        var preview = new AppSettings();
+        if (LowEndModeCheckBox.IsChecked == true)
+        {
+            PerformanceSettingsLogic.ApplyLowEndPreset(preview);
+        }
+        else
+        {
+            PerformanceSettingsLogic.ApplyDefaults(preview);
+        }
+        BindPerformanceControls(preview);
+    }
+
+    private void PerformanceReset_Click(object sender, RoutedEventArgs e)
+    {
+        var defaults = new AppSettings();
+        PerformanceSettingsLogic.ApplyDefaults(defaults);
+        BindPerformanceControls(defaults);
+    }
+
+    private bool HasPerformanceUnsavedChanges()
+    {
+        var settings = AppSettings.Current;
+        if ((LowEndModeCheckBox.IsChecked == true) != PerformanceSettingsLogic.IsLowEndProfile(settings))
+            return true;
+        if ((AutoFolderSizeCheckBox.IsChecked == true) != settings.AutoFolderSize) return true;
+        if (SelectedIntOption(MaxLiveViewsCombo,
+                PerformanceSettingsLogic.ResolveMaxLiveViews(settings.MaxLiveViews), 1, 32)
+            != PerformanceSettingsLogic.ResolveMaxLiveViews(settings.MaxLiveViews)) return true;
+        if (SelectedIntOption(IdleThresholdCombo,
+                PerformanceSettingsLogic.ResolveIdleThresholdSeconds(settings.IdleThresholdSeconds), 5, 3600)
+            != PerformanceSettingsLogic.ResolveIdleThresholdSeconds(settings.IdleThresholdSeconds)) return true;
+        if ((DisableThumbnailViewsCheckBox.IsChecked == true) != settings.DisableThumbnailViews) return true;
+        if ((EnableHoverPrefetchCheckBox.IsChecked == true) != settings.EnableHoverPrefetch) return true;
+        if ((EnableAddressSuggestionsCheckBox.IsChecked == true) != settings.EnableAddressSuggestions) return true;
+        if ((EnableWheelViewSwitchCheckBox.IsChecked == true) != settings.EnableWheelViewSwitch) return true;
+        if ((DisableEffectsCheckBox.IsChecked == true) != settings.DisableEffects) return true;
+        if ((DisableLayeredPopupsCheckBox.IsChecked == true) != settings.DisableLayeredPopups) return true;
+        if ((DeferEverythingProbeCheckBox.IsChecked == true) != settings.DeferEverythingProbe) return true;
+        if (SelectedIntOption(LocalSearchMaxResultsCombo,
+                PerformanceSettingsLogic.ResolveLocalSearchMaxResults(settings.LocalSearchMaxResults), 50, 20_000)
+            != PerformanceSettingsLogic.ResolveLocalSearchMaxResults(settings.LocalSearchMaxResults)) return true;
+        if (SelectedIntOption(LocalSearchTimeBudgetCombo,
+                PerformanceSettingsLogic.ResolveLocalSearchTimeBudgetMs(settings.LocalSearchTimeBudgetMs), 250, 60_000)
+            != PerformanceSettingsLogic.ResolveLocalSearchTimeBudgetMs(settings.LocalSearchTimeBudgetMs)) return true;
+        if (SelectedIntOption(LocalSearchProgressIntervalCombo,
+                PerformanceSettingsLogic.ResolveLocalSearchProgressIntervalMs(settings.LocalSearchProgressIntervalMs), 50, 5_000)
+            != PerformanceSettingsLogic.ResolveLocalSearchProgressIntervalMs(settings.LocalSearchProgressIntervalMs)) return true;
+        if ((ShellThemeOnNavigateCheckBox.IsChecked == true) != settings.ShellThemeOnNavigate) return true;
+        if ((ShellRedrawWaitCheckBox.IsChecked == true)
+            != PerformanceSettingsLogic.ShouldUseImmediateRedraw(settings.ShellRedrawMode)) return true;
+        return false;
+    }
+
+    private void WritePerformanceSettings(AppSettings settings)
+    {
+        settings.PerformanceProfile = LowEndModeCheckBox.IsChecked == true
+            ? PerformanceSettingsLogic.ProfileLowEnd
+            : PerformanceSettingsLogic.ProfileDefault;
+        settings.AutoFolderSize = AutoFolderSizeCheckBox.IsChecked == true;
+        settings.MaxLiveViews = SelectedIntOption(MaxLiveViewsCombo,
+            PerformanceSettingsLogic.DefaultMaxLiveViews, 1, 32);
+        settings.IdleThresholdSeconds = SelectedIntOption(IdleThresholdCombo,
+            PerformanceSettingsLogic.DefaultIdleThresholdSeconds, 5, 3600);
+        settings.DisableThumbnailViews = DisableThumbnailViewsCheckBox.IsChecked == true;
+        settings.EnableHoverPrefetch = EnableHoverPrefetchCheckBox.IsChecked == true;
+        settings.EnableAddressSuggestions = EnableAddressSuggestionsCheckBox.IsChecked == true;
+        settings.EnableWheelViewSwitch = EnableWheelViewSwitchCheckBox.IsChecked == true;
+        settings.DisableEffects = DisableEffectsCheckBox.IsChecked == true;
+        settings.DisableLayeredPopups = DisableLayeredPopupsCheckBox.IsChecked == true;
+        settings.DeferEverythingProbe = DeferEverythingProbeCheckBox.IsChecked == true;
+        settings.LocalSearchMaxResults = SelectedIntOption(LocalSearchMaxResultsCombo,
+            PerformanceSettingsLogic.DefaultLocalSearchMaxResults, 50, 20_000);
+        settings.LocalSearchTimeBudgetMs = SelectedIntOption(LocalSearchTimeBudgetCombo,
+            PerformanceSettingsLogic.DefaultLocalSearchTimeBudgetMs, 250, 60_000);
+        settings.LocalSearchProgressIntervalMs = SelectedIntOption(LocalSearchProgressIntervalCombo,
+            PerformanceSettingsLogic.DefaultLocalSearchProgressIntervalMs, 50, 5_000);
+        settings.ShellThemeOnNavigate = ShellThemeOnNavigateCheckBox.IsChecked == true;
+        settings.ShellRedrawMode = ShellRedrawWaitCheckBox.IsChecked == true
+            ? PerformanceSettingsLogic.ShellRedrawUpdateNow
+            : PerformanceSettingsLogic.ShellRedrawInvalidate;
+    }
+
+    /// <summary>设置页自己的下拉框模板里有一个 Fade 弹窗；DisableEffects 时关掉动画。</summary>
+    private void ApplySettingsPopupEffects()
+    {
+        if (!AppSettings.Current.DisableEffects) return;
+        foreach (var combo in new System.Windows.Controls.ComboBox[] { ThemeCombo, TerminalCombo })
+        {
+            combo.ApplyTemplate();
+            if (combo.Template?.FindName("PART_Popup", combo)
+                is System.Windows.Controls.Primitives.Popup popup)
+            {
+                popup.PopupAnimation = System.Windows.Controls.Primitives.PopupAnimation.None;
+            }
+        }
+    }
 
     private void NewTabPathBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
@@ -780,6 +947,7 @@ public partial class SettingsWindow : Window
         AppSettings.Current.RestoreLastSession = RestoreLastSessionCheckBox.IsChecked == true;
         AppSettings.Current.CloseToTray = CloseToTrayCheckBox.IsChecked == true;
         AppSettings.Current.AutoCheckUpdates = AutoCheckUpdatesCheckBox.IsChecked == true;
+        WritePerformanceSettings(AppSettings.Current);
         AppSettings.Current.Terminal = SelectedTerminal();
         AppSettings.Current.RedirectFolders = wantRedirect;
         foreach (var row in _extensionRows)

@@ -278,6 +278,78 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
     // ---------- 双栏视图设置（任务二） ----------
 
     [Fact]
+    public void PerformanceSettingsRoundTripAndRestoreDefaults()
+    {
+        ClearDataDirectory();
+
+        // 旧 settings.json 没有这些字段时保持普通模式默认值。
+        Assert.True(new AppSettings().ShowDetailsPane);
+        Assert.True(new AppSettings().AutoFolderSize);
+        Assert.False(new AppSettings().DisableThumbnailViews);
+        Assert.Equal(PerformanceSettingsLogic.ProfileDefault, new AppSettings().PerformanceProfile);
+
+        // 一键低端预设写入后落盘，再读回逐项一致。
+        var preset = new AppSettings();
+        PerformanceSettingsLogic.ApplyLowEndPreset(preset);
+        AppStorage.SaveSettings(preset);
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.Equal(PerformanceSettingsLogic.ProfileLowEnd, loaded.PerformanceProfile);
+        Assert.False(loaded.ShowDetailsPane);
+        Assert.False(loaded.ShowNativeSidebar);
+        Assert.False(loaded.ShowBookmarkBar);
+        Assert.False(loaded.AutoFolderSize);
+        Assert.Equal(3, loaded.MaxLiveViews);
+        Assert.Equal(30, loaded.IdleThresholdSeconds);
+        Assert.True(loaded.DisableThumbnailViews);
+        Assert.False(loaded.EnableHoverPrefetch);
+        Assert.False(loaded.EnableAddressSuggestions);
+        Assert.False(loaded.EnableWheelViewSwitch);
+        Assert.True(loaded.DisableEffects);
+        Assert.True(loaded.DisableLayeredPopups);
+        Assert.True(loaded.DeferEverythingProbe);
+        Assert.Equal(500, loaded.LocalSearchMaxResults);
+        Assert.Equal(2_000, loaded.LocalSearchTimeBudgetMs);
+        Assert.Equal(300, loaded.LocalSearchProgressIntervalMs);
+        Assert.False(loaded.ShellThemeOnNavigate);
+        Assert.Equal(PerformanceSettingsLogic.ShellRedrawInvalidate, loaded.ShellRedrawMode);
+
+        // 恢复默认再落盘，读回回到普通模式。
+        PerformanceSettingsLogic.ApplyDefaults(loaded);
+        AppStorage.SaveSettings(loaded);
+        var restored = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.Equal(PerformanceSettingsLogic.ProfileDefault, restored.PerformanceProfile);
+        Assert.True(restored.ShowDetailsPane);
+        Assert.True(restored.AutoFolderSize);
+        Assert.Equal(8, restored.MaxLiveViews);
+        Assert.Equal(120, restored.IdleThresholdSeconds);
+        Assert.Equal(2_000, restored.LocalSearchMaxResults);
+        Assert.Equal(5_000, restored.LocalSearchTimeBudgetMs);
+        Assert.Equal(100, restored.LocalSearchProgressIntervalMs);
+        Assert.Equal(PerformanceSettingsLogic.ShellRedrawUpdateNow, restored.ShellRedrawMode);
+    }
+
+    [Fact]
+    public void PerformanceSettingsMissingFieldsFallBackToDefaults()
+    {
+        ClearDataDirectory();
+
+        var file = Path.Combine(AppStorage.DataDirectory, "settings.json");
+        File.WriteAllText(file, "{}");
+
+        var loaded = Assert.IsType<AppSettings>(AppStorage.LoadSettings());
+        Assert.Equal(PerformanceSettingsLogic.ProfileDefault, loaded.PerformanceProfile);
+        Assert.True(loaded.AutoFolderSize);
+        Assert.Equal(8, loaded.MaxLiveViews);
+        Assert.Equal(120, loaded.IdleThresholdSeconds);
+        Assert.True(loaded.EnableHoverPrefetch);
+        Assert.Equal(2_000, loaded.LocalSearchMaxResults);
+        Assert.Equal(5_000, loaded.LocalSearchTimeBudgetMs);
+        Assert.Equal(100, loaded.LocalSearchProgressIntervalMs);
+        Assert.Equal(PerformanceSettingsLogic.ShellRedrawUpdateNow, loaded.ShellRedrawMode);
+    }
+
+    [Fact]
     public void FavoritesMenuSettingDefaultsOnAndPersists()
     {
         ClearDataDirectory();

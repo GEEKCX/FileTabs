@@ -767,6 +767,13 @@ internal sealed class AddressOmniboxController
     {
         _addressSuggestionsCts?.Cancel();
 
+        if (!AppSettings.Current.EnableAddressSuggestions)
+        {
+            // 关闭地址栏补全：不再扫描同级目录；若弹窗正开着也一并收起。
+            CloseAddressSuggestions();
+            return;
+        }
+
         var cts = new CancellationTokenSource();
         _addressSuggestionsCts = cts;
         var query = _window.AddressBox.Text;
@@ -827,6 +834,12 @@ internal sealed class AddressOmniboxController
         }
         _window.AddressSuggestList.ItemsSource = suggestions;
         _window.AddressSuggestPopup.IsOpen = true;
+    }
+
+    /// <summary>设置页切换「地址栏自动补全」后立即收敛：关闭时收起已打开的补全弹窗。</summary>
+    internal void ApplyAddressSuggestionSetting()
+    {
+        if (!AppSettings.Current.EnableAddressSuggestions) CloseAddressSuggestions();
     }
 
     private void CloseAddressSuggestions()

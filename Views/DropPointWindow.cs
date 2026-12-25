@@ -485,6 +485,8 @@ public sealed class DropPointWindow : Window
 
     private void AnimateCount()
     {
+        // 低端电脑模式（DisableEffects）跳过计数徽章的缩放动画。
+        if (AppSettings.Current.DisableEffects) return;
         var scale = new ScaleTransform(1, 1);
         _countBadgeBorder.RenderTransform = scale;
         _countBadgeBorder.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
