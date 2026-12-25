@@ -6,6 +6,37 @@
 
 > **第 2 轮实现摘要**：基于 `master@86ccafb`，在独立 worktree `D:\Projects\FileTabs-charlie` 的分支 `legion/charlie` 提交，未 push。第 9 节「进预设=是」的 15 项全部落地，共 19 个设置 key（新增 16 个 + 已有 3 个），设置界面新增「低端电脑 / 性能」面板（总开关 + 各项独立控件 + 恢复默认），保存走现有 `AppStorage.SaveSettings` 机制，确定后立即生效。`dotnet build FileTabs.csproj` 0 错误（仅既有 NU1701 ×4 与 CA2014 ×1 警告）；`dotnet test tests/FileTabs.Tests/FileTabs.Tests.csproj` **585/585 通过、0 失败**（新增 12 个测试：`PerformanceSettingsTests` 9 个 + `AppStorageTests` 2 个 + `SourceGuardTests` 1 个）。第 2 轮复核（`docs/low-end-pc-review-r2.md`）的 1 项 P0 与 P2 已修正，见 11.4。未在真实低端机 / 真实 GUI 上手动验收，也未做运行时性能复测。
 
+> **最终交付摘要（第 3 轮收尾，2026-12-25）**
+>
+> - **合并**：`legion/charlie` → `master` 本地合并为 **fast-forward**，无冲突，`86ccafb..aca0220`；合并后 `master` 源码提交为 `aca0220`（`3fcc200` 实现 + `aca0220` 复核修正）。未 push。合并时主仓库里未跟踪的旧版 `docs/low-end-pc-optimization.md`、`docs/low-end-pc-review-r1.md` 已由分支内最新版本取代，`docs/low-end-pc-review-r2.md` 一并带入；`.alma/` 未动。
+> - **构建（master@aca0220）**：`D:\Programs\dotnet\dotnet.exe build FileTabs.csproj -nologo` → **0 错误**，8 条警告（均为既有 NU1701 / CA2014，非本次改动引入），退出码 0。
+> - **测试（master@aca0220）**：`D:\Programs\dotnet\dotnet.exe test tests/FileTabs.Tests/FileTabs.Tests.csproj -nologo` → **585/585 通过、0 失败、0 跳过**，退出码 0；`SettingsWindow` 已在 STA 线程构造验证通过（第 2 轮复核修复 P0 后）。
+> - **设置项最终清单：19 个 key**（16 个新增 + 3 个已有），覆盖第 9 节第 1–15 项；其中 `PerformanceProfile` 为总开关，其余 18 个为功能项。入口在 `Views/SettingsWindow.xaml` 导航「低端电脑 / 性能」+ `PanelPerformance`（总开关 + 各项独立控件 + 恢复默认）；持久化为 `Services/AppStorage.cs:182-230` 的 `AppSettings` 属性；预设/恢复默认/夹取为 `Models/PerformanceSettingsLogic.cs` 的 `ApplyLowEndPreset` / `ApplyDefaults`；保存后由 `Views/MainWindow.xaml.cs:791-802` 在对话框返回 `true` 时调用 `Views/MainWindow.Performance.cs:95` `ApplyPerformanceSettingsAfterDialog` 立即生效（边界项见下表「何时生效」）。
+
+| # | 设置 key | 默认值 | 低端档值 | 生效位置 | 何时生效 |
+|---|---|---|---|---|---|
+| 1 | `ShowDetailsPane` | `true` | `false` | `Controls/BrowserTab.cs:351`；`Views/MainWindow.xaml.cs:604`、`:843-849`；`Controllers/DualPaneController.cs:545-551` | 启动 / 设置确定后 |
+| 2 | `ShowNativeSidebar` | `true` | `false` | `Controls/BrowserTab.cs:345`；`Views/MainWindow.xaml.cs:829-833`；`Controllers/DualPaneController.cs:506` | 启动 / 设置确定后 |
+| 3 | `AutoFolderSize` | `true` | `false` | `Controllers/FileCommandCoordinator.cs:680-684`（关闭时取消递归统计）；`Views/MainWindow.Performance.cs:121-125` 刷新状态栏 | 状态栏快照时 / 设置确定后 |
+| 4 | `MaxLiveViews` | `8` | `3` | `Controllers/TabStripController.cs:629` `ResolveMaxLiveViews` → `Models/TabHibernationPolicy.cs` 四参重载；`TabStripController.cs:831` `ReevaluateHibernation` | 休眠评估时 / 设置确定后 |
+| 5 | `IdleThresholdSeconds` | `120` | `30` | `Controllers/TabStripController.cs:644-645` → `TabHibernationPolicy.SelectForHibernation` 四参重载 | 休眠评估时 |
+| 6 | `DisableThumbnailViews` | `false` | `true` | `Controls/BrowserTab.cs:1233-1241` `SetViewMode` 收口、`:1701-1707` 滚轮阶梯；`Views/MainWindow.xaml.cs:991-996`、`:1091-1095`、`:1024`；`Views/MainWindow.Performance.cs:83-92`、`:104-119` | 视图切换时 / 设置确定后 |
+| 7 | `EnableHoverPrefetch` | `true` | `false` | `Controllers/TabStripController.cs:289` `PrefetchTab`、`:799` 悬停入口；`:824` `CancelHoverPrefetch`（`MainWindow.Performance.cs:101` 调用） | 悬停时 / 设置确定后 |
+| 8 | `EnableAddressSuggestions` | `true` | `false` | `Controllers/AddressOmniboxController.cs:770-776` `QueueAddressSuggestions`、`:840-843` `ApplyAddressSuggestionSetting`（`MainWindow.Performance.cs:100` 调用） | 地址栏输入时 / 设置确定后 |
+| 9 | `EnableWheelViewSwitch` | `true` | `false` | `Controls/BrowserTab.cs:1701` `StepViewByWheel`、`:1510` Ctrl+滚轮子类化入口 | 滚轮事件时 / 设置确定后 |
+| 10 | `DisableEffects` | `false` | `true` | `Views/MainWindow.Performance.cs:44-81`（收藏夹卡片阴影、主窗弹窗动画）；`Views/DropPointWindow.cs:489` 计数动画；`Views/SettingsWindow.xaml.cs:379-392` 设置页 7 个下拉框弹窗动画 | 启动 / 设置确定后 |
+| 11 | `DisableLayeredPopups` | `false` | `true` | `Views/MainWindow.Performance.cs:56-80`（主窗 8 个 `Popup` 的 `AllowsTransparency` 与圆角/留白） | 启动 / 设置确定后 |
+| 12 | `DeferEverythingProbe` | `false` | `true` | `Views/MainWindow.xaml.cs:147-150` 启动门控；`Controllers/OmniboxSearchCoordinator.cs:113-118` `EnsureEverythingProbed`、`:148` `FocusSearchBox`；`Views/MainWindow.Performance.cs:102-105` 由开转关时立即补探测 | 启动 / 首次聚焦或打开搜索 / 设置确定后 |
+| 13 | `LocalSearchMaxResults` | `2000` | `500` | `Models/PerformanceSettingsLogic.cs:142-149` `BuildLocalSearchOptions` → `Controllers/OmniboxSearchCoordinator.cs:645` `RunLocalSearchAsync`；`:709`、`:743` 提示文案 | 本地搜索时 |
+| 13 | `LocalSearchTimeBudgetMs` | `5000` | `2000` | 同上 | 本地搜索时 |
+| 13 | `LocalSearchProgressIntervalMs` | `100` | `300` | 同上 | 本地搜索时 |
+| 14 | `ShellThemeOnNavigate` | `true` | `false` | `Controls/BrowserTab.cs:384`（首次主题下发保留，深色模式必需）、`:397`（Background 第二遍受此门控） | 每次导航完成时 |
+| 14 | `ShellRedrawMode` | `RdwUpdateNow` | `RdwInvalidate` | `App/ThemeManager.cs:237-242` `ShouldUseImmediateRedraw` 决定重绘 flags；`Models/PerformanceSettingsLogic.cs:163-170` | 每次主题下发时 |
+| 15 | `ShowBookmarkBar` | `true` | `false` | `Controllers/DualPaneController.cs:520-535` `SyncWindowOverrides`（`Views/MainWindow.xaml.cs:856` 调用）；启动 `Views/MainWindow.xaml.cs:589` | 启动 / 设置确定后 |
+| — | `PerformanceProfile`（总开关） | `Default` | `LowEnd` | `Models/PerformanceSettingsLogic.cs:40` `IsLowEndProfile`、`:52-80` `ApplyLowEndPreset`；界面 `Views/SettingsWindow.xaml.cs:226-274` 总开关联动回填 | 切换总开关时改界面值，点「确定」后落盘 |
+
+> 表内共 19 个 key：18 个功能项（其中第 13 项含 3 个 key、第 14 项含 2 个 key）+ 1 个总开关 `PerformanceProfile`。低端档值由 `ApplyLowEndPreset` 写入且与第 9 节逐项一致；`ApplyDefaults` 恢复上述 15 项默认值与 `PerformanceProfile=Default`，不动主题、会话恢复、扩展等其他设置。
+
 ---
 
 ## 0. 先看结论（按低端机影响排序）
