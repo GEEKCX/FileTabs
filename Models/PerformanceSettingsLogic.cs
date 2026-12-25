@@ -38,7 +38,7 @@ public static class PerformanceSettingsLogic
     public static readonly IReadOnlyList<int> LocalSearchProgressIntervalOptionsMs = [100, 200, 300];
 
     public static bool IsLowEndProfile(AppSettings settings)
-        => string.Equals(settings.PerformanceProfile, ProfileLowEnd, StringComparison.OrdinalIgnoreCase);
+        => NormalizeProfile(settings.PerformanceProfile) == ProfileLowEnd;
 
     public static string NormalizeProfile(string? value)
         => string.Equals(value, ProfileLowEnd, StringComparison.OrdinalIgnoreCase)
@@ -135,6 +135,23 @@ public static class PerformanceSettingsLogic
             }
         }
         return best;
+    }
+
+    /// <summary>
+    /// 设置页把下拉选中项写回存盘值：如果用户没动过下拉（仍是按存盘值回填的最近档位），
+    /// 保留原始值，避免手改的非档位值（如 5）点确定时被静默改成最近档（4）。
+    /// </summary>
+    public static int ResolveSelectedOption(
+        int configuredValue,
+        int selectedIndex,
+        IReadOnlyList<int> options,
+        Func<int, int> normalize)
+    {
+        var normalized = normalize(configuredValue);
+        if (selectedIndex == ClosestOptionIndex(options, normalized)) return configuredValue;
+        return selectedIndex >= 0 && selectedIndex < options.Count
+            ? options[selectedIndex]
+            : normalized;
     }
 
     // ---------- 本地搜索兜底限流（第 13 项） ----------

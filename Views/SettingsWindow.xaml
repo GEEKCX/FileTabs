@@ -348,7 +348,7 @@
                                  GroupName="SettingsNav" Checked="Nav_Checked"
                                  AutomationProperties.Name="低端电脑 / 性能">
                         <StackPanel Orientation="Horizontal">
-                            <local:LucideIcon Kind="Zap" Width="16" Height="16" Margin="0,0,10,0"
+                            <local:LucideIcon Kind="Wrench" Width="16" Height="16" Margin="0,0,10,0"
                                              VerticalAlignment="Center"/>
                             <TextBlock Text="低端电脑 / 性能" FontSize="13" VerticalAlignment="Center"/>
                         </StackPanel>

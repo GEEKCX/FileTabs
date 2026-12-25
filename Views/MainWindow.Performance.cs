@@ -99,7 +99,10 @@ public partial class MainWindow
         ApplyThumbnailMenuAvailability(settings.DisableThumbnailViews);
         AddressOmniboxController.ApplyAddressSuggestionSetting();
         if (!settings.EnableHoverPrefetch) TabStripController.CancelHoverPrefetch();
-        if (!settings.DeferEverythingProbe) OmniboxSearchCoordinator.EnsureEverythingProbed();
+        if (before.DeferEverythingProbe && !settings.DeferEverythingProbe)
+        {
+            OmniboxSearchCoordinator.EnsureEverythingProbed();
+        }
 
         if (settings.DisableThumbnailViews != before.DisableThumbnailViews)
         {

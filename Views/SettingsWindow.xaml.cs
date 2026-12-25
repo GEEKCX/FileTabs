@@ -276,13 +276,6 @@ public partial class SettingsWindow : Window
         System.Windows.Controls.ComboBox combo, int value, IReadOnlyList<int> options)
         => combo.SelectedIndex = PerformanceSettingsLogic.ClosestOptionIndex(options, value);
 
-    private static int SelectedIntOption(
-        System.Windows.Controls.ComboBox combo, int fallback, int min, int max)
-        => (combo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag is string tag
-           && int.TryParse(tag, out var value)
-            ? Math.Clamp(value, min, max)
-            : fallback;
-
     private void LowEndMode_Changed(object sender, RoutedEventArgs e)
     {
         if (_suppressPerformanceSettings) return;
@@ -312,12 +305,13 @@ public partial class SettingsWindow : Window
         if ((LowEndModeCheckBox.IsChecked == true) != PerformanceSettingsLogic.IsLowEndProfile(settings))
             return true;
         if ((AutoFolderSizeCheckBox.IsChecked == true) != settings.AutoFolderSize) return true;
-        if (SelectedIntOption(MaxLiveViewsCombo,
-                PerformanceSettingsLogic.ResolveMaxLiveViews(settings.MaxLiveViews), 1, 32)
-            != PerformanceSettingsLogic.ResolveMaxLiveViews(settings.MaxLiveViews)) return true;
-        if (SelectedIntOption(IdleThresholdCombo,
-                PerformanceSettingsLogic.ResolveIdleThresholdSeconds(settings.IdleThresholdSeconds), 5, 3600)
-            != PerformanceSettingsLogic.ResolveIdleThresholdSeconds(settings.IdleThresholdSeconds)) return true;
+        if (MaxLiveViewsCombo.SelectedIndex != PerformanceSettingsLogic.ClosestOptionIndex(
+                PerformanceSettingsLogic.MaxLiveViewsOptions,
+                PerformanceSettingsLogic.ResolveMaxLiveViews(settings.MaxLiveViews))) return true;
+        if (IdleThresholdCombo.SelectedIndex != PerformanceSettingsLogic.ClosestOptionIndex(
+                PerformanceSettingsLogic.IdleThresholdOptionsSeconds,
+                PerformanceSettingsLogic.ResolveIdleThresholdSeconds(settings.IdleThresholdSeconds)))
+            return true;
         if ((DisableThumbnailViewsCheckBox.IsChecked == true) != settings.DisableThumbnailViews) return true;
         if ((EnableHoverPrefetchCheckBox.IsChecked == true) != settings.EnableHoverPrefetch) return true;
         if ((EnableAddressSuggestionsCheckBox.IsChecked == true) != settings.EnableAddressSuggestions) return true;
@@ -325,15 +319,18 @@ public partial class SettingsWindow : Window
         if ((DisableEffectsCheckBox.IsChecked == true) != settings.DisableEffects) return true;
         if ((DisableLayeredPopupsCheckBox.IsChecked == true) != settings.DisableLayeredPopups) return true;
         if ((DeferEverythingProbeCheckBox.IsChecked == true) != settings.DeferEverythingProbe) return true;
-        if (SelectedIntOption(LocalSearchMaxResultsCombo,
-                PerformanceSettingsLogic.ResolveLocalSearchMaxResults(settings.LocalSearchMaxResults), 50, 20_000)
-            != PerformanceSettingsLogic.ResolveLocalSearchMaxResults(settings.LocalSearchMaxResults)) return true;
-        if (SelectedIntOption(LocalSearchTimeBudgetCombo,
-                PerformanceSettingsLogic.ResolveLocalSearchTimeBudgetMs(settings.LocalSearchTimeBudgetMs), 250, 60_000)
-            != PerformanceSettingsLogic.ResolveLocalSearchTimeBudgetMs(settings.LocalSearchTimeBudgetMs)) return true;
-        if (SelectedIntOption(LocalSearchProgressIntervalCombo,
-                PerformanceSettingsLogic.ResolveLocalSearchProgressIntervalMs(settings.LocalSearchProgressIntervalMs), 50, 5_000)
-            != PerformanceSettingsLogic.ResolveLocalSearchProgressIntervalMs(settings.LocalSearchProgressIntervalMs)) return true;
+        if (LocalSearchMaxResultsCombo.SelectedIndex != PerformanceSettingsLogic.ClosestOptionIndex(
+                PerformanceSettingsLogic.LocalSearchMaxResultsOptions,
+                PerformanceSettingsLogic.ResolveLocalSearchMaxResults(settings.LocalSearchMaxResults)))
+            return true;
+        if (LocalSearchTimeBudgetCombo.SelectedIndex != PerformanceSettingsLogic.ClosestOptionIndex(
+                PerformanceSettingsLogic.LocalSearchTimeBudgetOptionsMs,
+                PerformanceSettingsLogic.ResolveLocalSearchTimeBudgetMs(settings.LocalSearchTimeBudgetMs)))
+            return true;
+        if (LocalSearchProgressIntervalCombo.SelectedIndex != PerformanceSettingsLogic.ClosestOptionIndex(
+                PerformanceSettingsLogic.LocalSearchProgressIntervalOptionsMs,
+                PerformanceSettingsLogic.ResolveLocalSearchProgressIntervalMs(
+                    settings.LocalSearchProgressIntervalMs))) return true;
         if ((ShellThemeOnNavigateCheckBox.IsChecked == true) != settings.ShellThemeOnNavigate) return true;
         if ((ShellRedrawWaitCheckBox.IsChecked == true)
             != PerformanceSettingsLogic.ShouldUseImmediateRedraw(settings.ShellRedrawMode)) return true;
@@ -346,10 +343,13 @@ public partial class SettingsWindow : Window
             ? PerformanceSettingsLogic.ProfileLowEnd
             : PerformanceSettingsLogic.ProfileDefault;
         settings.AutoFolderSize = AutoFolderSizeCheckBox.IsChecked == true;
-        settings.MaxLiveViews = SelectedIntOption(MaxLiveViewsCombo,
-            PerformanceSettingsLogic.DefaultMaxLiveViews, 1, 32);
-        settings.IdleThresholdSeconds = SelectedIntOption(IdleThresholdCombo,
-            PerformanceSettingsLogic.DefaultIdleThresholdSeconds, 5, 3600);
+        settings.MaxLiveViews = PerformanceSettingsLogic.ResolveSelectedOption(
+            settings.MaxLiveViews, MaxLiveViewsCombo.SelectedIndex,
+            PerformanceSettingsLogic.MaxLiveViewsOptions, PerformanceSettingsLogic.ResolveMaxLiveViews);
+        settings.IdleThresholdSeconds = PerformanceSettingsLogic.ResolveSelectedOption(
+            settings.IdleThresholdSeconds, IdleThresholdCombo.SelectedIndex,
+            PerformanceSettingsLogic.IdleThresholdOptionsSeconds,
+            PerformanceSettingsLogic.ResolveIdleThresholdSeconds);
         settings.DisableThumbnailViews = DisableThumbnailViewsCheckBox.IsChecked == true;
         settings.EnableHoverPrefetch = EnableHoverPrefetchCheckBox.IsChecked == true;
         settings.EnableAddressSuggestions = EnableAddressSuggestionsCheckBox.IsChecked == true;
@@ -357,12 +357,18 @@ public partial class SettingsWindow : Window
         settings.DisableEffects = DisableEffectsCheckBox.IsChecked == true;
         settings.DisableLayeredPopups = DisableLayeredPopupsCheckBox.IsChecked == true;
         settings.DeferEverythingProbe = DeferEverythingProbeCheckBox.IsChecked == true;
-        settings.LocalSearchMaxResults = SelectedIntOption(LocalSearchMaxResultsCombo,
-            PerformanceSettingsLogic.DefaultLocalSearchMaxResults, 50, 20_000);
-        settings.LocalSearchTimeBudgetMs = SelectedIntOption(LocalSearchTimeBudgetCombo,
-            PerformanceSettingsLogic.DefaultLocalSearchTimeBudgetMs, 250, 60_000);
-        settings.LocalSearchProgressIntervalMs = SelectedIntOption(LocalSearchProgressIntervalCombo,
-            PerformanceSettingsLogic.DefaultLocalSearchProgressIntervalMs, 50, 5_000);
+        settings.LocalSearchMaxResults = PerformanceSettingsLogic.ResolveSelectedOption(
+            settings.LocalSearchMaxResults, LocalSearchMaxResultsCombo.SelectedIndex,
+            PerformanceSettingsLogic.LocalSearchMaxResultsOptions,
+            PerformanceSettingsLogic.ResolveLocalSearchMaxResults);
+        settings.LocalSearchTimeBudgetMs = PerformanceSettingsLogic.ResolveSelectedOption(
+            settings.LocalSearchTimeBudgetMs, LocalSearchTimeBudgetCombo.SelectedIndex,
+            PerformanceSettingsLogic.LocalSearchTimeBudgetOptionsMs,
+            PerformanceSettingsLogic.ResolveLocalSearchTimeBudgetMs);
+        settings.LocalSearchProgressIntervalMs = PerformanceSettingsLogic.ResolveSelectedOption(
+            settings.LocalSearchProgressIntervalMs, LocalSearchProgressIntervalCombo.SelectedIndex,
+            PerformanceSettingsLogic.LocalSearchProgressIntervalOptionsMs,
+            PerformanceSettingsLogic.ResolveLocalSearchProgressIntervalMs);
         settings.ShellThemeOnNavigate = ShellThemeOnNavigateCheckBox.IsChecked == true;
         settings.ShellRedrawMode = ShellRedrawWaitCheckBox.IsChecked == true
             ? PerformanceSettingsLogic.ShellRedrawUpdateNow
@@ -373,7 +379,13 @@ public partial class SettingsWindow : Window
     private void ApplySettingsPopupEffects()
     {
         if (!AppSettings.Current.DisableEffects) return;
-        foreach (var combo in new System.Windows.Controls.ComboBox[] { ThemeCombo, TerminalCombo })
+        foreach (var combo in new System.Windows.Controls.ComboBox[]
+                 {
+                     ThemeCombo, TerminalCombo,
+                     MaxLiveViewsCombo, IdleThresholdCombo,
+                     LocalSearchMaxResultsCombo, LocalSearchTimeBudgetCombo,
+                     LocalSearchProgressIntervalCombo,
+                 })
         {
             combo.ApplyTemplate();
             if (combo.Template?.FindName("PART_Popup", combo)

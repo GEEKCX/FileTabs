@@ -89,6 +89,33 @@ public sealed partial class SourceGuardTests
     }
 
     [Fact]
+    public void EveryLiteralLucideIconKind_IsDeclaredInEnum()
+    {
+        // XAML 里的枚举字面量只在运行时解析，构建不会校验；写错会让整个窗口
+        // InitializeComponent 抛 XamlParseException（例如曾把 Kind 写成不存在的 Zap）。
+        var invalid = new List<string>();
+        foreach (var file in EnumerateSourceFiles("*.xaml"))
+        {
+            var relative = Path.GetRelativePath(Root, file);
+            var text = File.ReadAllText(file);
+            foreach (Match match in Regex.Matches(text,
+                         @"<local:LucideIcon\b[^>]*?\bKind=""([^""]+)""",
+                         RegexOptions.Singleline))
+            {
+                var value = match.Groups[1].Value;
+                if (value.StartsWith('{')) continue;
+                if (!Enum.TryParse<LucideIconKind>(value, ignoreCase: false, out _))
+                {
+                    invalid.Add(relative + ": " + value);
+                }
+            }
+        }
+
+        Assert.True(invalid.Count == 0,
+            "XAML 引用了 LucideIconKind 中不存在的图标：" + string.Join("; ", invalid));
+    }
+
+    [Fact]
     public void RuntimeThemeSwitch_RebuildsShellViews()
     {
         // 进程级 preferred app mode 只在 shell 新建视图时读取，已建好的

@@ -796,7 +796,10 @@ public partial class MainWindow : FluentWindow
             ExtensionToolbarCoordinator.ApplyExtensionsFromSettings(extensionsBefore);
         }
         ApplyCaptureExplorerSetting();
-        ApplyPerformanceSettingsAfterDialog(performanceBefore);
+        if (window.DialogResult == true)
+        {
+            ApplyPerformanceSettingsAfterDialog(performanceBefore);
+        }
         // 搜索排序开关改动后立即生效，不必等重启。
         OmniboxSearchCoordinator.ApplySearchSort();
         // 比有效深浅而不是主题字符串：深色 → 跟随系统（系统也是深色）无需重建视图。

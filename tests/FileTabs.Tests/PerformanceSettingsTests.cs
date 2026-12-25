@@ -174,6 +174,18 @@ public sealed class PerformanceSettingsTests
         Assert.Equal(3, PerformanceSettingsLogic.ClosestOptionIndex([2, 3, 4, 6, 8], 7));
         Assert.Equal(4, PerformanceSettingsLogic.ClosestOptionIndex([2, 3, 4, 6, 8], 9));
         Assert.Equal(0, PerformanceSettingsLogic.ClosestOptionIndex([2, 3, 4, 6, 8], 1));
+
+        // 手改的非档位值（5）回填成最近档（4）后未被用户改动时，保存时保留原值；
+        // 只有用户真的切换到别的档位才写新档位。
+        Assert.Equal(5, PerformanceSettingsLogic.ResolveSelectedOption(
+            5, 2, PerformanceSettingsLogic.MaxLiveViewsOptions,
+            PerformanceSettingsLogic.ResolveMaxLiveViews));
+        Assert.Equal(6, PerformanceSettingsLogic.ResolveSelectedOption(
+            5, 3, PerformanceSettingsLogic.MaxLiveViewsOptions,
+            PerformanceSettingsLogic.ResolveMaxLiveViews));
+        Assert.Equal(3, PerformanceSettingsLogic.ResolveSelectedOption(
+            3, 1, PerformanceSettingsLogic.MaxLiveViewsOptions,
+            PerformanceSettingsLogic.ResolveMaxLiveViews));
     }
 
     [Fact]
