@@ -15,11 +15,12 @@ public sealed class McpStdioServerTests
 
     private static McpRuntime CreateRuntime(
         bool enabled = true,
+        Func<bool>? isEnabled = null,
         Func<ApiRequest, (bool Forwarded, string Response)>? forward = null,
         Func<ApiState>? loadLocalState = null,
         Action? allowForeground = null) => new()
     {
-        IsEnabled = () => enabled,
+        IsEnabled = isEnabled ?? (() => enabled),
         Forward = forward ?? (_ => (false, string.Empty)),
         LoadLocalState = loadLocalState ?? (() => SampleState),
         AllowForeground = allowForeground ?? (() => { }),
@@ -89,7 +90,7 @@ public sealed class McpStdioServerTests
         Assert.NotNull(response);
         using var document = JsonDocument.Parse(response);
         var tools = document.RootElement.GetProperty("result").GetProperty("tools");
-        var names = tools.EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray();
+        var names = tools.EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToArray();
         Assert.Equal(["get_state", "list_commands", "open_path", "run_command"], names);
 
         foreach (var tool in tools.EnumerateArray())
@@ -102,7 +103,7 @@ public sealed class McpStdioServerTests
     public void ToolsCallRejectsWhenDisabledAndChecksSwitchLive()
     {
         var enabled = false;
-        var runtime = CreateRuntime(enabled: () => enabled);
+        var runtime = CreateRuntime(isEnabled: () => enabled);
         var call = """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_commands","arguments":{}}}""";
 
         var disabledResp = McpStdioServer.ProcessLine(call, runtime);
