@@ -11,6 +11,7 @@ using Microsoft.WindowsAPICodePack.Shell;
 using MessageBox = System.Windows.MessageBox;
 using Application = System.Windows.Application;
 using Screen = System.Windows.Forms.Screen;
+using Clipboard = System.Windows.Clipboard;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 
 namespace FileTabs;
