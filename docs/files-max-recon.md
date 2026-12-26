@@ -12,8 +12,8 @@
 | --- | --- | --- |
 | 是什么 | **Files Max**：基于开源项目 [files-community/Files](https://github.com/files-community/Files) 深度优化的 Windows 文件管理器，由「果核剥壳」维护；新增 1~4 宫格独立标签、目录打开速度/交互优化、独立免安装版 | `.github/README.md:14`、`.github/README.md:18-26`、`.github/README.md:32-56` |
 | 与上游关系 | fork 自 Files；仓库保留了上游全部历史（截至 2026-12-26 `gh api --paginate` 计得 7501 个 commit），Files-max 自身改动集中在 2026-12-22 07:29Z ~ 2026-12-24 16:03Z 的 49 个 `applek` 提交（首个 `330fa633` 多宫格，末个 `33769d13`） | `gh api repos/ghboke/Files-max/commits`（2026-12-26）；`LICENSE-MIT:1-3` |
-| 技术栈 | C# / .NET 10（`net10.0-windows10.0.26100.0`，最低 Windows 10.0.19041），**WinUI 3 / Windows App SDK**；CsWin32 + `Microsoft.Extensions.*` + CommunityToolkit.Mvvm + Sentry；解决方案含主 App、Storage/Shared/SourceGenerators/Controls/App.Server/BackgroundTasks 与 4 个 C++ 工程（Launcher、OpenDialog、SaveDialog）；独立版用 **NativeAOT + 自包含 Windows App SDK**；打包用 NSIS + 7-Zip | `AGENTS.md:3`、`Directory.Build.props:6-12`、`Files.slnx:13-71`、`src/Files.App/Files.App.csproj:50,60-68`、`src/Files.App/Properties/PublishProfiles/win-x64.pubxml`、`src/Files.App/Files.App.csproj:159` |
-| 平台 | README 声明支持 64 位 Windows 10 / Windows 11；安装脚本要求 x64，解决方案另含 arm64/x86 配置 | `.github/README.md:14`、`installer/FilesMax.nsi:37-39`、`Files.slnx:2-6` |
+| 技术栈 | C# / .NET 10（`net10.0-windows10.0.26100.0`，最低 Windows 10.0.19041），**WinUI 3 / Windows App SDK**；CsWin32 + `Microsoft.Extensions.*` + CommunityToolkit.Mvvm + Sentry；解决方案含主 App、Storage/Shared/SourceGenerators/Controls/App.Server/BackgroundTasks 与 5 个 C++ 工程文件（`Files.App.Launcher`、`OpenDialog` 与 `OpenDialog.Win32`、`SaveDialog` 与 `SaveDialog.Win32`）；独立版用 **NativeAOT + 自包含 Windows App SDK**；打包用 NSIS + 7-Zip | `AGENTS.md:3`、`Directory.Build.props:6-12`、`Files.slnx:13-71`、`src/Files.App/Files.App.csproj:50,60-68`、`src/Files.App/Properties/PublishProfiles/win-x64.pubxml`、`src/Files.App/Files.App.csproj:159` |
+| 平台 | README 声明支持 64 位 Windows 10 / Windows 11；安装脚本要求 x64（`.onInit` 中 `${IfNot} ${RunningX64}` 不满足即弹窗并 `Abort`，`installer/FilesMax.nsi:80-84`），解决方案另含 arm64/x86 配置 | `.github/README.md:14`、`installer/FilesMax.nsi:80-84`、`Files.slnx:2-6` |
 | 许可证 | 主许可 **MIT**（`LICENSE-MIT`）；仓库另含 **MPL-2.0** 文本，部分源文件头标 `SPDX-License-Identifier: MPL-2.0`（如 `IconCacheService.cs`）；GitHub API 识别为 MIT；第三方组件见 NOTICE | `LICENSE-MIT:1-3`、`LICENSE-MPL:1-2`、`src/Files.App/Services/Storage/IconCacheService.cs:2`、`.github/NOTICE.md:1-4` |
 | 活跃度 | 仓库创建于 2026-12-24T01:25:40Z；最近 push 2026-12-24T16:03:23Z；单维护者集中开发 2 天（49 个提交）；无 release、无 tag；默认分支 `main`；`size` 约 292612 KB | `gh api repos/ghboke/Files-max`（2026-12-26）、`gh api .../releases`、`gh api .../tags` |
 | Star 数 | **36 stars**，2 forks，0 open issues（查询时间 2026-12-26；项目创建仅 2 天，数字会变化） | `gh api repos/ghboke/Files-max` |
@@ -42,7 +42,7 @@
 8. **独立免安装版体验**：NativeAOT 独立 `Files.exe`；支持多窗口（`-NewWindow`）、设为系统默认文件管理器（C++ Launcher 运行时解析目标 exe）、开机自启、设置内重启、应用内更新检查。  
    出处：`build-standalone.ps1:43-90`、`src/Files.App/Program.cs:78-130`、`src/Files.App.Launcher/FilesLauncher.cpp:624-690`、`src/Files.App/Services/App/FilesMaxUpdateService.cs:19-32,121-145`、`.github/README.md:24`
 9. **界面与稳定性打磨**：标题栏菜单（窗格布局/新建标签/新建窗口/设置/关于/退出）、快速双击打开文件夹、退出期崩溃修复（0xC0000409）、空闲内存回收、大目录/网络路径内存与 IO 优化。  
-   出处：`src/Files.App/UserControls/TabBar/TabBar.xaml:311-375`、`src/Files.App/Views/Layouts/BaseLayoutPage.cs:1651-1745`、`src/Files.App/Program.cs:160-193`、`src/Files.App/Helpers/Application/AppMemoryHelper.cs:8-99`、`.github/README.md:25`
+   出处：`src/Files.App/UserControls/TabBar/TabBar.xaml:310-405`、`src/Files.App/Views/Layouts/BaseLayoutPage.cs:1651-1745`、`src/Files.App/Program.cs:160-193`、`src/Files.App/Helpers/Application/AppMemoryHelper.cs:8-99`、`.github/README.md:25`
 10. **精简发布体积**：独立版发布时过滤 PDB、非 UI winmd、Copilot+/AI/NPU 负载、多余 MUI 语言（仅保留 zh-CN/zh-TW/en-us）、多余 AppTiles 资源。  
     出处：`src/Files.App/Files.App.csproj:226-263`、`.github/README.md:26`
 11. **中文 NSIS 安装包 + 7z 便携包**：`build-installer.ps1` 生成精确卸载文件列表（避免盲删 `$INSTDIR`）、可选本地打包钩子、输出 SHA256；`installer/FilesMax.nsi` 中文 MUI2、管理员安装到 `Program Files`。  
@@ -65,7 +65,7 @@
 | `src/Files.App.Controls` | 共享控件（如 `GridSplitter`） | `Files.slnx:31-34`、`src/Files.App/Views/ShellPanesPage.xaml.cs:22` |
 | `src/Files.App.Server` | 应用服务（独立版进程内 `InitializeInProcess` / `ShutdownInProcess`） | `src/Files.App/Program.cs:53-55,174-176`、`src/Files.App.Server/ServerHost.cs:53-73` |
 | `src/Files.App.BackgroundTasks` | 打包版后台任务（独立版不引用） | `src/Files.App/Files.App.csproj:194-195` |
-| `src/Files.App.Launcher` / `OpenDialog` / `SaveDialog` | C++ 启动器与系统文件对话框扩展 | `Files.slnx:36-44`、`src/Files.App.Launcher/FilesLauncher.cpp:624-690` |
+| `src/Files.App.Launcher`、`src/Files.App.OpenDialog`（含 `.Win32`）、`src/Files.App.SaveDialog`（含 `.Win32`） | C++ 启动器与系统文件对话框扩展（共 5 个 `.vcxproj`） | `Files.slnx:36-44`、`src/Files.App.Launcher/FilesLauncher.cpp:624-690` |
 | `tests/Files.App.UITests`、`tests/Files.InteractionTests` | UI/交互测试；`AGENTS.md` 明确说目前没有适合 AI 的测试集，只要求构建通过 | `AGENTS.md:56-60,90-92`、`tests/`（22 个 `.cs` 文件） |
 
 ### 3.2 关键运行模块
@@ -77,10 +77,10 @@
 | 主窗口 | 激活参数路由、标题、窗口图标、拖放目标初始化 | `src/Files.App/MainWindow.xaml.cs:24-300` |
 | 多窗格容器 | 1~4 个 `PaneTabHost` 的创建、排列（星号行/列 + GridSplitter）、销毁、会话恢复与序列化 | `src/Files.App/Views/ShellPanesPage.xaml.cs:26-953`、`src/Files.App/Views/ShellPanesPage.xaml:27-39` |
 | 每窗格标签宿主 | 每窗格独立标签集合、`ModernShellPage` 实例管理、标签切换可见性 | `src/Files.App/UserControls/PaneTabHost.xaml.cs:54-160` |
-| 顶层标签栏/标题栏菜单 | 窗格布局切换（1/2 纵/2 横/3/4 宫格）、新建标签/窗口/设置/关于/退出、标题栏按钮配色同步 | `src/Files.App/UserControls/TabBar/TabBar.xaml:311-375`、`src/Files.App/UserControls/TabBar/TabBar.xaml.cs:466-542` |
+| 顶层标签栏/标题栏菜单 | 窗格布局切换（1/2 纵/2 横/3/4 宫格）、新建标签/窗口/设置/关于/退出、标题栏按钮配色同步 | `src/Files.App/UserControls/TabBar/TabBar.xaml:310-405`（菜单 `MenuFlyout` 328-403）、`src/Files.App/UserControls/TabBar/TabBar.xaml.cs:470-563` |
 | 页面外壳 | `BaseShellPage` 管导航栈、滚动位置字典、加载状态；`ModernShellPage` 管就地导航与延迟 chrome 更新 | `src/Files.App/Views/Shells/BaseShellPage.cs:511-531,783-815`、`src/Files.App/Views/Shells/ModernShellPage.xaml.cs:106-140` |
 | 布局页 | 详细信息/大图标布局：列表虚拟化、滚动恢复、快速双击打开文件夹 | `src/Files.App/Views/Layouts/BaseLayoutPage.cs:534-624,1651-1745`、`src/Files.App/Views/Layouts/DetailsLayoutPage.xaml.cs:184-244,326-345`、`src/Files.App/Views/Layouts/GridLayoutPage.xaml.cs:257-315` |
-| 目录 ViewModel | 目录枚举编排、快照缓存命中/SWR、延迟清空、图标预热、网络缩略图并发控制、性能日志 | `src/Files.App/ViewModels/ShellViewModel.cs:1038-1120,1849-2030,2820-2958,3135-3192` |
+| 目录 ViewModel | 目录枚举编排、快照缓存命中/SWR、延迟清空、图标预热、网络项通用图标快速路径（入口即返回，不经并发信号量）、性能日志 | `src/Files.App/ViewModels/ShellViewModel.cs:1038-1120,1849-2030,2820-2958,3135-3192` |
 | 目录枚举 | 本地快速枚举（64KB 批量）、Win32 条目构造、图标缓存接入、Git 开关 | `src/Files.Storage/Helpers/FastDirectoryEnumerator.cs:24-129`、`src/Files.App/Utils/Storage/Enumerators/Win32StorageEnumerator.cs:54-180` |
 | 快照缓存 | 每标签 LRU 快照、选项匹配、FNV-1a 双哈希指纹、磁盘指纹计算（本地批量/网络 FindFirstFileEx） | `src/Files.App/Utils/Storage/Helpers/DirectorySnapshotCache.cs:10-296` |
 | 图标 | 24 类 SVG 通用图标、扩展名→分类映射、路径图标 LRU；按扩展名/尺寸/DPI 的字节与 `BitmapImage` 缓存 | `src/Files.App/Helpers/UI/GenericFileIconProvider.cs:15-230`、`src/Files.App/Services/Storage/IconCacheService.cs:14-77` |
@@ -123,8 +123,8 @@
    `FastDirectoryEnumerator` 用 `CreateFile(FILE_LIST_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS)` 打开目录一次，循环 `GetFileInformationByHandleEx(FileFullDirectoryRestartInfo / FileFullDirectoryInfo)` 每次取 64KB，`ArrayPool` 复用缓冲，返回 `FastDirectoryEntry` 值类型记录，并检查取消（`FastDirectoryEnumerator.cs:24-129`）。上层只对 `X:\` 本地路径启用（`FastDirectoryEnumerator.cs:32-38`），并为 ≤10000 项跳过中间刷新、>256 项跳过逐目录 desktop.ini 本地化查询（`Win32StorageEnumerator.cs:70-72,91-92`）。  
    **可借鉴点**：把「目录枚举」从逐项内核往返改为批量缓冲；值类型 + 池化缓冲减少分配；先限定本地路径，网络保持原有路径。
 
-7. **网络路径分层优化：分类/认证缓存 + 并发闸门 + 跳过重型探测**  
-   盘符是否网络按根路径缓存 30s（`DriveHelpers.cs:98-165`）；网络共享认证成功结果按 share 根缓存 5 分钟（`StorageNetworkService.cs:173-227`）；网络项缩略图/图标走 `SemaphoreSlim(4,4)`（`ShellViewModel.cs:1849-2006`）；网络项跳过 Shell overlay COM 探测与部分扩展属性（`ShellViewModel.cs:2021` 及提交 `dc55f988`）；网络路径的布局偏好跳过同步 `CreateFileW`/FRN 探测（`LayoutPreferencesManager.cs:608-616`），并缓存路径偏好最多 2048 条（`LayoutPreferencesManager.cs:23-24,633-635`）。  
+7. **网络路径分层优化：分类/认证缓存 + 通用图标快速路径 + 跳过重型探测**  
+   盘符是否网络按根路径缓存 30s（`DriveHelpers.cs:98-165`）；网络共享认证成功结果按 share 根缓存 5 分钟（`StorageNetworkService.cs:173-227`）；网络项在 `LoadThumbnailAsync` 入口直接使用内置通用 SVG 图标并在 1890 行 `return`（`isItemNetwork == true`，`ShellViewModel.cs:1858-1891`；大图标视图且开启缩略图时仅对图片文件取 `ReturnOnlyIfCached` 的已缓存缩略图，1870-1888），不做逐项 Shell 图标请求。`ShellViewModel.cs:1849` 定义了 `networkThumbnailSemaphore = new SemaphoreSlim(4, 4)`，但只在 1952、1995 行的 `if (isItemNetwork)` 分支里 `WaitAsync/Release`（1950-1965、1993-2007），位于 1890 行早退之后，**对网络项不可达**；其余调用点（2101、2476、4502）不传 `isItemNetwork`（默认 `false`），同样不走该信号量，因此它当前不构成生效的并发限制。网络项还跳过 Shell overlay COM 探测与部分扩展属性（`ShellViewModel.cs:2021` 及提交 `dc55f988`）；网络路径的布局偏好跳过同步 `CreateFileW`/FRN 探测（`LayoutPreferencesManager.cs:608-616`），并缓存路径偏好最多 2048 条（`LayoutPreferencesManager.cs:23-24,633-635`）。  
    **可借鉴点**：网络盘上最贵的是「每个条目一次同步探测」；把按盘/按共享的不变量缓存起来，把逐项 COM/IO 降并发或跳过。
 
 8. **图标分层：内置 SVG 通用图标 + 按路径 LRU**  
@@ -160,7 +160,7 @@
     **可借鉴点**：发布裁剪用显式过滤清单并写注释说明保留原因；卸载按实际文件清单而非递归删目录；打包私有步骤（签名等）通过本地钩子隔离出仓库。
 
 16. **更新检查的节流与直连通道**  
-    检查间隔/上次检查时间持久化到本地设置（`FilesMaxUpdateService.cs:19,300-306`）；私有更新接口与更新日志走 `SocketsHttpHandler { UseProxy = false }` 的直连客户端（`FilesMaxUpdateService.cs:23-30,228,382`），GitHub API 走公共客户端（`FilesMaxUpdateService.cs:32,105-110,406-430`）；支持强制更新与「跳过此版本」（`FilesMaxUpdateService.cs:89-93,156,207`）。  
+    检查间隔/上次检查时间持久化到本地设置（`FilesMaxUpdateService.cs:18-19,304-306,341-349`）；私有更新接口与更新日志走 `SocketsHttpHandler { UseProxy = false }` 的直连客户端（`FilesMaxUpdateService.cs:23-30,228,382`），GitHub API 走公共客户端（`FilesMaxUpdateService.cs:32,105-110,406-430`）；支持强制更新（`IsForceUpdate` 为 true 时 `DownloadMandatoryUpdatesAsync` 直接下载、更新弹窗的 `CloseButtonText` 置空以隐藏「稍后再说」按钮，`FilesMaxUpdateService.cs:89-94,155-156,207,319`）；**不支持「跳过此版本」**（全仓搜索无跳过版本逻辑；该功能属于 FileTabs 自身：`Services/UpdateService.cs:252` 的 `UpdateCheckOutcome.Skipped`、`Services/AppStorage.cs:157` 的 `SkippedUpdateVersion`）。  
     **可借鉴点**：把检查节流状态持久化；对特定下载/查询通道按需直连（代理环境下的回退思路）。
 
 17. **风险区清单与互操作规范（流程层）**  
@@ -171,7 +171,7 @@
 
 ## 5. 学习清单（对照 FileTabs 现状，按优先级排序）
 
-> FileTabs 现状依据：`README.md:24`（WPF 宿主原生 `IExplorerBrowser`）、`README.md:59-60`（多标签/双栏）、`Controllers/SessionCoordinator.cs`、`Controllers/DualPaneController.cs`、`Services/DirectoryListingCache.cs`、`App/IdleMemoryTrimmer.cs`、`App/App.xaml.cs`。以下「工作量」为按本仓库规模的经验估计，未实际排期。
+> FileTabs 现状依据：`README.md:24`（直接承载原生 `IExplorerBrowser` Shell 视图）、`README.md:169`（技术栈：WPF + WinForms 宿主 `IExplorerBrowser`）、`Controls/BrowserTab.cs:16-20,26-27`（每个标签一个 `ExplorerBrowser` 实例与 `WindowsFormsHost` 宿主）、`README.md:59-60`（多标签/双栏）、`Controllers/SessionCoordinator.cs`、`Controllers/DualPaneController.cs`、`Services/DirectoryListingCache.cs`、`App/IdleMemoryTrimmer.cs`、`App/App.xaml.cs`。以下「工作量」为按本仓库规模的经验估计，未实际排期。
 
 ### P0-1 按目录记忆滚动位置并恢复（含返回上级、标签休眠/重启）
 
@@ -193,7 +193,7 @@
 
 - **是什么**：`AppMemoryHelper` 在关标签、清空大目录（≥100 项）后请求回收；等 2s 无活动才 GC，最多 4 轮（每轮间隔 6s，工作集减少 <64MB 提前结束），最后 `K32EmptyWorkingSet`（`AppMemoryHelper.cs:8-99`、`BaseTabBar.cs:171`、`ShellViewModel.cs:1166-1167`）。
 - **为什么值得**：FileTabs 的 `IdleMemoryTrimmer` 只在「隐藏到托盘后持续 60 秒」才执行（`App/IdleMemoryTrimmer.cs:7-20`）；关闭标签或完成大目录搜索/清单/补全缓存后不会主动回收。FileTabs 已缓存目录列表（`Services/DirectoryListingCache.cs`）、文件夹大小（`Services/FolderSizeCache.cs`）等，关闭标签也会释放原生 COM 视图，增加触发点收益直接。
-- **怎么落到 FileTabs**：在 `TabStripController` 关标签路径、清空大缓存/大列表后调用 `IdleMemoryTrimmer` 的「请求一次瘦身」；把当前 60 秒托盘计时与新的「静默窗口 2 秒 + 活动推迟」结合（滚动/切换标签/输入时调用 `NotifyActivity` 推迟）；沿用现有可注入时钟的测试方式（`tests/BackgroundIoAndTrimmerTests.cs`）。
+- **怎么落到 FileTabs**：在 `TabStripController` 关标签路径、清空大缓存/大列表后调用 `IdleMemoryTrimmer` 的「请求一次瘦身」；把当前 60 秒托盘计时与新的「静默窗口 2 秒 + 活动推迟」结合（滚动/切换标签/输入时调用 `NotifyActivity` 推迟）；沿用现有可注入时钟的测试方式（`tests/FileTabs.Tests/BackgroundIoAndTrimmerTests.cs`）。
 - **工作量**：小（约 2–4 小时）。
 - **风险**：在用户操作间隙做阻塞式 GC/清空工作集可能造成卡顿，必须保留静默窗口和活动推迟；清空工作集后切回休眠标签要重新缺页（`Models/TabHibernationPolicy.cs:12-17` 已说明重建成本，需与休眠配额一起调参）。
 
@@ -205,9 +205,9 @@
 - **工作量**：中（约 0.5–1 天，含基准对比与单测）。
 - **风险**：批量枚举的 P/Invoke 细节（长路径、reparse point、取消、错误码）；`FileSystemEnumerable` 已有过滤/异常处理语义，替换时需保持「不完整扫描不缓存」等现有约束（`Services/DirectoryListingCache.cs:23-28,43-46`）；收益需实测，避免为扫描路径引入难维护的原生代码。
 
-### P0-5 网络路径（UNC/SMB）分类缓存与并发限制
+### P0-5 网络路径（UNC/SMB）分类缓存与网络项快速路径
 
-- **是什么**：网络盘分类按根路径缓存 30s（`DriveHelpers.cs:98-165`）；共享认证结果缓存 5 分钟（`StorageNetworkService.cs:173-227`）；网络缩略图并发限 4（`ShellViewModel.cs:1849-2006`）；网络路径跳过同步 FRN/`CreateFileW` 探测（`LayoutPreferencesManager.cs:608-616`）。
+- **是什么**：网络盘分类按根路径缓存 30s（`DriveHelpers.cs:98-165`）；共享认证结果缓存 5 分钟（`StorageNetworkService.cs:173-227`）；网络项在 `LoadThumbnailAsync` 入口直接使用内置通用 SVG 图标并返回（`ShellViewModel.cs:1858-1891`；`networkThumbnailSemaphore(4,4)` 定义于 `ShellViewModel.cs:1849`，但相关分支 1950-1965、1993-2007 位于早退之后，当前不构成生效限制）；网络路径跳过同步 FRN/`CreateFileW` 探测（`LayoutPreferencesManager.cs:608-616`）。
 - **为什么值得**：FileTabs 的 `DirectoryListingCache` 对 UNC 路径明确「永不缓存，每个调用者各自扫描」（`Services/DirectoryListingCache.cs:114-118,162-166,244-248`），地址栏每敲一个字符都可能重新扫网络目录；本地搜索/目录清单在 UNC 上也没有并发/盘类型缓存。FileTabs 主列表由原生 Shell 负责，但自有扫描/补全在 SMB 上会反复触发慢 IO。
 - **怎么落到 FileTabs**：新增轻量 `NetworkPathCache`（按根路径缓存 `IsNetwork` 30s，供扫描服务与补全复用）；对 UNC 的目录扫描加「同一次输入会话内短时复用 + 文件操作失效」（`DirectoryListingCache.Invalidate` 调用点已存在：`Controllers/FileCommandCoordinator.cs:164`、`Views/MainWindow.xaml.cs:445`、`Services/ShellFileOperations.cs:34`），并给并发扫描加信号量；注意不要缓存不可达网络盘为「空目录」。
 - **工作量**：小–中（约 0.5 天）。
@@ -233,7 +233,7 @@
 
 - **是什么**：1~4 窗格、每窗格独立标签条、布局切换菜单、布局/标签持久化、重排保留宿主实例（`ShellPanesPage.xaml.cs:26-42,301-331,511-595,840-953`、`PaneTabHost.xaml.cs:54-160`、`TabBar.xaml.cs:511-542`、`PaneNavigationArguments.cs:6-32`）。
 - **为什么值得**：FileTabs 目前只有「主标签条 + 一个副窗格」，副窗格不进标签条也不进会话（`Controllers/DualPaneController.cs:38-60`），设置里只持久化 `ShowSecondPane`/`SecondPanePath`/宽度/联动（`Services/AppStorage.cs:327-342`，启动时恢复见 `Views/MainWindow.xaml.cs:475-476`）。3–4 宫格是 Files-max README 的首项卖点，但属于产品决策而非纯工程优化。
-- **怎么落到 FileTabs**：不建议直接改 4 窗格。若要做，先把「窗格宿主」抽象为持有自己的标签集合（参考 `PaneTabHost`），会话结构从平铺 `Tabs` 扩展为按窗格分组并保留旧格式兼容；重排只改容器/行列定义、不重建 `BrowserTab` 宿主（参考 `ShellPanesPage.cs:516-518`）；先实现「主窗格 + 副窗格都进会话」的小版本，再评估多窗格。
+- **怎么落到 FileTabs**：不建议直接改 4 窗格。若要做，先把「窗格宿主」抽象为持有自己的标签集合（参考 `PaneTabHost`），会话结构从平铺 `Tabs` 扩展为按窗格分组并保留旧格式兼容；重排只改容器/行列定义、不重建 `BrowserTab` 宿主（参考 `ShellPanesPage.xaml.cs:516-517` 的 `ArrangePanes` 注释）；先实现「主窗格 + 副窗格都进会话」的小版本，再评估多窗格。
 - **工作量**：大（数天，涉及标签条、会话、焦点仲裁、文件操作分发、双栏联动、休眠策略）。
 - **风险**：每个 `BrowserTab` 是一个原生 `ExplorerBrowser` COM 视图，多窗格多标签会放大内存与启动开销（FileTabs 已有 `TabHibernationPolicy` 配额问题，`Models/TabHibernationPolicy.cs:12-17`）；快捷键、拖放、双栏联动、状态栏/文件操作按焦点分发逻辑复杂化。
 
@@ -255,7 +255,7 @@
 
 ### P2-11 更新检查节流/强制更新/直连通道
 
-- **是什么**：检查间隔与上次检查时间持久化、支持强制更新与跳过版本、私有接口/更新日志走 `UseProxy=false` 直连客户端（`FilesMaxUpdateService.cs:19-32,89-93,300-306,382`）。
+- **是什么**：检查间隔与上次检查时间持久化（`FilesMaxUpdateService.cs:18-19,304-306,341-349`）、支持强制更新（`IsForceUpdate` 为 true 时隐藏「稍后再说」按钮，`:89-94,155-156,207,319`；不支持跳过版本）、私有接口/更新日志走 `UseProxy=false` 直连客户端（`:23-30,228,382`）。
 - **为什么值得**：FileTabs 已有 `UpdateService`：`latest.json` 清单 + 下载/启动前 SHA-256 校验 + 跳过此版本（`Services/UpdateService.cs:43-53,192-210,252,333-349`），已经覆盖核心安全要求；Files-max 的增量主要是「自动检查节流持久化」与「特定通道直连」。代理环境下直连是否更稳需实测（未验证）。
 - **怎么落到 FileTabs**：如需减少启动时 GitHub 请求，可持久化上次检查时间/间隔（已有 `Skipped` 逻辑可复用）；直连通道按需评估，不要默认绕过用户系统代理。
 - **工作量**：小（2–3 小时）。
@@ -273,7 +273,7 @@
 
 | Files-max 做法 | 对 FileTabs 的判断 | 依据 |
 | --- | --- | --- |
-| 快照直接填充文件列表、就地导航、单次 Reset、延迟 250ms 清空、第二次鼠标按下打开文件夹、恢复时关闭 `BringIntoViewOnFocusChange` | FileTabs 主列表是原生 `IExplorerBrowser`，由 Shell 自己绘制和虚拟化，这些针对自绘 WinUI `ListView` 的优化不直接适用 | FileTabs `README.md:24`、`Controls/BrowserTab.cs:14-21` |
+| 快照直接填充文件列表、就地导航、单次 Reset、延迟 250ms 清空、第二次鼠标按下打开文件夹、恢复时关闭 `BringIntoViewOnFocusChange` | FileTabs 主列表是原生 `IExplorerBrowser`，由 Shell 自己绘制和虚拟化，这些针对自绘 WinUI `ListView` 的优化不直接适用 | FileTabs `README.md:24,169`、`Controls/BrowserTab.cs:16-20,26-27` |
 | Win11 SVG 通用图标、路径图标 LRU、扩展名图标缓存 | FileTabs 文件图标由原生 Shell 视图提供，标签/书签用 Lucide 图标；只有未来做自绘列表时才有参考价值 | FileTabs `README.md:24`、`README.md:59`；Files-max `GenericFileIconProvider.cs:143-166` |
 | Git 集成默认关闭 | FileTabs 自身没有 Git 仓库状态集成；`git` 只出现在目录模板排除项（`Services/FolderTemplateService.cs:79`）与 README 对原生右键菜单的描述（`README.md:26`）。原则一致：FileTabs 扩展开关默认全关（`README.md:68-69`） | FileTabs `Services/FolderTemplateService.cs:79`、`README.md:26,68-69` |
 | NativeAOT 独立版、发布裁剪、NSIS 精确卸载文件列表 | FileTabs 是 WPF + ReadyToRun 目录发布 + Inno Setup，卸载日志由 Inno 管理；无需照搬 NSIS 生成脚本。可借鉴的是打包私有钩子隔离与 SHA256 输出（FileTabs 已有 `checksums.sha256`） | FileTabs `publish.ps1:6-9,49-80`、`README.md:82,104-112`；Files-max `build-installer.ps1:18,67-68,111-112` |
