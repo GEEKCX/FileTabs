@@ -1,10 +1,48 @@
 # Files-max 调研报告复核（Golf）
 
-> 复核对象：`../FileTabs-Charlie/docs/files-max-recon.md`（分支 `legion/charlie`，提交 `cf7bab8`）
+> 复核对象：`../FileTabs-Charlie/docs/files-max-recon.md`（分支 `legion/charlie`，提交 `cf7bab8`；第二轮定稿 `f56c5f3`）
 > 复核基准：Files-max 浅克隆 `33769d13c5bfdcd36840f25b3a7d72b54caa0f36`（与报告声明一致）；FileTabs `master` `cdb5f4b`（报告称行号基于 `aca0220`，已核对 `aca0220..master` 仅改 CHANGELOG / README / 版本号 / SettingsWindow.xaml / docs，引用的源文件一致）
 > 方法：只读核对源码与行号，不构建、不运行；元数据用 `gh api` 复核（2026-12-26）。
 
-## 结论：FAIL
+## 终审（第二轮，对 `f56c5f3`）
+
+**签收: FAIL + 剩余问题（1 处新引入的调用点清单错误，结论不受影响；上轮 4 条必须改 + 4 条建议改已全部落实）**
+
+### 上轮问题逐条复核
+
+| 编号 | 状态 | 复核证据 |
+| --- | --- | --- |
+| M1 跳过此版本 | 已改 | 第 163、258 行已改为「支持强制更新、不支持跳过此版本」；`FilesMaxUpdateService.cs:89-94`（`IsForceUpdate` 属性）、`:155-156`（`DownloadMandatoryUpdatesAsync` 仅 `IsForceUpdate && IsUpdateAvailable` 时下载）、`:207`（`CloseButtonText = IsForceUpdate ? null : "稍后再说"`）、`:319`（`IsForceUpdate = result.ForceUpdate`）与源码一致；全仓 grep `跳过` / `skip.*version` 仅命中压缩跳过文案与 `ShouldSkipAutomaticCheck`（检查间隔节流，非跳过版本）。FileTabs 侧 `Services/UpdateService.cs:252`、`Services/AppStorage.cs:157` 引用正确。 |
+| M2 网络信号量 | 已改（有一处新错，见下） | 第 127、210 行已写明网络项在 `ShellViewModel.cs:1858-1891` 入口处理并于 `:1890` 返回，`networkThumbnailSemaphore` 定义于 `:1849`，`WaitAsync/Release` 位于 `:1950-1965`、`:1993-2007`，对网络项不可达。核对源码：`if (isItemNetwork)` 在 1858 行，1890 行 `return`，1950/1993 两个分支确在早退之后。核心结论成立。 |
+| M3 C++ 工程数 | 已改 | `Files.slnx:36-44` 实际 5 个 `.vcxproj`（Launcher、OpenDialog、OpenDialog.Win32、SaveDialog、SaveDialog.Win32）；第 15 行「5 个 C++ 工程文件」、第 68 行「共 5 个 `.vcxproj`」均与源码一致。 |
+| M4 NSIS x64 行号 | 已改 | `installer/FilesMax.nsi:80-84` 为 `.onInit` 内 `${IfNot} ${RunningX64}` → 弹窗 → `Abort`；第 16 行已改到 80-84。 |
+| m1 测试路径 | 已改 | 第 196 行已改为 `tests/FileTabs.Tests/BackgroundIoAndTrimmerTests.cs`，文件存在。 |
+| m2 文件名 | 已改 | 第 236 行已改为 `ShellPanesPage.xaml.cs:516-517`，源码 516-517 行正是 `ArrangePanes` 内「keep surviving PaneTabHost instances continuously attached to RootGrid」两行注释。 |
+| m3 README/宿主出处 | 已改 | 第 174、276 行已改为 `README.md:24,169`、`Controls/BrowserTab.cs:16-20,26-27`；核对 `README.md:24` 为原生 `IExplorerBrowser` 句、`:169` 为「WPF + WinForms（宿主 `IExplorerBrowser`）」，`BrowserTab.cs:16-20` 为类注释（每个标签一个 `ExplorerBrowser` 实例）、`:26-27` 为 `Browser`/`Host` 属性。 |
+| m4 TabBar 行号 | 已改 | 第 45、80 行已改为 `TabBar.xaml:310-405`（菜单 `MenuFlyout` 328-403）、`TabBar.xaml.cs:470-563`；核对 310-405 覆盖 `TitleBarMenuButton` 整个按钮，328-403 为 `MenuFlyout` 起止，470-563 覆盖 `TitleBarMenuButton_Loaded`、`TitleBarMenuFlyout_Opening`、`ApplyPaneLayout`、五个布局处理函数与 `TitleBarNewTab_Click`/`TitleBarSettings_Click`/`TitleBarAbout_Click`/`TitleBarExit_Click`。 |
+
+### Charlie 与建议不同的写法判定
+
+- `ShellPanesPage.xaml.cs:516-517`：**正确**。515 行是 `_ShellPaneArrangement = arrangement;` 赋值，516-517 正是两行注释本体，比建议的 515-517 更精确。
+- `TabBar.xaml:310-405`（菜单 328-403）：**正确**。310 行 `<Button x:Name="TitleBarMenuButton"`，405 行 `</Button>`；328 行 `<MenuFlyout`，403 行 `</MenuFlyout>`。
+- `TabBar.xaml.cs:470-563`：**正确**。470 行 `TitleBarMenuButton_Loaded` 起，563 行类结束，覆盖菜单加载、打开同步、布局切换与新建/设置/关于/退出全部处理函数；466 行属于上一个方法 `DragAreaRectangle_Loaded`，从 470 起更干净。
+
+### 剩余问题（新引入，1 处）
+
+- **位置**：报告第 127 行（第 4 节第 7 条）：「其余调用点（2101、2476、4502）不传 `isItemNetwork`（默认 `false`），同样不走该信号量」。
+- **事实**：`ShellViewModel.LoadThumbnailAsync` 的全部调用点是 `:2101`（方法内定时重试递归）、`:2238`、`:2476`、`:4502`。其中 `:2238` 位于 `LoadExtendedItemPropertiesAsync`（`ShellViewModel.cs:2191` 起，被 `DetailsLayoutPage.xaml.cs:755`、`GridLayoutPage.xaml.cs:755` 等主列表加载路径调用），写法是 `LoadThumbnailAsync(item, token, isItemNetwork: isItemNetwork)`，**明确传入 `isItemNetwork`**（`:2234` 由 `DriveHelpers.IsNetworkStorageItemAsync` 计算）。报告把它漏掉了，所以「其余调用点不传 `isItemNetwork`」不成立。
+- **影响**：不影响「信号量对网络项不可达」的结论——`:2238` 的网络项同样在 `:1890` 早退，依然不会走到 1952/1995 的信号量。但调用点清单本身是错的，且 `:2238` 才是主路径。
+- **建议改法**：改为「其余调用点中 `:2101`（方法内重试）、`:2476`、`:4502` 不传 `isItemNetwork`（默认 `false`）；`:2238`（`LoadExtendedItemPropertiesAsync` 主加载路径）传入 `isItemNetwork`，但同样在 1890 行早退，因此都不走该信号量」。
+- **备注**：上轮复核我写的「另两处调用（2476、4502）」同样漏了 2101 与 2238，本轮已用全仓 grep 核实全部 4 个调用点。
+
+### 其他核对
+
+- 对 `cf7bab8..f56c5f3` 的 diff 逐行复核：其余改动（第 15/16/45/68/80/83/174/196/210/236/258/276 行）均已核对，未发现其他新引入的错误。
+- 第 127 行「大图标视图且开启缩略图时仅对图片文件取 `ReturnOnlyIfCached`」：`returnIconOnly = ShowThumbnails == false || thumbnailSize < 48`（`ShellViewModel.cs:1855`），`LayoutSizeKindHelper.GetIconSize` 中 CardsView（64/80/96）、GridView（96/128）与默认 256 才 ≥48，描述成立。
+
+---
+
+## 首轮结论：FAIL
 
 报告主体扎实：引用文件全部存在，行号范围绝大多数准确，核心机制描述与源码一致，FileTabs 现状判断经本仓代码核对基本成立。但存在 **4 处必须改**（1 处把 FileTabs 的功能误写成 Files-max 有、1 处把不可达代码当成生效机制、1 处工程数量对不上、1 处行号指向错误位置）和 **4 处建议改**（路径/出处/行号范围不精确）。修正后可通过。
 
