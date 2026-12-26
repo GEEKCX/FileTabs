@@ -240,6 +240,13 @@ public sealed class AppSettings
     }
     private List<FolderViewEntry> _folderViews = new();
 
+    /// <summary>
+    /// 允许外部 AI 应用通过 MCP（<c>--mcp-stdio</c>）连接：只读状态查询 +
+    /// 打开目录 / 白名单导航命令。默认关闭；旧 settings.json 缺该字段时为
+    /// false。MCP 服务每次 tools/call 都重新读取此值，切换开关后立即生效。
+    /// </summary>
+    public bool EnableMcpServer { get; set; } = false;
+
     /// <summary>Turn on the Explorer takeover (phase 1: window hook only).</summary>
     public bool CaptureExplorer { get; set; }
 

@@ -1,0 +1,222 @@
+name: virustotal
+
+# 发布后对安装包与便携版做 VirusTotal 扫描，并把报告链接追加到 Release Notes。
+# 未配置 VT_API_KEY secret 时整条链路优雅跳过（exit 0），不影响发布结果。
+"on":
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to scan (e.g. v1.7.8)"
+        required: true
+        type: string
+    secrets:
+      VT_API_KEY:
+        description: "VirusTotal API key (optional)"
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to scan (e.g. v1.7.8)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  scan:
+    runs-on: windows-latest
+    environment:
+      name: VirusTotal
+      url: ${{ steps.scan.outputs.installer_url || format('https://github.com/{0}/releases/tag/{1}', github.repository, inputs.tag) }}
+    env:
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Skip notice (VT_API_KEY not configured)
+        if: env.VT_API_KEY == ''
+        shell: pwsh
+        run: Write-Host 'VT_API_KEY is not configured; skipping VirusTotal scan.'
+
+      - name: Download release assets
+        if: env.VT_API_KEY != ''
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'filetabs-vt-assets'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download $env:RELEASE_TAG --repo $env:REPO --pattern '*-setup.exe' --pattern '*-win-x64.exe' --dir $dir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VT_ASSETS_DIR=$dir" >> $env:GITHUB_ENV
+
+      - name: Scan with VirusTotal and update release notes
+        id: scan
+        if: env.VT_API_KEY != ''
+        shell: python
+        run: |
+          import hashlib
+          import json
+          import os
+          import subprocess
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          import uuid
+          from pathlib import Path
+
+          API = "https://www.virustotal.com/api/v3"
+          RATE_LIMIT_SECONDS = 16  # 免费 API 限速 4 次/分钟，每次请求前等待
+          MAX_DIRECT_UPLOAD = 32 * 1024 * 1024
+          ANCHOR = "<!-- virustotal -->"
+
+
+          def log(message):
+              print(message, flush=True)
+
+
+          def vt_request(url, api_key, method="GET", body=None, content_type=None):
+              # 每次请求（查哈希 / 取 upload_url / 上传）前都 sleep 16 秒。
+              time.sleep(RATE_LIMIT_SECONDS)
+              headers = {"x-apikey": api_key, "Accept": "application/json"}
+              if content_type:
+                  headers["Content-Type"] = content_type
+              request = urllib.request.Request(url, data=body, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(request, timeout=300) as response:
+                      return response.status, response.read()
+              except urllib.error.HTTPError as error:
+                  return error.code, error.read()
+
+
+          def sha256_of(path):
+              digest = hashlib.sha256()
+              with open(path, "rb") as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+
+          def multipart_body(file_path):
+              boundary = "----FileTabsVT" + uuid.uuid4().hex
+              filename = Path(file_path).name
+              head = (
+                  f"--{boundary}\r\n"
+                  f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                  "Content-Type: application/octet-stream\r\n\r\n"
+              ).encode("utf-8")
+              tail = f"\r\n--{boundary}--\r\n".encode("utf-8")
+              body = head + Path(file_path).read_bytes() + tail
+              return body, f"multipart/form-data; boundary={boundary}"
+
+
+          def scan_file(file_path, api_key):
+              name = Path(file_path).name
+              sha256 = sha256_of(file_path)
+              report_url = f"https://www.virustotal.com/gui/file/{sha256}/detection"
+
+              log(f"Checking existing VirusTotal report for {name} ({sha256})")
+              status, payload = vt_request(f"{API}/files/{sha256}", api_key)
+              if status == 200:
+                  log(f"Found existing report for {name}")
+                  return sha256, report_url
+              if status != 404:
+                  raise RuntimeError(
+                      f"VirusTotal lookup failed with HTTP {status}: {payload[:300]!r}")
+
+              upload_url = f"{API}/files"
+              if Path(file_path).stat().st_size > MAX_DIRECT_UPLOAD:
+                  # 大文件不能直传 /files，必须先换取专用 upload_url。
+                  log(f"{name} is larger than 32MB; requesting upload URL")
+                  status, payload = vt_request(f"{API}/files/upload_url", api_key)
+                  if status != 200:
+                      raise RuntimeError(
+                          f"VirusTotal upload_url failed with HTTP {status}: {payload[:300]!r}")
+                  upload_url = json.loads(payload)["data"]
+
+              body, content_type = multipart_body(file_path)
+              log(f"Uploading {name} to VirusTotal")
+              status, payload = vt_request(
+                  upload_url, api_key, method="POST", body=body, content_type=content_type)
+              if status in (200, 201):
+                  log(f"Upload accepted for {name}")
+                  return sha256, report_url
+              if status == 409:
+                  # 同一文件已存在（查询时尚未入库或并发上传）：回退复用 sha256 链接。
+                  log(f"VirusTotal reported conflict for {name}; reusing sha256 report URL")
+                  return sha256, report_url
+              raise RuntimeError(
+                  f"VirusTotal upload failed with HTTP {status}: {payload[:300]!r}")
+
+
+          def update_release_notes(tag, repo, entries):
+              view = subprocess.run(
+                  ["gh", "release", "view", tag, "--repo", repo, "--json", "body", "--jq", ".body"],
+                  check=True,
+                  capture_output=True,
+              )
+              body = view.stdout.decode("utf-8")
+              rows = "\n".join(
+                  f"| `{Path(path).name}` | [VirusTotal 扫描报告]({url}) |"
+                  for path, url in entries
+              )
+              block = (
+                  f"{ANCHOR}\n"
+                  "## VirusTotal 扫描结果\n\n"
+                  "| 文件 | 报告 |\n"
+                  "| --- | --- |\n"
+                  f"{rows}\n"
+              )
+              # 幂等更新：保留锚点之前的原有正文，重复运行只替换锚点之后的内容。
+              index = body.find(ANCHOR)
+              prefix = (body[:index] if index >= 0 else body).rstrip()
+              updated = (prefix + "\n\n" + block) if prefix else block
+
+              notes_file = Path(os.environ.get("RUNNER_TEMP", ".")) / "filetabs-vt-notes.md"
+              notes_file.write_text(updated, encoding="utf-8")
+              subprocess.run(
+                  ["gh", "release", "edit", tag, "--repo", repo, "--notes-file", str(notes_file)],
+                  check=True,
+              )
+
+
+          def set_output(name, value):
+              output_path = os.environ.get("GITHUB_OUTPUT")
+              if not output_path:
+                  return
+              with open(output_path, "a", encoding="utf-8") as handle:
+                  handle.write(f"{name}={value}\n")
+
+
+          def main():
+              api_key = os.environ.get("VT_API_KEY", "").strip()
+              if not api_key:
+                  log("VT_API_KEY is not configured; skipping VirusTotal scan.")
+                  return 0
+
+              tag = os.environ["RELEASE_TAG"]
+              repo = os.environ["REPO"]
+              assets_dir = Path(os.environ["VT_ASSETS_DIR"])
+              files = (sorted(assets_dir.glob("*-setup.exe"))
+                       + sorted(assets_dir.glob("*-win-x64.exe")))
+              if not files:
+                  log("No installer or portable assets matched *-setup.exe / *-win-x64.exe.")
+                  return 1
+
+              entries = []
+              installer_url = ""
+              for file_path in files:
+                  _, report_url = scan_file(file_path, api_key)
+                  entries.append((file_path, report_url))
+                  if file_path.name.endswith("-setup.exe") and not installer_url:
+                      installer_url = report_url
+
+              update_release_notes(tag, repo, entries)
+              set_output("installer_url", installer_url)
+              log("VirusTotal scan finished and release notes updated.")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())

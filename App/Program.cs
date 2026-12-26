@@ -70,6 +70,10 @@ internal static class Program
                     case "--api":
                         EnsureConsole();
                         return IntegrationApiCli.Run(args);
+                    // 只读 MCP 服务（JSON-RPC 2.0 over stdio）：stdout 只输出
+                    // NDJSON，不能调用 EnsureConsole，也不能打印非协议内容。
+                    case "--mcp-stdio":
+                        return McpStdioServer.Run();
                     // Benchmarks the filesystem paths that make the UI stall. It
                     // runs before WPF exists and returns without a message loop.
                     case "--bench":

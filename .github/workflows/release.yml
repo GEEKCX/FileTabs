@@ -19,6 +19,8 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@v4
 
@@ -226,3 +228,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git push origin HEAD:master
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # 发布完成后对安装包与便携版做 VirusTotal 扫描，并把报告链接写入 Release Notes。
+  # 未配置 VT_API_KEY 时由 virustotal.yml 内部优雅跳过。
+  virustotal:
+    needs: release
+    uses: ./.github/workflows/virustotal.yml
+    with:
+      tag: v${{ needs.release.outputs.version }}
+    secrets: inherit

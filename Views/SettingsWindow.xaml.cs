@@ -76,6 +76,7 @@ public partial class SettingsWindow : Window
         CaptureExplorerCheckBox.IsChecked = AppSettings.Current.CaptureExplorer;
         _redirectFoldersOnOpen = NativeRedirect.IsInstalled();
         RedirectFoldersCheckBox.IsChecked = _redirectFoldersOnOpen;
+        EnableMcpServerCheckBox.IsChecked = AppSettings.Current.EnableMcpServer;
         TerminalCombo.SelectedItem = TerminalCombo.Items
             .OfType<System.Windows.Controls.ComboBoxItem>()
             .FirstOrDefault(item => string.Equals(
@@ -148,6 +149,24 @@ public partial class SettingsWindow : Window
     private void OpenNekoDropDownload_Click(object sender, RoutedEventArgs e)
         => OpenExternalUrl(NekoDropSender.ReleasesUrl);
 
+    // ---------- AI 与 MCP 集成 ----------
+
+    private void CopyMcpConfig_Click(object sender, RoutedEventArgs e)
+    {
+        var exePath = Environment.ProcessPath ?? "FileTabs.exe";
+        try
+        {
+            Clipboard.SetText(McpStdioServer.BuildClientConfigJson(exePath));
+            McpConfigStatusText.Text = "已复制 MCP 配置到剪贴板，粘贴到客户端配置的 mcpServers 中即可。";
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException
+            or InvalidOperationException)
+        {
+            AppStorage.Log($"Copy MCP config failed: {ex.Message}");
+            McpConfigStatusText.Text = "复制失败，请重试或手动写入配置。";
+        }
+    }
+
     // ---------- 未保存更改 ----------
 
     private void SettingsWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -185,6 +204,7 @@ public partial class SettingsWindow : Window
         if ((CloseToTrayCheckBox.IsChecked == true) != AppSettings.Current.CloseToTray) return true;
         if ((CaptureExplorerCheckBox.IsChecked == true) != AppSettings.Current.CaptureExplorer) return true;
         if ((RedirectFoldersCheckBox.IsChecked == true) != _redirectFoldersOnOpen) return true;
+        if ((EnableMcpServerCheckBox.IsChecked == true) != AppSettings.Current.EnableMcpServer) return true;
         if (!string.Equals(SelectedTerminal(), AppSettings.Current.Terminal,
                 StringComparison.OrdinalIgnoreCase))
         {
@@ -962,6 +982,7 @@ public partial class SettingsWindow : Window
         WritePerformanceSettings(AppSettings.Current);
         AppSettings.Current.Terminal = SelectedTerminal();
         AppSettings.Current.RedirectFolders = wantRedirect;
+        AppSettings.Current.EnableMcpServer = EnableMcpServerCheckBox.IsChecked == true;
         foreach (var row in _extensionRows)
         {
             ExtensionSettingsLogic.SetEnabled(

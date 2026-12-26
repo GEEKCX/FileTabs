@@ -12,6 +12,7 @@
     <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square" />
     <img alt="Runtime" src="https://img.shields.io/badge/.NET-10-512BD4?style=flat-square" />
     <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/GEEKCX/FileTabs?style=flat-square" /></a>
+    <a href="https://github.com/GEEKCX/FileTabs/releases/latest"><img alt="VirusTotal" src="https://img.shields.io/badge/VirusTotal-scan%20report-394EFF?style=flat-square" /></a>
   </p>
 
   <p>
@@ -115,6 +116,82 @@ Download the latest release for Windows 10/11 x64 from [GitHub Releases (v1.7.8)
 >
 > **Windows SmartScreen notice:** FileTabs is an independent open-source project without a paid code-signing certificate yet. On first launch, Windows Defender SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway** to proceed. Every release includes `checksums.sha256` for verification, or you can build from source directly.
 
+<details>
+<summary>FAQ & Troubleshooting (antivirus false positives, third-party launchers)</summary>
+
+#### Antivirus quarantined `FileTabs.exe`, and double-clicking folders no longer works
+
+If **open folders/drives in FileTabs on double-click** is enabled, the per-user registry redirect points at `FileTabs.exe`. Once an antivirus quarantines that file, double-clicking a folder silently does nothing. Fix it in this order:
+
+1. **Restore `FileTabs.exe` first**: restore it from your antivirus quarantine and add an exclusion, or rerun the installer / re-extract the portable build. When the exe exists again, let FileTabs restore the registry itself (this puts back the exact pre-install state from its backup):
+   ```powershell
+   & "C:\path\to\FileTabs.exe" --uninstall-redirect
+   ```
+2. **If `FileTabs.exe` is gone**, run the PowerShell snippet below to remove the per-user (`HKCU`) registry entries FileTabs wrote. These match the actual paths in `NativeRedirect`: the `open` / `opennewwindow` commands under `Directory` and `Drive`, the Win+E `OpenNewWindow` command, the default-verb override, and the `HKCU\Software\FileTabs\NativeRedirectBackup` backup. Parent keys are removed only when they become empty, so values left by other apps are preserved:
+   ```powershell
+   # 1) Remove the open commands written by FileTabs (folders, drives, Win+E)
+   $commands = @(
+       'HKCU:\Software\Classes\Directory\shell\open\command',
+       'HKCU:\Software\Classes\Directory\shell\opennewwindow\command',
+       'HKCU:\Software\Classes\Drive\shell\open\command',
+       'HKCU:\Software\Classes\Drive\shell\opennewwindow\command',
+       'HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\OpenNewWindow\command'
+   )
+   foreach ($key in $commands) {
+       Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue
+   }
+
+   # 2) Remove the default verb override (Default) = "open" under Directory\shell and Drive\shell
+   foreach ($subKey in 'Software\Classes\Directory\shell', 'Software\Classes\Drive\shell') {
+       $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subKey, $true)
+       if ($key) {
+           $key.DeleteValue('', $false)
+           $key.Dispose()
+       }
+   }
+
+   # 3) Delete the registry backup saved by FileTabs
+   Remove-Item -LiteralPath 'HKCU:\Software\FileTabs\NativeRedirectBackup' -Recurse -Force -ErrorAction SilentlyContinue
+
+   # 4) Trim parent keys only if they became empty (other apps' values are kept)
+   $parents = @(
+       'HKCU:\Software\Classes\Directory\shell\opennewwindow',
+       'HKCU:\Software\Classes\Directory\shell\open',
+       'HKCU:\Software\Classes\Drive\shell\opennewwindow',
+       'HKCU:\Software\Classes\Drive\shell\open',
+       'HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\OpenNewWindow',
+       'HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell',
+       'HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}',
+       'HKCU:\Software\Classes\Directory\shell',
+       'HKCU:\Software\Classes\Drive\shell'
+   )
+   foreach ($key in $parents) {
+       if (Test-Path -LiteralPath $key) {
+           $item = Get-Item -LiteralPath $key
+           if ($item.SubKeyCount -eq 0 -and $item.ValueCount -eq 0) {
+               Remove-Item -LiteralPath $key -Force
+           }
+       }
+   }
+
+   # 5) Notify Explorer to reload folder associations immediately
+   Add-Type -Namespace FileTabs -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(uint wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);'
+   [FileTabs.Shell]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+   ```
+   Afterwards double-clicking folders opens them with Windows Explorer again. Reinstalling FileTabs lets you turn the redirect back on under **Settings → 系统集成**.
+
+#### How do Listary / Quicker / ALTRun / Everything work with FileTabs?
+
+| Invocation path | Typical source | Behavior | Settings |
+|---|---|---|---|
+| System default "open folder" action | Folder results opened from Listary / Everything, Quicker "Open path", ALTRun default items — anything using the shell default verb | With the registry redirect enabled, opens `--shell-open` in a new FileTabs tab (or focuses an existing tab for that folder); otherwise opens Explorer | Enable **Settings → 系统集成 → 双击文件夹 / 驱动器时用 FileTabs 打开** (recommended); no launcher change needed |
+| Call `FileTabs.exe` directly with a folder path | Point the launcher program at `FileTabs.exe` with `"{query}"` / the folder path, e.g. `FileTabs.exe "D:\Projects"` | FileTabs opens a new tab itself (or forwards to the running instance); independent of folder associations | No registry redirect required — just point the launcher at `FileTabs.exe` with the folder argument; scripts / AI tools can also use `FileTabs.exe --api '{"v":1,"cmd":"open","path":"D:\\Projects"}'` |
+| Explicitly call `explorer.exe` (including `/select,`) | Launcher actions hard-code `explorer.exe "..."`, or apps call `SHOpenFolderAndSelectItems` to reveal a folder | Bypasses the folder default verb and hands the request to Explorer; with window capture enabled, the new Explorer window is absorbed into FileTabs | For consistent FileTabs behavior, prefer pointing the launcher at `FileTabs.exe`; or enable **Settings → 系统集成 → 接管新打开的文件资源管理器窗口** (hold `Ctrl+Shift` when opening to bypass temporarily) |
+
+> Only the second row works identically in every launcher; the first relies on the system "open folder" default verb, and the third relies on the "take over newly opened Explorer windows" switch.
+
+</details>
+
 ## Read-Only Integration API
 
 FileTabs exposes a local CLI / named pipe / `WM_COPYDATA` JSON protocol for PowerShell, AutoHotkey, or external automation tools. By design, the protocol is strictly **read-only + navigation** — no delete, move, or rename commands exist.
@@ -128,6 +205,10 @@ FileTabs.exe --api '{"v":1,"cmd":"open","path":"D:\Projects"}'
 ```
 
 See the [Integration API documentation](./docs/integration.md) (Chinese) for the full specification.
+
+### MCP (Model Context Protocol, read-only + navigation)
+
+FileTabs also ships an optional read-only MCP stdio server, **off by default**. Enable it under **Settings → 系统集成 (System Integration) → AI 与 MCP 集成 (AI & MCP Integration)**, then launch it from Claude Desktop, Claude Code, or another MCP client as `FileTabs.exe --mcp-stdio`. It exposes four read-only / navigation tools — `get_state`, `list_commands`, `open_path`, and `run_command` — with no file write, delete, move, or rename capability. The setting is re-read on every tool call. See the [Integration API documentation](./docs/integration.md) (Chinese) for client config examples and tool details.
 
 ## Data & Safety
 

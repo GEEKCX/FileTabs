@@ -709,6 +709,50 @@
                                     AutomationProperties.Name="打开 NekoDrop 下载页"/>
                         </Grid>
                     </Border>
+
+                    <TextBlock Text="AI 与 MCP 集成" FontSize="13" FontWeight="SemiBold"
+                               Margin="4,16,0,0"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <TextBlock Text="通过本机 stdio（FileTabs.exe --mcp-stdio）向 Claude Desktop、Claude Code 等 MCP 客户端开放只读状态与导航能力；不包含任何文件写入或删除操作。"
+                               Style="{StaticResource SettingsRowHint}" Margin="4,0,0,8"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="允许外部 AI 应用通过 MCP 连接（只读 + 导航）"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="默认关闭。开启后外部 AI 只能查看当前标签 / 工作区与搜索快照、列出白名单命令、打开目录或触发只读导航命令；不包含任何文件写入、删除、移动、重命名或系统设置修改能力。每次工具调用都会重新读取该开关，切换后立即生效。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="EnableMcpServerCheckBox" Grid.Column="1"
+                                             Margin="16,0,0,0" VerticalAlignment="Center"
+                                             AutomationProperties.Name="允许外部 AI 应用通过 MCP 连接（只读 + 导航）"/>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="MCP 客户端配置" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock x:Name="McpConfigStatusText"
+                                           Text="复制 mcpServers 配置片段，粘贴到 Claude Desktop 或 Claude Code 的 MCP 配置中即可。"
+                                           Style="{StaticResource SettingsRowHint}"
+                                           AutomationProperties.Name="MCP 客户端配置说明"/>
+                            </StackPanel>
+                            <Button x:Name="CopyMcpConfigButton" Grid.Column="1"
+                                    Content="复制配置" Height="30" Padding="12,0"
+                                    Margin="16,0,0,0"
+                                    Style="{StaticResource SettingsButton}"
+                                    Click="CopyMcpConfig_Click"
+                                    AutomationProperties.Name="复制 MCP 客户端配置"/>
+                        </Grid>
+                    </Border>
                 </StackPanel>
 
                 <StackPanel x:Name="PanelExtensions"

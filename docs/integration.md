@@ -6,7 +6,8 @@ FileTabs 提供一个面向外部工具（PowerShell、AutoHotkey、脚本、小
 命令，`run` 也只接受三个白名单动作。
 
 - 实现：`IntegrationApi.cs`（协议、解析、响应、CLI），`InstanceMessage.cs`
-  （单实例管道前缀），`MainWindow.WndProcHook`（WM_COPYDATA）。
+  （单实例管道前缀），`MainWindow.WndProcHook`（WM_COPYDATA），
+  `McpStdioServer.cs`（MCP stdio 转发，见第 4 节）。
 - 版本：`v` 必须为 `1`，其他值直接返回 `unsupported protocol version`。
 
 ## 1. 请求与响应
@@ -172,3 +173,72 @@ FileTabsOpen(path) {
   网络监听，也没有提权接口。
 - **回复文件由调用方指定**：`reply` 路径由请求方给出、由 FileTabs 写入；
   只应指向自己的临时目录。`reply` 写失败只记录到 `app.log`，不影响窗口。
+
+## 4. MCP（Model Context Protocol）集成
+
+`FileTabs.exe --mcp-stdio` 把同一套只读 + 导航能力包装成本机 MCP stdio 服务，
+供 Claude Desktop、Claude Code 等 MCP 客户端直接调用。传输为 NDJSON 的
+JSON-RPC 2.0（每行一条消息，UTF-8 无 BOM），不监听任何网络端口。
+
+### 4.1 启用
+
+MCP 服务默认**关闭**。每次工具调用（`tools/call`）都会重新读取 `settings.json`
+里的开关，切换后无需重启 MCP 客户端：
+
+1. 打开 FileTabs **设置 → 系统集成 → AI 与 MCP 集成**；
+2. 开启「允许外部 AI 应用通过 MCP 连接（只读 + 导航）」并点击「确定」；
+3. 需要手动写配置时，点击同区域的「复制配置」，复制包含当前可执行文件路径
+   （`Environment.ProcessPath`）的 `mcpServers` 配置片段。
+
+未开启时，所有 `tools/call` 都会返回 `isError: true` 并提示到设置页开启。
+
+### 4.2 客户端配置
+
+Claude Desktop（`%APPDATA%\Claude\claude_desktop_config.json`）或 Claude Code
+（项目根目录 `.mcp.json`）使用相同的 `mcpServers` 结构：
+
+```json
+{
+  "mcpServers": {
+    "filetabs": {
+      "command": "C:\\Users\\you\\AppData\\Local\\Programs\\FileTabs\\FileTabs.exe",
+      "args": ["--mcp-stdio"]
+    }
+  }
+}
+```
+
+Claude Code 也可以用命令行注册：
+
+```powershell
+claude mcp add filetabs -- "C:\Users\you\AppData\Local\Programs\FileTabs\FileTabs.exe" --mcp-stdio
+```
+
+> 安装版默认位于 `%LOCALAPPDATA%\Programs\FileTabs\FileTabs.exe`，便携版指向你
+> 存放便携 exe 的位置；设置页「复制配置」会自动填入当前进程的实际路径。
+
+### 4.3 工具
+
+| 工具 | 参数 | 作用 |
+|---|---|---|
+| `get_state` | 无 | 返回当前标签、激活项、工作区、最近访问、双栏与搜索快照。主实例运行时经单实例管道获取实时状态并标注 `running: true`；未运行时返回本地持久化快照并标注 `running: false`。只读。 |
+| `list_commands` | 无 | 列出 `run_command` 可用的白名单命令（`refresh` / `new-tab` / `quick-look`）。只读。 |
+| `open_path` | `path: string`（必填） | 在运行中的 FileTabs 新标签打开已存在的目录，或切换到已打开该目录的标签。目录不存在或 FileTabs 未运行时返回 `isError: true`。纯导航。 |
+| `run_command` | `id: string`（必填，`refresh` / `new-tab` / `quick-look`） | 执行白名单内的只读 / 导航命令。非白名单 id（如 `delete`）或 FileTabs 未运行时返回 `isError: true`。 |
+
+支持的标准 MCP 方法：`initialize`（回显客户端 `protocolVersion`，缺省
+`2024-11-05`）、`notifications/initialized`（以及所有 `notifications/*`，静默消费
+不返回响应）、`ping`、`tools/list`、`tools/call`。stdin 遇到 EOF 时进程以退出码
+`0` 正常结束；stdout 只输出 JSON-RPC 响应，诊断信息写入 `app.log` 或 stderr。
+
+### 4.4 安全边界
+
+- **只读 + 导航**：MCP 工具不提供创建、删除、移动、重命名、粘贴等任何文件系统
+  写操作，也不修改系统设置；可触发的命令仅限 `IntegrationApi.Commands` 白名单。
+- **默认关闭、实时生效**：开关保存在 `settings.json` 的 `EnableMcpServer`，默认
+  `false`，旧版 settings.json 缺该字段时同样按 `false` 处理；每次 `tools/call`
+  都重新读取，关闭后立即拦截所有工具调用。
+- **本机 stdio**：只服务启动它的父进程，不监听网络；stdout 仅输出 JSON-RPC
+  （UTF-8 无 BOM），不会被日志或控制台信息污染。
+- **输入校验**：`open_path` 只接受已存在的目录；`run_command` 只接受白名单 Id，
+  其余一律返回错误且不转发给主实例。

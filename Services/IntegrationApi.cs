@@ -313,7 +313,11 @@ internal static class IntegrationApiCli
         return 1;
     }
 
-    private static ApiState LoadStateFromStorage()
+    /// <summary>
+    /// 读取数据目录里的本地持久化快照（state / commands 的本地回退）。
+    /// 同时供 MCP stdio 服务在主实例未运行时返回本地快照。
+    /// </summary>
+    internal static ApiState LoadStateFromStorage()
     {
         var session = AppStorage.LoadSession();
         var tabs = new List<ApiTab>();
@@ -358,8 +362,9 @@ internal static class IntegrationApiCli
     /// <summary>
     /// 经单实例管道把请求转给运行中的实例，等它把响应写进临时回复文件。
     /// 没有实例（管道不在）、超时或访问被拒时返回 false，由调用方回退。
+    /// 同时供 MCP stdio 服务复用（state / open / run）。
     /// </summary>
-    private static bool TryForward(ApiRequest request, out string response)
+    internal static bool TryForward(ApiRequest request, out string response)
     {
         response = string.Empty;
         var replyPath = Path.Combine(
