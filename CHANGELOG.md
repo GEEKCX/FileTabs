@@ -9,6 +9,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-26
+
+### Added
+
+- **只读 MCP stdio 服务（`--mcp-stdio`）**：基于 `System.Text.Json` 零依赖实现 `FileTabs.exe --mcp-stdio`（UTF-8 无 BOM NDJSON JSON-RPC 2.0），默认关闭（`EnableMcpServer`）；可在「设置 → 系统集成 → AI 与 MCP 集成」中开启（每次工具调用实时读取开关）并一键复制标准 `mcpServers` 配置。暴露 `get_state`、`list_commands`、`open_path`、`run_command` 四个纯只读/导航工具，不含任何文件系统写操作。详见 docs/integration.md。
+- **VirusTotal 发布扫描与排障文档**：新增 `.github/workflows/virustotal.yml` 并在 `release.yml` 发布完成后自动调用（未配置 `VT_API_KEY` 时优雅跳过）；在 README 中英文版补充 VirusTotal 徽章、杀软误删 `FileTabs.exe` 后的精确 PowerShell 恢复命令，以及 Listary / Quicker / ALTRun / Everything 启动器协作排障表。
+
 ### Changed
 
 - 设置页性能分组文案改为中性表述：导航与标题由「低端电脑 / 性能」改为「性能」，总开关由「低端电脑模式」改为「性能优先模式」，分组说明改为「减少动画与后台开销，适合配置较低的电脑。」，下拉推荐项标注由「低端建议」改为「低配建议」。
