@@ -7,6 +7,12 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
+## [Unreleased]
+
+### Changed
+
+- 设置页性能分组文案改为中性表述：导航与标题由「低端电脑 / 性能」改为「性能」，总开关由「低端电脑模式」改为「性能优先模式」，分组说明改为「减少动画与后台开销，适合配置较低的电脑。」，下拉推荐项标注由「低端建议」改为「低配建议」。
+
 ## [1.7.8] - 2026-12-26
 
 ### Added

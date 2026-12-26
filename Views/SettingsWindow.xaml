@@ -346,11 +346,11 @@
                     </RadioButton>
                     <RadioButton x:Name="NavPerformance" Style="{StaticResource SettingsNavItem}"
                                  GroupName="SettingsNav" Checked="Nav_Checked"
-                                 AutomationProperties.Name="低端电脑 / 性能">
+                                 AutomationProperties.Name="性能">
                         <StackPanel Orientation="Horizontal">
                             <local:LucideIcon Kind="Wrench" Width="16" Height="16" Margin="0,0,10,0"
                                              VerticalAlignment="Center"/>
-                            <TextBlock Text="低端电脑 / 性能" FontSize="13" VerticalAlignment="Center"/>
+                            <TextBlock Text="性能" FontSize="13" VerticalAlignment="Center"/>
                         </StackPanel>
                     </RadioButton>
                     <RadioButton x:Name="NavAbout" Style="{StaticResource SettingsNavItem}"
@@ -837,9 +837,12 @@
                 <StackPanel x:Name="PanelPerformance"
                             Visibility="{Binding IsChecked, ElementName=NavPerformance, Converter={StaticResource BoolToVis}}">
                     <Grid Margin="0,0,0,12">
-                        <TextBlock Text="低端电脑 / 性能" FontSize="20" FontWeight="SemiBold"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="性能" FontSize="20" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                            <TextBlock Text="减少动画与后台开销，适合配置较低的电脑。"
+                                       Style="{StaticResource SettingsRowHint}"/>
+                        </StackPanel>
                         <Button x:Name="PerformanceResetButton" Content="恢复默认" Height="30" Padding="12,0"
                                 HorizontalAlignment="Right" Click="PerformanceReset_Click"
                                 Style="{StaticResource SettingsButton}"
@@ -852,14 +855,14 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="低端电脑模式" Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="性能优先模式" Style="{StaticResource SettingsRowTitle}"/>
                                 <TextBlock Text="一键套用下面的推荐值：关闭详细信息窗格、原生侧边栏、书签栏、文件夹自动大小统计与缩略图/大图标视图；限制存活标签数并缩短休眠阈值；关闭悬停预取、地址补全、滚轮切视图、弹窗动画/阴影/分层弹窗；推迟 Everything 探测、收紧本地搜索限流、减少壳层主题下发与重绘等待。关闭总开关会把上述项目恢复为默认值；点击「确定」后生效。"
                                            Style="{StaticResource SettingsRowHint}"/>
                             </StackPanel>
                             <ui:ToggleSwitch x:Name="LowEndModeCheckBox" Grid.Column="1"
                                              Margin="16,0,0,0" VerticalAlignment="Center"
                                              Checked="LowEndMode_Changed" Unchecked="LowEndMode_Changed"
-                                             AutomationProperties.Name="低端电脑模式"/>
+                                             AutomationProperties.Name="性能优先模式"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource SettingsRow}">
@@ -893,7 +896,7 @@
                                       Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
                                       AutomationProperties.Name="最多同时保留的原生视图数">
                                 <ComboBoxItem Content="2 个" Tag="2"/>
-                                <ComboBoxItem Content="3 个（低端建议）" Tag="3"/>
+                                <ComboBoxItem Content="3 个（低配建议）" Tag="3"/>
                                 <ComboBoxItem Content="4 个" Tag="4"/>
                                 <ComboBoxItem Content="6 个" Tag="6"/>
                                 <ComboBoxItem Content="8 个（默认）" Tag="8"/>
@@ -914,7 +917,7 @@
                             <ComboBox x:Name="IdleThresholdCombo" Grid.Column="1" Width="160"
                                       Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
                                       AutomationProperties.Name="后台标签休眠空闲阈值">
-                                <ComboBoxItem Content="30 秒（低端建议）" Tag="30"/>
+                                <ComboBoxItem Content="30 秒（低配建议）" Tag="30"/>
                                 <ComboBoxItem Content="60 秒" Tag="60"/>
                                 <ComboBoxItem Content="120 秒（默认）" Tag="120"/>
                             </ComboBox>
@@ -1046,7 +1049,7 @@
                             <ComboBox x:Name="LocalSearchMaxResultsCombo" Grid.Column="1" Width="160"
                                       Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
                                       AutomationProperties.Name="本地搜索兜底最多返回结果数">
-                                <ComboBoxItem Content="500 项（低端建议）" Tag="500"/>
+                                <ComboBoxItem Content="500 项（低配建议）" Tag="500"/>
                                 <ComboBoxItem Content="1000 项" Tag="1000"/>
                                 <ComboBoxItem Content="2000 项（默认）" Tag="2000"/>
                             </ComboBox>
@@ -1066,7 +1069,7 @@
                             <ComboBox x:Name="LocalSearchTimeBudgetCombo" Grid.Column="1" Width="160"
                                       Margin="16,0,0,0" Style="{StaticResource SettingsComboBox}"
                                       AutomationProperties.Name="本地搜索兜底最长扫描时间">
-                                <ComboBoxItem Content="2 秒（低端建议）" Tag="2000"/>
+                                <ComboBoxItem Content="2 秒（低配建议）" Tag="2000"/>
                                 <ComboBoxItem Content="3 秒" Tag="3000"/>
                                 <ComboBoxItem Content="5 秒（默认）" Tag="5000"/>
                             </ComboBox>
@@ -1088,7 +1091,7 @@
                                       AutomationProperties.Name="本地搜索兜底进度刷新间隔">
                                 <ComboBoxItem Content="100 毫秒（默认）" Tag="100"/>
                                 <ComboBoxItem Content="200 毫秒" Tag="200"/>
-                                <ComboBoxItem Content="300 毫秒（低端建议）" Tag="300"/>
+                                <ComboBoxItem Content="300 毫秒（低配建议）" Tag="300"/>
                             </ComboBox>
                         </Grid>
                     </Border>
@@ -1125,7 +1128,7 @@
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource SettingsRow}">
-                        <TextBlock Text="另外，低端电脑模式还会关闭「外观」页的详细信息窗格、原生侧边栏与书签栏；这三项仍可在「外观」页单独调整。扩展开重视用户配置，预设不会改动。"
+                        <TextBlock Text="另外，性能优先模式还会关闭「外观」页的详细信息窗格、原生侧边栏与书签栏；这三项仍可在「外观」页单独调整。扩展开重视用户配置，预设不会改动。"
                                    Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
                     </Border>
                 </StackPanel>
