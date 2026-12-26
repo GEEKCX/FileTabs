@@ -7,7 +7,11 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The project is
 [MIT licensed](./LICENSE).
 
-## [Unreleased]
+## [1.7.8] - 2026-12-26
+
+### Added
+
+- **低端电脑 / 性能设置**：设置新增「低端电脑 / 性能」分组，含「低端电脑模式」一键预设总开关 + 18 个独立设置项（共 19 个 settings.json key），覆盖面板精简、活视图上限、休眠阈值、文件夹大小自动统计、缩略图视图、悬停预取、地址补全、滚轮切视图、动画与阴影、分层弹窗、Everything 探测时机、本地搜索上限/时间预算/进度节流、壳层主题重发与重绘方式。详见 docs/low-end-pc-optimization.md。
 
 ### Changed
 
