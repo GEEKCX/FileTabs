@@ -154,7 +154,7 @@ internal sealed class TabDropCoordinator
         var captured = paths.ToList();
         // Drop 回调仍在 OLE 拖放循环内：文件操作可能弹覆盖确认框、耗时较长，
         // 一律延后到 Dispatcher 执行，模态等待会把整个拖放流程卡死。
-        _window.Dispatcher.InvokeAsync(() => ExecuteTabDrop(captured, source, index, copy));
+        _ = _window.Dispatcher.InvokeAsync(() => ExecuteTabDropAsync(captured, source, index, copy));
     }
 
     /// <summary>
@@ -258,8 +258,11 @@ internal sealed class TabDropCoordinator
     /// 里的文件剔除：把文件"移动回它所在目录"是无意义操作，资源管理器同样
     /// 忽略，但不能让这批文件连累同拖的其它文件。
     /// </summary>
-    private void ExecuteTabDrop(List<string> paths, BrowserTab? sourceTab, int targetIndex, bool copy)
+    private bool _tabDropInProgress;
+
+    private async Task ExecuteTabDropAsync(List<string> paths, BrowserTab? sourceTab, int targetIndex, bool copy)
     {
+        if (_tabDropInProgress) return;
         if ((uint)targetIndex >= (uint)_tabs.Count) return;
         var target = _tabs[targetIndex];
         var dest = target.CurrentPath;
@@ -268,10 +271,20 @@ internal sealed class TabDropCoordinator
             .Where(p => !ShellFileOperations.IsSamePath(Path.GetDirectoryName(p), dest))
             .ToList();
         if (pending.Count == 0) return;
-        _window.FileCommandCoordinator.RunShellOperation(
-            copy ? () => ShellFileOperations.Copy(pending, dest)
-                 : () => ShellFileOperations.Move(pending, dest),
-            copy ? "复制失败" : "移动失败");
+        _tabDropInProgress = true;
+        try
+        {
+            await _window.FileCommandCoordinator.RunShellOperationAsync(
+                copy ? () => ShellFileOperations.CopyAsync(pending, dest)
+                     : () => ShellFileOperations.MoveAsync(pending, dest),
+                copy ? "复制失败" : "移动失败",
+                dest);
+        }
+        finally
+        {
+            _tabDropInProgress = false;
+        }
+        if (_window.IsClosing) return;
         // 刷新源与目标两个视图：源按拖起时的焦点窗格记录（副窗格不在 _tabs，
         // FocusedTab 照样拿得到），目标按命中的标签；沿用 RefreshActive 的
         // "重新导航当前位置"做法而不是 Navigate。

@@ -651,6 +651,38 @@ public sealed class AppStorageTests : IClassFixture<AppStorageFixture>
     }
 
     [Fact]
+    public void AsyncBookmarkSaveKeepsLatestSnapshotAndBackup()
+    {
+        ClearDataDirectory();
+        AppStorage.SaveBookmarksAsync(
+        [
+            new Bookmark { Name = "Old", Path = @"C:\Old", IsFolder = true },
+        ]);
+        AppStorage.SaveBookmarksAsync(
+        [
+            new Bookmark { Name = "New", Path = @"C:\New", IsFolder = false },
+        ]);
+        AppStorage.WaitForPendingWrites(TimeSpan.FromSeconds(2));
+
+        var loaded = AppStorage.LoadBookmarks();
+        var only = Assert.Single(loaded);
+        Assert.Equal("New", only.Name);
+        Assert.Equal(@"C:\New", only.Path);
+        Assert.False(only.IsFolder);
+
+        AppStorage.SaveBookmarksAsync(
+        [
+            new Bookmark { Name = "Later", Path = @"C:\Later", IsFolder = true },
+        ]);
+        AppStorage.WaitForPendingWrites(TimeSpan.FromSeconds(2));
+
+        var backup = Path.Combine(AppStorage.DataDirectory, "bookmarks.json.bak");
+        Assert.True(File.Exists(backup));
+        Assert.Contains("New", File.ReadAllText(backup));
+        Assert.Equal("Later", Assert.Single(AppStorage.LoadBookmarks()).Name);
+    }
+
+    [Fact]
     public void SynchronousSessionSaveLandsAfterQueuedAsyncWrites()
     {
         ClearDataDirectory();

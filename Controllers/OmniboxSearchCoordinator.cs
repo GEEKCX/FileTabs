@@ -63,6 +63,7 @@ internal sealed class OmniboxSearchCoordinator
     // 探测结果回来之前按"不可用"处理：最坏情况是启动后的头几毫秒走了
     // 一次本地扫描，而不是在没有 Everything 的机器上抛 DllNotFoundException。
     private bool _everythingAvailable;
+    private int _everythingNativeBusy;
     private long _lastProbeAt = long.MinValue / 2;
     private bool _reprobeInFlight;
 
@@ -188,8 +189,10 @@ internal sealed class OmniboxSearchCoordinator
     internal (SearchBackend Backend, string Query, int Count, string? Status) Snapshot()
         => (_searchBackend,
             _window.SearchBox.Text ?? string.Empty,
-            _window.SearchResults.Items.Count,
-            _searchBackend == SearchBackend.Local ? _window.LocalSearchStatusText.Text : null);
+            _window.SearchPanelCreated ? _window.SearchResults.Items.Count : 0,
+            _searchBackend == SearchBackend.Local && _window.SearchPanelCreated
+                ? _window.LocalSearchStatusText.Text
+                : null);
 
     // 搜索结果面板理想宽度。窄窗口放不下时按 (可用宽 - 双栏最小需求) 收缩，
     // 下限 220：再窄列表就不可读了，此时双栏也得让位（见 UpdateSearchColumnWidth）。
@@ -271,20 +274,31 @@ internal sealed class OmniboxSearchCoordinator
         AddScopeItem(menu, "当前文件夹", SearchScopeCurrent,
             _window.FileCommandCoordinator.CurrentFolderPath() is not null);
 
-        try
+        foreach (var drive in _cachedDrives)
         {
-            foreach (var drive in DriveInfo.GetDrives())
-            {
-                if (!drive.IsReady) continue;
-                AddScopeItem(menu, drive.Name.TrimEnd('\\'), drive.RootDirectory.FullName);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 盘符枚举失败时仍然可以选“此电脑/当前文件夹”。
+            AddScopeItem(menu, drive.Name.TrimEnd('\\'), drive.RootPath);
         }
 
         menu.IsOpen = true;
+        _ = RefreshScopeDrivesAsync(menu);
+    }
+
+    private IReadOnlyList<DriveSnapshot> _cachedDrives = Array.Empty<DriveSnapshot>();
+
+    private async Task RefreshScopeDrivesAsync(ContextMenu menu)
+    {
+        var drives = await BackgroundPathProbe.GetReadyDrivesAsync();
+        _cachedDrives = drives;
+        if (!menu.IsOpen) return;
+        var existing = menu.Items.OfType<MenuItem>()
+            .Select(item => item.Header as string)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var drive in drives)
+        {
+            var label = drive.Name.TrimEnd('\\');
+            if (!existing.Add(label)) continue;
+            AddScopeItem(menu, label, drive.RootPath);
+        }
     }
 
     private void AddScopeItem(ContextMenu menu, string label, string? path,
@@ -326,6 +340,7 @@ internal sealed class OmniboxSearchCoordinator
     /// <summary>范围文字如实反映实际扫描的目录，本地模式下"此电脑"没有意义。</summary>
     private void UpdateScopeText()
     {
+        if (!_window.SearchPanelCreated) return;
         _window.SearchScopeText.Text =
             _searchBackend == SearchBackend.Local && _searchScopePath is null or SearchScopeCurrent
                 ? "当前文件夹"
@@ -346,7 +361,7 @@ internal sealed class OmniboxSearchCoordinator
         if (text.Length == 0)
         {
             _searchCts = null;
-            _window.SearchResults.ItemsSource = null;
+            if (_window.SearchPanelCreated) _window.SearchResults.ItemsSource = null;
             CloseSearchPanel();
             return;
         }
@@ -354,15 +369,19 @@ internal sealed class OmniboxSearchCoordinator
         var cts = new CancellationTokenSource();
         _searchCts = cts;
 
-        if (!_everythingAvailable)
+        if (!_everythingAvailable || Volatile.Read(ref _everythingNativeBusy) != 0)
         {
             // 不让用户等探测：这次先走本地，探测结果回来后下一次按键自然切回。
+            // 上一次 Everything 原生查询若仍占着 SDK，也先本地出结果，避免后续输入被堵住。
             if (Environment.TickCount64 - _lastProbeAt >= ReprobeIntervalMilliseconds)
             {
                 ProbeEverythingAvailability();
             }
             _localForced = false;
-            _ = QueueLocalSearchAsync(text, cts, delayMilliseconds, notice: null);
+            _ = QueueLocalSearchAsync(text, cts, delayMilliseconds,
+                notice: Volatile.Read(ref _everythingNativeBusy) != 0
+                    ? "Everything 搜索超时，已改用当前文件夹的本地扫描。"
+                    : null);
             return;
         }
 
@@ -459,18 +478,20 @@ internal sealed class OmniboxSearchCoordinator
                 _pendingSearchQuery = null;
             }
 
-            List<EverythingSearchResult>? results = null;
+            EverythingSearchBatch? batch = null;
             string? error = null;
             var timedOut = false;
-            // Two-second ceiling for the display; the native query cannot be
-            // canceled, so let it finish to release the SDK gate, then just
-            // report the timeout.
-            var searchTask = Task.Run(() => EverythingClient.Search(query, 100, sort: sort));
+            // Two-second ceiling for the display. The native query cannot be
+            // canceled and the SDK is serialized, so after timeout the worker
+            // continues with newer input instead of waiting for this call.
+            Volatile.Write(ref _everythingNativeBusy, 1);
+            var searchTask = Task.Run(() => EverythingClient.SearchWithTotal(query, 100, sort: sort));
             if (await Task.WhenAny(searchTask, Task.Delay(2000)).ConfigureAwait(false) == searchTask)
             {
+                Volatile.Write(ref _everythingNativeBusy, 0);
                 try
                 {
-                    results = await searchTask.ConfigureAwait(false);
+                    batch = await searchTask.ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -480,8 +501,6 @@ internal sealed class OmniboxSearchCoordinator
             else
             {
                 timedOut = true;
-                // 降级提示要立刻上屏；原生查询不能取消、可能还要跑很久，
-                // 先不等它，等回退的本地扫描发起之后再收尾。
                 try
                 {
                     await ShowSearchTimeoutAsync(query, version).ConfigureAwait(false);
@@ -490,20 +509,26 @@ internal sealed class OmniboxSearchCoordinator
                 {
                     return; // The dispatcher is shutting down.
                 }
-                try
+
+                _ = searchTask.ContinueWith(completed =>
                 {
-                    await searchTask.ConfigureAwait(false);
-                }
-                catch (Exception)
-                {
-                    // The timeout is the user-visible outcome.
-                }
+                    Volatile.Write(ref _everythingNativeBusy, 0);
+                    lock (_searchGate)
+                    {
+                        if (_pendingSearchQuery is not null && !_searchSignaled)
+                        {
+                            _searchSignaled = true;
+                            _searchWake.Release();
+                        }
+                    }
+                    _ = completed.Exception;
+                }, TaskScheduler.Default);
             }
 
             int currentVersion;
             lock (_searchGate) currentVersion = _searchVersion;
             if (version != currentVersion) continue;
-            if (timedOut) continue; // already shown before awaiting the native query
+            if (timedOut) continue; // already shown before the native query finished
 
             try
             {
@@ -527,8 +552,10 @@ internal sealed class OmniboxSearchCoordinator
                         return;
                     }
                     SetBackend(SearchBackend.Everything, notice: null);
+                    var results = batch!.Results;
                     _window.SearchResults.ItemsSource = results;
-                    _window.SearchResultCount.Text = $"{results!.Count} 个结果";
+                    _window.SearchResultCount.Text = EverythingResultCount.Format(
+                        results.Count, batch.TotalHits);
                     OpenSearchPanel();
                     if (_window.SearchResults.Items.Count > 0) _window.SearchResults.SelectedIndex = 0;
                 });
@@ -628,7 +655,8 @@ internal sealed class OmniboxSearchCoordinator
 
         SetBackend(SearchBackend.Local, notice);
         _window.SearchResultCount.Text = "本地扫描中…";
-        _window.SearchResults.ItemsSource = null;
+        _localVisibleResults.Clear();
+        _window.SearchResults.ItemsSource = _localVisibleResults;
         _window.LocalSearchStatusText.Text = $"正在扫描 {root}…";
         ShowLocalProgress();
         OpenSearchPanel();
@@ -683,10 +711,19 @@ internal sealed class OmniboxSearchCoordinator
         localCts.Dispose();
     }
 
+    private readonly ObservableCollection<EverythingSearchResult> _localVisibleResults = new();
+
     private void RenderLocalProgress(LocalSearchProgress progress)
     {
         if (_searchBackend != SearchBackend.Local) return;
-        _window.SearchResults.ItemsSource = progress.Hits.Select(ToSearchResult).ToList();
+        if (!ReferenceEquals(_window.SearchResults.ItemsSource, _localVisibleResults))
+        {
+            _window.SearchResults.ItemsSource = _localVisibleResults;
+        }
+        for (var index = _localVisibleResults.Count; index < progress.Hits.Count; index++)
+        {
+            _localVisibleResults.Add(ToSearchResult(progress.Hits[index]));
+        }
         _window.SearchResultCount.Text = $"{progress.Hits.Count} 个结果";
         _window.LocalSearchStatusText.Text =
             $"本地扫描中… 已找到 {progress.Hits.Count} 项 · 已扫描 {progress.ScannedEntries} 项";
@@ -696,7 +733,19 @@ internal sealed class OmniboxSearchCoordinator
     {
         if (_searchBackend != SearchBackend.Local) return;
         var results = result.Hits.Select(ToSearchResult).ToList();
-        _window.SearchResults.ItemsSource = results;
+        if (!LocalResultsMatch(results))
+        {
+            _localVisibleResults.Clear();
+            foreach (var item in results) _localVisibleResults.Add(item);
+        }
+        else
+        {
+            for (var index = _localVisibleResults.Count; index < results.Count; index++)
+            {
+                _localVisibleResults.Add(results[index]);
+            }
+        }
+        _window.SearchResults.ItemsSource = _localVisibleResults;
         _window.SearchResultCount.Text = $"{results.Count} 个结果";
         if (results.Count > 0) _window.SearchResults.SelectedIndex = 0;
 
@@ -721,6 +770,20 @@ internal sealed class OmniboxSearchCoordinator
         _ = elapsedMilliseconds;
     }
 
+    private bool LocalResultsMatch(List<EverythingSearchResult> results)
+    {
+        if (_localVisibleResults.Count > results.Count) return false;
+        for (var index = 0; index < _localVisibleResults.Count; index++)
+        {
+            if (!string.Equals(_localVisibleResults[index].FullPath, results[index].FullPath,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static EverythingSearchResult ToSearchResult(LocalSearchHit hit)
         => new()
         {
@@ -736,6 +799,7 @@ internal sealed class OmniboxSearchCoordinator
     private void SetBackend(SearchBackend backend, string? notice)
     {
         _searchBackend = backend;
+        if (!_window.SearchPanelCreated) return;
         var local = backend == SearchBackend.Local;
         _window.OpenEverythingLink.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
         if (local)
@@ -793,6 +857,12 @@ internal sealed class OmniboxSearchCoordinator
 
     private void HideLocalProgress()
     {
+        if (!_window.SearchPanelCreated)
+        {
+            _localProgressTimer?.Stop();
+            _localProgressTimer = null;
+            return;
+        }
         _localProgressTimer?.Stop();
         _localProgressTimer = null;
         _window.LocalSearchProgressBar.Visibility = Visibility.Collapsed;
@@ -888,6 +958,7 @@ internal sealed class OmniboxSearchCoordinator
 
     private void OpenSelectedSearchResult()
     {
+        if (!_window.SearchPanelCreated) return;
         if (_window.SearchResults.SelectedItem is not EverythingSearchResult result) return;
         try
         {
@@ -902,7 +973,10 @@ internal sealed class OmniboxSearchCoordinator
         }
         catch (Exception ex)
         {
-            MessageBox.Show(_window, ex.Message, "Open search result failed");
+            if (FailureDialog.ShowOpenSearchResultRetry(_window, result.FullPath, ex.Message))
+            {
+                OpenSelectedSearchResult();
+            }
         }
     }
 
@@ -910,6 +984,7 @@ internal sealed class OmniboxSearchCoordinator
 
     private void OpenSearchPanel()
     {
+        _window.EnsureSearchPanel();
         _window.SearchResultsPanel.Visibility = Visibility.Visible;
         _window.SearchPanelSplitter.Visibility = Visibility.Visible;
         // The panel lives in its own column; giving the panel a Width while the
@@ -961,7 +1036,7 @@ internal sealed class OmniboxSearchCoordinator
         _window.SearchResultsPanel.Visibility = Visibility.Collapsed;
         _window.SearchPanelSplitter.Visibility = Visibility.Collapsed;
         _window.SearchResultsColumn.Width = new GridLength(0);
-        _window.SearchResults.ItemsSource = null;
+        if (_window.SearchPanelCreated) _window.SearchResults.ItemsSource = null;
         SetBackend(SearchBackend.None, null);
     }
 

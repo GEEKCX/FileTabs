@@ -39,7 +39,7 @@ public static class ThemeManager
     private static extern void RefreshImmersiveColorPolicyState();
 
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
-    private static extern int SetWindowTheme(IntPtr hwnd, string? subAppName, string? subIdList);
+    private static extern int SetWindowTheme(IntPtr hwnd, string? subAppName, IntPtr subIdList);
 
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
@@ -210,30 +210,48 @@ public static class ThemeManager
     /// </summary>
     public static void ApplyShellTheme(IntPtr shellHwnd)
     {
-        var dark = IsDarkActive();
+        if (shellHwnd == IntPtr.Zero) return;
+        ApplyShellThemeToWindow(shellHwnd, IsDarkActive(), redraw: true);
+    }
+
+    /// <summary>
+    /// 给指定窗口树下发壳层主题。辅助进程从窗口外调用时，文件列表左侧那条
+    /// 分割条才会改成深色；主进程自己调用时，同样的 SetWindowTheme 改不动它。
+    /// </summary>
+    public static void ApplyShellThemeToWindow(IntPtr shellHwnd, bool dark, bool redraw)
+    {
         if (shellHwnd == IntPtr.Zero) return;
 
         var subApp = dark ? "DarkMode_Explorer" : "Explorer";
-        AllowDarkModeForWindow(shellHwnd, dark);
-        SetWindowTheme(shellHwnd, subApp, null);
+        if (redraw)
+        {
+            AllowDarkModeForWindow(shellHwnd, dark);
+            SetWindowTheme(shellHwnd, subApp, IntPtr.Zero);
+        }
 
         var classBuf = new System.Text.StringBuilder(128);
         _ = EnumChildWindows(shellHwnd, (child, _) =>
         {
-            AllowDarkModeForWindow(child, dark);
+            if (redraw) AllowDarkModeForWindow(child, dark);
             classBuf.Clear();
             if (GetClassName(child, classBuf, classBuf.Capacity) > 0 &&
                 ThemedShellClasses.Contains(classBuf.ToString()))
             {
-                SetWindowTheme(child, subApp, null);
-                _ = SendMessageTimeout(child, WmThemeChanged, IntPtr.Zero, IntPtr.Zero,
-                    SmtoAbortIfHung, 200, out _);
+                SetWindowTheme(child, subApp, IntPtr.Zero);
+                if (redraw)
+                {
+                    _ = SendMessageTimeout(child, WmThemeChanged, IntPtr.Zero, IntPtr.Zero,
+                        SmtoAbortIfHung, 200, out _);
+                }
             }
             return true;
         }, IntPtr.Zero);
 
+        if (!redraw) return;
+
         _ = SendMessageTimeout(shellHwnd, WmThemeChanged, IntPtr.Zero, IntPtr.Zero,
             SmtoAbortIfHung, 200, out _);
+
         var redrawFlags = RdwInvalidate | RdwErase | RdwFrame | RdwAllChildren;
         if (PerformanceSettingsLogic.ShouldUseImmediateRedraw(AppSettings.Current.ShellRedrawMode))
         {

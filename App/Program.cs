@@ -74,6 +74,10 @@ internal static class Program
                     // NDJSON，不能调用 EnsureConsole，也不能打印非协议内容。
                     case "--mcp-stdio":
                         return McpStdioServer.Run();
+                    // 主进程自己下发壳层主题时，深色分割条不会重绘。这个开关
+                    // 在独立进程里补一次，不创建窗口，也不抢单实例。
+                    case ShellThemeHelper.Argument:
+                        return ShellThemeHelper.Run(args);
                     // Benchmarks the filesystem paths that make the UI stall. It
                     // runs before WPF exists and returns without a message loop.
                     case "--bench":

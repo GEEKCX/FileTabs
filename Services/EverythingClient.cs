@@ -5,6 +5,10 @@ using System.Collections.Generic;
 
 namespace FileTabs;
 
+public sealed record EverythingSearchBatch(
+    List<EverythingSearchResult> Results,
+    uint TotalHits);
+
 public sealed class EverythingSearchResult
 {
     public string Name { get; init; } = "";
@@ -86,6 +90,9 @@ public static class EverythingClient
     private static extern uint Everything_GetNumResults();
 
     [DllImport("Everything64.dll", ExactSpelling = true)]
+    private static extern uint Everything_GetTotResults();
+
+    [DllImport("Everything64.dll", ExactSpelling = true)]
     private static extern uint Everything_GetLastError();
 
     [DllImport("Everything64.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -148,8 +155,16 @@ public static class EverythingClient
     public static List<EverythingSearchResult> Search(
         string query, int maxResults = 50, int offset = 0, bool matchPath = false,
         SortMode sort = SortMode.ModifiedDescending)
+        => SearchWithTotal(query, maxResults, offset, matchPath, sort).Results;
+
+    public static EverythingSearchBatch SearchWithTotal(
+        string query, int maxResults = 50, int offset = 0, bool matchPath = false,
+        SortMode sort = SortMode.ModifiedDescending)
     {
-        if (string.IsNullOrWhiteSpace(query)) return new List<EverythingSearchResult>();
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return new EverythingSearchBatch(new List<EverythingSearchResult>(), 0);
+        }
         query = query.Trim();
 
         lock (Gate)
@@ -173,6 +188,16 @@ public static class EverythingClient
                 if (!Everything_QueryW(true))
                 {
                     throw new InvalidOperationException(GetErrorMessage(Everything_GetLastError()));
+                }
+
+                uint totalHits;
+                try
+                {
+                    totalHits = Everything_GetTotResults();
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    totalHits = Everything_GetNumResults();
                 }
 
                 var results = new List<EverythingSearchResult>((int)Everything_GetNumResults());
@@ -200,7 +225,7 @@ public static class EverythingClient
                     });
                 }
 
-                return results;
+                return new EverythingSearchBatch(results, totalHits);
             }
             finally
             {

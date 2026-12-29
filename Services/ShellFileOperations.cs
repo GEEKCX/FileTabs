@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace FileTabs;
 
@@ -37,12 +38,18 @@ public static class ShellFileOperations
     public static void Copy(IReadOnlyList<string> sources, string destinationFolder)
         => Run(sources, destinationFolder, delete: false, move: false);
 
+    public static Task CopyAsync(IReadOnlyList<string> sources, string destinationFolder)
+        => RunOnStaThread(() => Copy(sources, destinationFolder));
+
     /// <summary>
     /// 剪切粘贴的"移动"半程。走 IFileOperation.MoveItem 而不是 File.Move，
     /// 让撤销栈和资源管理器行为保持一致；FOF_ALLOWUNDO 保证移动可撤销。
     /// </summary>
     public static void Move(IReadOnlyList<string> sources, string destinationFolder)
         => Run(sources, destinationFolder, delete: false, move: true);
+
+    public static Task MoveAsync(IReadOnlyList<string> sources, string destinationFolder)
+        => RunOnStaThread(() => Move(sources, destinationFolder));
 
     /// <summary>
     /// 删除到回收站。开着快速回收站时逐个尝试本地固定 NTFS 快路径，
@@ -75,7 +82,8 @@ public static class ShellFileOperations
         }
         if (remaining.Count > 0)
         {
-            Run(remaining, null, delete: true, move: false);
+            await RunOnStaThread(() => Run(remaining, null, delete: true, move: false))
+                .ConfigureAwait(true);
         }
     }
 
@@ -102,6 +110,9 @@ public static class ShellFileOperations
     /// File.Move keeps collision prompts, the undo stack and shell change
     /// notifications identical to a native Explorer rename.
     /// </summary>
+    public static Task RenameAsync(string source, string newName)
+        => RunOnStaThread(() => Rename(source, newName));
+
     public static void Rename(string source, string newName)
     {
         var operation = (IFileOperation)Activator.CreateInstance(
@@ -128,6 +139,34 @@ public static class ShellFileOperations
         {
             Marshal.ReleaseComObject(operation);
         }
+    }
+
+    /// <summary>
+    /// IFileOperation 需要 STA。放到独立 STA 线程上执行，UI 线程在等待期间
+    /// 仍能切换标签、拖动窗口；系统自己的进度框与覆盖确认保持不变。
+    /// </summary>
+    private static Task RunOnStaThread(Action action)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+                completion.SetResult();
+            }
+            catch (Exception ex)
+            {
+                completion.SetException(ex);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "FileTabs.ShellFileOperation",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return completion.Task;
     }
 
     private static void Run(IReadOnlyList<string> sources, string? destinationFolder,

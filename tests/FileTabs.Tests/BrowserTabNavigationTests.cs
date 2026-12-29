@@ -42,6 +42,25 @@ public sealed class BrowserTabNavigationTests
     }
 
     [Fact]
+    public void UnavailableMark_KeepsSessionPathAndIgnoresStaleGeneration()
+    {
+        var tab = new BrowserTab(@"D:\SavedShare", "Saved");
+        var current = tab.NavigationGeneration;
+
+        Assert.False(tab.TryMarkUnavailableForGeneration(current - 1));
+        Assert.Equal(@"D:\SavedShare", tab.SessionPath);
+        Assert.False(tab.IsShowingUnavailableFallback);
+
+        Assert.True(tab.TryMarkUnavailableForGeneration(current));
+        Assert.Equal(@"D:\SavedShare", tab.SessionPath);
+        Assert.True(tab.IsShowingUnavailableFallback);
+
+        tab.BumpNavigationGenerationForTests();
+        Assert.False(tab.TryMarkUnavailableForGeneration(current));
+        Assert.Equal(@"D:\SavedShare", tab.SessionPath);
+    }
+
+    [Fact]
     public async Task NavigateToAsync_SupersededFailureDoesNotOverwriteNewerNavigation()
     {
         var tab = new BrowserTab(@"C:\Initial", "Initial")

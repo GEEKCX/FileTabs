@@ -195,11 +195,10 @@ internal sealed class TabStripController
         {
             if (ReferenceEquals(_active, tab))
             {
-                // The host stayed hidden behind the loading overlay; reveal it
-                // only once the shell has content to paint.
-                if (tab.Host is { } host) host.Visibility = Visibility.Visible;
+                // NavigationComplete 只表示地址切换完成。宿主继续藏着，
+                // 等列表出现内容或确认空目录后再揭开，避免空白列表露出来。
                 _window.AddressOmniboxController.SyncNavigationBar();
-                HideTabLoadingOverlay(tab);
+                TryRevealLoadedTab(tab);
                 _window.NavigationHistory.RecordRecentLocation(tab.CurrentLocation);
             }
             _window.ApplySavedFolderView(tab);
@@ -208,6 +207,24 @@ internal sealed class TabStripController
             StartupTiming.Mark($"navigation-complete {tab.CurrentPath}");
             StartupTiming.Flush();
             _window.SessionCoordinator.MarkSessionDirty();
+        };
+        tab.ItemsPresented += (_, _) =>
+        {
+            if (ReferenceEquals(_active, tab)) TryRevealLoadedTab(tab);
+        };
+        tab.ViewEnumerationCompleted += (_, _) =>
+        {
+            if (ReferenceEquals(_active, tab)) TryRevealLoadedTab(tab);
+        };
+        tab.NavigationFailed += (_, _) =>
+        {
+            if (!ReferenceEquals(_active, tab)) return;
+            if (tab.Host is { } host) host.Visibility = Visibility.Visible;
+            HideTabLoadingOverlay(tab);
+        };
+        tab.UnavailableFallbackApplied += (_, _) =>
+        {
+            if (ReferenceEquals(_active, tab)) ShowUnavailablePathHint(tab);
         };
         tab.ViewModeChanged += (mode, size) => _window.RememberFolderView(tab, mode, size);
         tab.NavigationStateChanged += (_, _) =>
@@ -360,7 +377,10 @@ internal sealed class TabStripController
         }
         if (tab.HasCompletedNavigation)
         {
-            HideTabLoadingOverlay();
+            // 地址已经切过去，但列表可能还在枚举。内容就绪才收遮罩；
+            // 否则继续等，避免大目录在 3 秒时露出空白列表。
+            if (tab.HasViewContentReady) TryRevealLoadedTab(tab);
+            else _tabLoadingWatchdog.Start();
             return;
         }
         if (_loadingFallbackApplied)
@@ -490,7 +510,7 @@ internal sealed class TabStripController
             // 视图也就物化不出来）；它不在可视区，没必要跟着显隐。
             if (t.Host is { } host && !_window.DualPaneController.IsHostStaged(host))
             {
-                host.Visibility = t.IsActive && t.HasCompletedNavigation
+                host.Visibility = t.IsActive && t.HasCompletedNavigation && t.HasViewContentReady
                     ? Visibility.Visible
                     : Visibility.Hidden;
             }
@@ -505,7 +525,7 @@ internal sealed class TabStripController
         // 已导航完的立即可见，还在导航的先藏（外层有加载浮层），完成事件里会再显示。
         if (tab.Host is { } activeHost)
         {
-            activeHost.Visibility = tab.HasCompletedNavigation
+            activeHost.Visibility = tab.HasCompletedNavigation && tab.HasViewContentReady
                 ? Visibility.Visible
                 : Visibility.Hidden;
         }
@@ -515,7 +535,7 @@ internal sealed class TabStripController
         _window.SessionCoordinator.MarkSessionDirty();
         StartupTiming.Mark($"tab-activate {tab.Title} materialized={tab.IsMaterialized} completed={tab.HasCompletedNavigation}");
 
-        if (!tab.HasCompletedNavigation)
+        if (!tab.HasCompletedNavigation || !tab.HasViewContentReady)
         {
             ShowTabLoadingOverlay(tab);
             if (!tab.IsMaterialized)
@@ -538,12 +558,29 @@ internal sealed class TabStripController
         else
         {
             HideTabLoadingOverlay();
+            ShowUnavailablePathHint(tab);
         }
         // 激活的标签若在标签条可视区外（标签多、窗口窄），把它滚进来。
         // 布局先刷新再取容器，否则 ItemContainerGenerator 还没生成对应项。
         _window.Dispatcher.BeginInvoke(
             DispatcherPriority.Loaded,
             new Action(() => BringTabIntoView(tab)));
+    }
+
+    private void TryRevealLoadedTab(BrowserTab tab)
+    {
+        if (!ReferenceEquals(_active, tab) || !ReferenceEquals(_loadingTab, tab)) return;
+        if (!tab.HasCompletedNavigation) return;
+        if (!tab.HasViewContentReady) return;
+        if (tab.Host is { } host) host.Visibility = Visibility.Visible;
+        HideTabLoadingOverlay(tab);
+        ShowUnavailablePathHint(tab);
+    }
+
+    private void ShowUnavailablePathHint(BrowserTab tab)
+    {
+        if (tab.UnavailablePath is not { } path) return;
+        _window.FileCommandCoordinator.ShowUnavailablePathHint(path);
     }
 
     /// <summary>

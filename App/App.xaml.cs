@@ -281,7 +281,8 @@ public partial class App : Application
             else
             {
                 string path = ShellOpenBroker.NormalizeShellPath(e.Args[0]);
-                if (Directory.Exists(path))
+                // UNC 先不探测，交给后续导航判断，避免启动时在 UI 线程上等 SMB。
+                if (BackgroundPathProbe.IsUncPath(path))
                 {
                     _ = Dispatcher.BeginInvoke(() =>
                     {
@@ -290,6 +291,10 @@ public partial class App : Application
                             main.OpenPathInNewTab(path);
                         }
                     });
+                }
+                else
+                {
+                    _ = OpenStartupPathAsync(path);
                 }
             }
         }
@@ -470,6 +475,39 @@ public partial class App : Application
         base.OnExit(e);
     }
 
+    private async Task OpenStartupPathAsync(string path)
+    {
+        if (!BackgroundPathProbe.IsUncPath(path)
+            && !await BackgroundPathProbe.DirectoryExistsAsync(path).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (Current?.MainWindow is MainWindow main)
+            {
+                main.OpenPathInNewTab(path);
+            }
+        });
+    }
+
+    private async Task OpenPipePathAsync(string path, string? revealPath, bool navigateInPlace)
+    {
+        if (!BackgroundPathProbe.IsUncPath(path)
+            && !await BackgroundPathProbe.DirectoryExistsAsync(path).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (Current?.MainWindow is not MainWindow main) return;
+            if (navigateInPlace) main.NavigateActiveTabInPlace(path);
+            else main.OpenPathInNewTab(path, revealPath);
+        });
+    }
+
     private static void TrySendPathToRunningInstance(string[] args)
     {
         if (args.Length == 0) return;
@@ -481,7 +519,7 @@ public partial class App : Application
         else
         {
             string path = ShellOpenBroker.NormalizeShellPath(args[0]);
-            if (!Directory.Exists(path)) return;
+            if (!BackgroundPathProbe.IsUncPath(path) && !Directory.Exists(path)) return;
             message = ShellOpenBroker.IsLaunchedByOwnShellView()
                 ? InstanceMessage.ForInPlaceNavigation(path)
                 : InstanceMessage.ForNewTab(path);
@@ -521,38 +559,13 @@ public partial class App : Application
                 {
                     var folder = ShellOpenBroker.NormalizeShellPath(selectFolder);
                     var file = selectFile is null ? null : ShellOpenBroker.NormalizeShellPath(selectFile);
-                    if (Directory.Exists(folder))
-                    {
-                        _ = Dispatcher.BeginInvoke(() =>
-                        {
-                            if (Current?.MainWindow is MainWindow main)
-                            {
-                                main.OpenPathInNewTab(folder, file);
-                            }
-                        });
-                    }
+                    _ = OpenPipePathAsync(folder, file, navigateInPlace: false);
                     continue;
                 }
                 if (InstanceMessage.TryParse(line, out var receivedPath, out var navigateInPlace))
                 {
                     var path = ShellOpenBroker.NormalizeShellPath(receivedPath);
-                    if (Directory.Exists(path))
-                    {
-                        _ = Dispatcher.BeginInvoke(() =>
-                        {
-                            if (Current?.MainWindow is MainWindow main)
-                            {
-                                if (navigateInPlace)
-                                {
-                                    main.NavigateActiveTabInPlace(path);
-                                }
-                                else
-                                {
-                                    main.OpenPathInNewTab(path);
-                                }
-                            }
-                        });
-                    }
+                    _ = OpenPipePathAsync(path, revealPath: null, navigateInPlace);
                 }
             }
             catch (OperationCanceledException) { break; }

@@ -57,6 +57,7 @@ internal sealed class FileCommandCoordinator
     internal QuickLookWindow? QuickLookWindow => _quickLookWindow;
 
     private bool _statusBarUpdateQueued;
+    private string? _unavailablePathHint;
     // Reading the OLE clipboard can stall while another process owns it;
     // only open it again after the clipboard sequence number changes.
     private static uint _lastClipboardSequence;
@@ -276,8 +277,11 @@ internal sealed class FileCommandCoordinator
         }
     }
 
-    internal void PasteButton_Click(object sender, RoutedEventArgs e)
+    private bool _pasteInProgress;
+
+    internal async void PasteButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_pasteInProgress) return;
         var folder = FocusedFolderPath();
         if (folder is null || !ClipboardHasFiles()) return;
         var sources = ClipboardFilePaths();
@@ -293,10 +297,22 @@ internal sealed class FileCommandCoordinator
             if (sources.Count == 0) return;
         }
         var sequenceBefore = GetClipboardSequenceNumber();
-        var succeeded = RunShellOperation(isCut
-                ? () => ShellFileOperations.Move(sources, folder)
-                : () => ShellFileOperations.Copy(sources, folder),
-            "粘贴失败");
+        _pasteInProgress = true;
+        bool succeeded;
+        try
+        {
+            succeeded = await RunShellOperationAsync(
+                () => isCut
+                    ? ShellFileOperations.MoveAsync(sources, folder)
+                    : ShellFileOperations.CopyAsync(sources, folder),
+                "粘贴失败",
+                folder);
+        }
+        finally
+        {
+            _pasteInProgress = false;
+        }
+        if (_isClosing) return;
         if (isCut && succeeded
             && sequenceBefore != 0 && GetClipboardSequenceNumber() == sequenceBefore)
         {
@@ -474,18 +490,8 @@ internal sealed class FileCommandCoordinator
         }
     }
 
-    internal bool RunShellOperation(Action operation, string failureTitle)
-        => RunShellOperationAsync(
-                () =>
-                {
-                    operation();
-                    return Task.CompletedTask;
-                },
-                failureTitle)
-            .GetAwaiter().GetResult();
-
     internal async Task<bool> RunShellOperationAsync(
-        Func<Task> operation, string failureTitle)
+        Func<Task> operation, string failureTitle, string? destination = null)
     {
         var succeeded = false;
         try
@@ -502,8 +508,14 @@ internal sealed class FileCommandCoordinator
         catch (Exception ex) when (ex is COMException or IOException
             or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            MessageBox.Show(_window, ex.Message, failureTitle,
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (!_isClosing)
+            {
+                MessageBox.Show(
+                    _window,
+                    UserFacingErrors.FileOperationFailedBody(failureTitle, destination, ex.Message),
+                    failureTitle,
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
         // 操作完成后选中项可能已不存在（删除/移动走完），按钮可用性统一
         // 刷一次，保证不残留"可点但无反应"的状态。
@@ -515,8 +527,11 @@ internal sealed class FileCommandCoordinator
     /// 双栏互拷：把焦点窗格选中的文件系统项复制/移动到另一窗格的当前目录。
     /// 只处理真实文件系统路径；虚拟位置（此电脑、控制面板）没有可写目标。
     /// </summary>
-    internal void TransferFocusedSelectionToOtherPane(bool move)
+    private bool _paneTransferInProgress;
+
+    internal async void TransferFocusedSelectionToOtherPane(bool move)
     {
+        if (_paneTransferInProgress) return;
         if (_secondary is not { } secondary || FocusedTab is not { } source) return;
         var target = ReferenceEquals(source, secondary) ? _active : secondary;
         if (target is null) return;
@@ -527,14 +542,21 @@ internal sealed class FileCommandCoordinator
         var sources = PaneTransferLogic.SourcesOutside(destination, SelectedShellPaths());
         if (sources.Count == 0) return;
 
-        RunShellOperation(
-            () =>
-            {
-                if (move) ShellFileOperations.Move(sources, destination);
-                else ShellFileOperations.Copy(sources, destination);
-            },
-            move ? "移动到另一窗格失败" : "复制到另一窗格失败");
-
+        _paneTransferInProgress = true;
+        try
+        {
+            await RunShellOperationAsync(
+                () => move
+                    ? ShellFileOperations.MoveAsync(sources, destination)
+                    : ShellFileOperations.CopyAsync(sources, destination),
+                move ? "移动到另一窗格失败" : "复制到另一窗格失败",
+                destination);
+        }
+        finally
+        {
+            _paneTransferInProgress = false;
+        }
+        if (_isClosing) return;
         MainWindow.RefreshTab(target, target.CurrentLocation);
         if (move) RefreshFocused();
         FocusFocusedShellView();
@@ -689,11 +711,34 @@ internal sealed class FileCommandCoordinator
         return snapshot.TotalItemCount;
     }
 
+    internal void ShowUnavailablePathHint(string path)
+    {
+        _unavailablePathHint = UserFacingErrors.UnavailablePathHint(path);
+        if (_window.StatusText.Text.StartsWith("已选择", StringComparison.Ordinal)) return;
+        _window.StatusBarContent.Opacity = 1;
+        _window.StatusBarContent.IsHitTestVisible = true;
+        _window.StatusText.Text = _unavailablePathHint;
+        _window.StatusHintText.Text = string.Empty;
+    }
+
+    internal void ClearUnavailablePathHint()
+    {
+        _unavailablePathHint = null;
+    }
+
     private void HideStatusBar()
     {
         CancelFolderSizeSummary();
         // 状态栏是常驻占位（高度固定），显隐只切内容的 Opacity，
         // 不触发布局重排——否则文件列表会因选中状态跳动 26px。
+        if (_unavailablePathHint is { } hint)
+        {
+            _window.StatusBarContent.Opacity = 1;
+            _window.StatusBarContent.IsHitTestVisible = true;
+            _window.StatusText.Text = hint;
+            _window.StatusHintText.Text = string.Empty;
+            return;
+        }
         _window.StatusBarContent.Opacity = 0;
         _window.StatusBarContent.IsHitTestVisible = false;
         _window.StatusText.Text = string.Empty;

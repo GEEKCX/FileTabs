@@ -1285,15 +1285,6 @@ public partial class MainWindow : FluentWindow
     // DualPaneController
     private void SecondPaneButton_Click(object sender, RoutedEventArgs e) => DualPaneController.SecondPaneButton_Click(sender, e);
     private void SyncPaneButton_Click(object sender, RoutedEventArgs e) => DualPaneController.SyncPaneButton_Click(sender, e);
-    private void SplitPaneSplitter_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) => DualPaneController.SplitPaneSplitter_DragStarted(sender, e);
-    private void SplitPaneSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) => DualPaneController.SplitPaneSplitter_DragCompleted(sender, e);
-    private void SecondaryBack_Click(object sender, RoutedEventArgs e) => DualPaneController.SecondaryBack_Click(sender, e);
-    private void SecondaryForward_Click(object sender, RoutedEventArgs e) => DualPaneController.SecondaryForward_Click(sender, e);
-    private void SecondaryUp_Click(object sender, RoutedEventArgs e) => DualPaneController.SecondaryUp_Click(sender, e);
-    private void SecondaryRefresh_Click(object sender, RoutedEventArgs e) => DualPaneController.SecondaryRefresh_Click(sender, e);
-    private void SecondaryPathText_Click(object sender, MouseButtonEventArgs e) => DualPaneController.SecondaryPathText_Click(sender, e);
-    private void SecondaryPathBox_KeyDown(object sender, KeyEventArgs e) => DualPaneController.SecondaryPathBox_KeyDown(sender, e);
-    private void SecondaryPathBox_LostFocus(object sender, RoutedEventArgs e) => DualPaneController.SecondaryPathBox_LostFocus(sender, e);
 
     // AddressOmniboxController：地址栏、面包屑与导航按钮
     private void Back_Click(object sender, RoutedEventArgs e) => AddressOmniboxController.Back_Click(sender, e);
@@ -1320,29 +1311,12 @@ public partial class MainWindow : FluentWindow
     private void RecentLocationsList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => NavigationHistory.RecentLocationsList_PreviewMouseLeftButtonUp(sender, e);
     private void RecentLocationsList_PreviewKeyDown(object sender, KeyEventArgs e) => NavigationHistory.RecentLocationsList_PreviewKeyDown(sender, e);
     private void RecentLocationsOpenFullPage_Click(object sender, RoutedEventArgs e) => NavigationHistory.RecentLocationsOpenFullPage_Click(sender, e);
-    private void HistoryPageClose_Click(object sender, RoutedEventArgs e) => NavigationHistory.HistoryPageClose_Click(sender, e);
-    private void HistorySearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => NavigationHistory.HistorySearchBox_TextChanged(sender, e);
-    private void HistorySearchBox_KeyDown(object sender, KeyEventArgs e) => NavigationHistory.HistorySearchBox_KeyDown(sender, e);
-    private void HistoryItems_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => NavigationHistory.HistoryItems_PreviewMouseLeftButtonUp(sender, e);
-    private void HistoryItems_PreviewKeyDown(object sender, KeyEventArgs e) => NavigationHistory.HistoryItems_PreviewKeyDown(sender, e);
 
     // OmniboxSearchCoordinator
     private void SearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => OmniboxSearchCoordinator.SearchBox_TextChanged(sender, e);
     private void SearchBox_KeyDown(object sender, KeyEventArgs e) => OmniboxSearchCoordinator.SearchBox_KeyDown(sender, e);
     private void SearchBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => OmniboxSearchCoordinator.SearchBox_LostKeyboardFocus(sender, e);
     private void SearchToggleButton_Click(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.SearchToggleButton_Click(sender, e);
-    private void SearchPanelClose_Click(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.SearchPanelClose_Click(sender, e);
-    private void SearchTypeFilter_Changed(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.SearchTypeFilter_Changed(sender, e);
-    private void SearchScopeButton_Click(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.SearchScopeButton_Click(sender, e);
-    private void SearchResults_PreviewMouseDown(object sender, MouseButtonEventArgs e) => OmniboxSearchCoordinator.SearchResults_PreviewMouseDown(sender, e);
-    private void SearchResults_PreviewKeyDown(object sender, KeyEventArgs e) => OmniboxSearchCoordinator.SearchResults_PreviewKeyDown(sender, e);
-    private void SearchResultOpen_Click(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.SearchResultOpen_Click(sender, e);
-    private void SearchResultOpenContaining_Click(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.SearchResultOpenContaining_Click(sender, e);
-    private void SearchResultCopyPath_Click(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.SearchResultCopyPath_Click(sender, e);
-    private void OpenEverything_Click(object sender, System.Windows.Input.MouseButtonEventArgs e) => OmniboxSearchCoordinator.OpenEverything_Click(sender, e);
-    private void LearnEverything_Click(object sender, System.Windows.Input.MouseButtonEventArgs e) => OmniboxSearchCoordinator.LearnEverything_Click(sender, e);
-    private void LocalSearchDismiss_Changed(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.LocalSearchDismiss_Changed(sender, e);
-    private void LocalSearchStop_Click(object sender, RoutedEventArgs e) => OmniboxSearchCoordinator.LocalSearchStop_Click(sender, e);
 
     // BookmarkController
     private void BookmarkBar_DragOver(object sender, DragEventArgs e) => BookmarkController.BookmarkBar_DragOver(sender, e);

@@ -1,10 +1,12 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Forms.Integration;
+using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.WindowsAPICodePack.Controls;
@@ -55,6 +57,14 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public string SessionTitle => _unavailableTitle ?? Title;
 
+    /// <summary>保存的原路径暂时不可用、当前显示的是兜底位置。</summary>
+    public bool IsShowingUnavailableFallback => _unavailablePath is not null;
+
+    public string? UnavailablePath => _unavailablePath;
+
+    /// <summary>当前导航周期是否已经确认列表内容（含空目录）。</summary>
+    public bool HasViewContentReady { get; private set; }
+
     /// <summary>
     /// Raised after navigation or item changes; the handler re-reads
     /// <see cref="Browser"/>.SelectedItems. That property queries the live
@@ -66,6 +76,17 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public event EventHandler? SelectionStateChanged;
 
     public event EventHandler? NavigationCompleted;
+
+    public event EventHandler? NavigationFailed;
+
+    /// <summary>
+    /// 当前导航周期的视图枚举已经结束。空目录项数为 0 时也会触发，
+    /// 加载遮罩据此收起，避免空目录一直盖着。
+    /// </summary>
+    public event EventHandler? ViewEnumerationCompleted;
+
+    /// <summary>首导航解析失败并退回此电脑时触发，供界面做非打断提示。</summary>
+    public event EventHandler? UnavailableFallbackApplied;
 
     public event EventHandler? NavigationStateChanged;
 
@@ -162,6 +183,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private bool _isNavigating;
     /// <summary>本轮导航是否已经报过"拿到非零项"，避免滚动/刷新重复触发。</summary>
     private bool _itemsPresented;
+    private TabViewState? _pendingViewRestore;
     /// <summary>ItemsChanged 脏标志：大目录下事件是风暴（实测 4.8 万次），
     /// 只在 UI 周期合并处理一次，不能逐次执行。</summary>
     private bool _itemsChangedPending;
@@ -357,6 +379,10 @@ public sealed class BrowserTab : INotifyPropertyChanged
             Child = browser,
             Visibility = IsActive ? Visibility.Visible : Visibility.Hidden,
         };
+        // 导航完成时宿主还藏着，那时下发的壳层主题赶不上随后才画出来的
+        // 导航树分割条。宿主真正显示后再补一次，粗白线才会变成深色缝。
+        Host.IsVisibleChanged += OnHostVisibleChanged;
+        Host.SizeChanged += OnHostSizeChanged;
 
         browser.NavigationComplete += (_, e) =>
         {
@@ -389,6 +415,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
             // DirectUI 子树是懒创建的：导航刚结束时部分子窗口还没建出来，
             // 立即枚举会漏。推迟到 Background 优先级再补一次；不做定时轮询
             // （无谓烧 CPU）。InstallShellSubclass 有去重，重复调用安全。
+            // 这时宿主通常还是 Hidden，分割条要等宿主显示后再补主题。
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(
                 DispatcherPriority.Background, new Action(() =>
                 {
@@ -396,6 +423,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
                     // 受低端开关控制是否补第二次，子类树照常补齐晚创建的子窗口。
                     if (AppSettings.Current.ShellThemeOnNavigate) ApplyShellTheme();
                     InstallShellSubclassTree();
+                    if (Host is { IsVisible: true }) ScheduleExternalShellTheme();
                 }));
             ContinuePaneRebuild(e.NewLocation);
             SelectionStateChanged?.Invoke(this, EventArgs.Empty);
@@ -409,6 +437,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         browser.NavigationPending += (_, _) =>
         {
             _isNavigating = true;
+            HasViewContentReady = false;
             // 新一轮导航：重置"已报过项"的标志，否则第二次进目录时不会通知。
             _itemsPresented = false;
             // 待选目标只对当初的文件夹有效；切去别处就作废，别在回来时
@@ -424,6 +453,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         {
             _isNavigating = false;
             ClearPaneRebuild();
+            NavigationFailed?.Invoke(this, EventArgs.Empty);
             NavigationStateChanged?.Invoke(this, EventArgs.Empty);
             ResumePendingHistoryNavigation();
         };
@@ -471,21 +501,28 @@ public sealed class BrowserTab : INotifyPropertyChanged
         // browser.Items 触发全目录 ShellObject 物化（System32 实测 338ms）。
         browser.ViewEnumerationComplete += (_, _) =>
         {
-            // 没有订阅者也没有待选目标时不必读视图计数。
-            if (_itemsPresented ||
-                (ItemsPresented is null && _pendingRevealItemPath is null)) return;
             try
             {
-                if (ShellViewQuery.GetItemCount(browser) > 0)
+                var count = ShellViewQuery.GetItemCount(browser);
+                HasViewContentReady = true;
+                if (count > 0 && !_itemsPresented)
                 {
                     _itemsPresented = true;
                     TryApplyPendingReveal();
                     ItemsPresented?.Invoke(this, EventArgs.Empty);
                 }
+                else
+                {
+                    TryApplyPendingReveal();
+                }
+                TryRestorePendingViewState();
+                ViewEnumerationCompleted?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception ex)
             {
+                HasViewContentReady = true;
                 AppStorage.Log($"ViewEnumerationComplete read failed for {_currentPath}: {ex.GetType().Name}");
+                ViewEnumerationCompleted?.Invoke(this, EventArgs.Empty);
             }
         };
 
@@ -539,6 +576,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (location is null)
         {
             if (generation != _navigationGeneration) return;
+            // 快速解析失败与 3 秒超时走同一套保留规则：会话继续保存原路径。
+            MarkUnavailable();
+            UnavailableFallbackApplied?.Invoke(this, EventArgs.Empty);
             try
             {
                 location = await Task.Run(() => ShellObject.FromParsingName(ThisPc));
@@ -576,6 +616,20 @@ public sealed class BrowserTab : INotifyPropertyChanged
         _unavailablePath = _currentPath;
         _unavailableTitle = Title;
     }
+
+    /// <summary>
+    /// 测试钩子：仅当仍是指定代际时标记不可用，过期解析失败不得改会话路径。
+    /// </summary>
+    internal bool TryMarkUnavailableForGeneration(int generation)
+    {
+        if (generation != _navigationGeneration) return false;
+        MarkUnavailable();
+        return true;
+    }
+
+    internal int NavigationGeneration => _navigationGeneration;
+
+    internal void BumpNavigationGenerationForTests() => _navigationGeneration++;
 
     // 测试钩子：允许单元测试注入可控延迟/失败的解析与导航回调，验证代际竞态。
     internal Func<string, Task<ShellObject?>>? ParseLocationOverride { get; set; }
@@ -926,6 +980,8 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public void Dispose()
     {
         _navigationGeneration++;
+        _hostShowThemeGeneration++;
+        _externalThemeTimer?.Stop();
         _isNavigating = false;
         _historyNavigationPending = false;
         _historyResumeAttempts = 0;
@@ -938,12 +994,18 @@ public sealed class BrowserTab : INotifyPropertyChanged
         _prewarmedParse = null;
         _prewarmedParsePath = null;
         ReleaseShellSubclasses();
-        Host?.Dispose();
+        if (Host is { } host)
+        {
+            host.IsVisibleChanged -= OnHostVisibleChanged;
+            host.SizeChanged -= OnHostSizeChanged;
+            host.Dispose();
+        }
         Host = null;
         Browser?.Dispose();
         Browser = null;
         _initialNavigationDone = false;
         HasCompletedNavigation = false;
+        HasViewContentReady = false;
     }
 
     /// <summary>
@@ -953,6 +1015,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public void Hibernate()
     {
         if (!IsMaterialized) return;
+        CaptureViewStateBeforeHibernate();
         // 曾经因路径不可达退回"此电脑"的标签，休眠时把元数据指回原路径，
         // 下次激活重试原位置，而不是把兜底位置当成标签本身。
         if (_unavailablePath is not null)
@@ -963,11 +1026,166 @@ public sealed class BrowserTab : INotifyPropertyChanged
         Dispose();
     }
 
+    private void CaptureViewStateBeforeHibernate()
+    {
+        if (Browser is not { IsHandleCreated: true } browser || browser.IsDisposed) return;
+        try
+        {
+            var captured = ShellViewQuery.CaptureViewState(browser);
+            var history = new List<string>();
+            var index = 0;
+            if (browser.NavigationLog is { } log)
+            {
+                index = log.CurrentLocationIndex;
+                if (NavigationLogLocationsField?.GetValue(log) is List<ShellObject> locations)
+                {
+                    foreach (var location in locations)
+                    {
+                        history.Add(location.ParsingName ?? string.Empty);
+                    }
+                }
+            }
+
+            _pendingViewRestore = new TabViewState
+            {
+                ScrollPosition = captured.ScrollPosition,
+                SelectedPaths = captured.SelectedPaths,
+                HistoryPaths = history,
+                HistoryIndex = index,
+            };
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Capture hibernation view state failed for {_currentPath}: {ex.GetType().Name}");
+            _pendingViewRestore = null;
+        }
+    }
+
+    private void TryRestorePendingViewState()
+    {
+        if (_pendingViewRestore is not { } state) return;
+        if (Browser is not { } browser || browser.IsDisposed) return;
+        try
+        {
+            TryRestoreNavigationHistory(browser, state);
+            ShellViewQuery.RestoreViewState(browser, state, _pendingRevealItemPath);
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Restore hibernation view state failed for {_currentPath}: {ex.GetType().Name}");
+        }
+        finally
+        {
+            _pendingViewRestore = null;
+        }
+    }
+
+    private void TryRestoreNavigationHistory(ExplorerBrowser browser, TabViewState state)
+    {
+        if (state.HistoryPaths.Count == 0) return;
+        if (NavigationLogLocationsField?.GetValue(browser.NavigationLog) is not List<ShellObject> locations)
+        {
+            AppStorage.Log("Hibernation history restore skipped: navigation log fields unavailable.");
+            return;
+        }
+
+        try
+        {
+            var rebuilt = new List<ShellObject>(state.HistoryPaths.Count);
+            foreach (var path in state.HistoryPaths)
+            {
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                rebuilt.Add(ShellObject.FromParsingName(path));
+            }
+            if (rebuilt.Count == 0) return;
+            locations.Clear();
+            locations.AddRange(rebuilt);
+            var index = Math.Clamp(state.HistoryIndex, 0, rebuilt.Count - 1);
+            NavigationLogCurrentIndexField?.SetValue(browser.NavigationLog, index);
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Hibernation history restore failed: {ex.GetType().Name}");
+        }
+    }
+
     public void ApplyShellTheme()
     {
         if (Browser is { IsHandleCreated: true } browser)
         {
             ThemeManager.ApplyShellTheme(browser.Handle);
+        }
+    }
+
+    private int _hostShowThemeGeneration;
+
+    private void OnHostVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (Host is { IsVisible: true }) ApplyShellThemeAfterHostShown();
+    }
+
+    private void OnHostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (Host is { IsVisible: true }) ScheduleExternalShellTheme();
+    }
+
+    /// <summary>
+    /// 宿主显示后，主进程自己下发的主题改不了文件列表左侧的分割条。
+    /// 稍后再让独立进程从窗口外补一次，深色下那条粗白线才会收掉。
+    /// </summary>
+    public void ApplyShellThemeAfterHostShown()
+    {
+        ApplyShellTheme();
+        ScheduleExternalShellTheme();
+    }
+
+    private DispatcherTimer? _externalThemeTimer;
+
+    /// <summary>
+    /// 主进程里的 SetWindowTheme 改不了文件列表左侧那条分割条。宿主显示、
+    /// 分割条已经画出来之后，另起一个短进程从窗口外再下发一次主题。
+    /// </summary>
+    private void ScheduleExternalShellTheme()
+    {
+        if (!ThemeManager.IsDarkActive()) return;
+        if (!AppSettings.Current.ShellThemeOnNavigate) return;
+        _externalThemeTimer ??= CreateExternalThemeTimer();
+        _externalThemeTimer.Stop();
+        _externalThemeTimer.Start();
+    }
+
+    private DispatcherTimer CreateExternalThemeTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (Host is not { IsVisible: true }) return;
+            LaunchShellThemeHelper();
+        };
+        return timer;
+    }
+
+    private static void LaunchShellThemeHelper()
+    {
+        var window = System.Windows.Application.Current?.MainWindow;
+        if (window is null) return;
+        var hwnd = new WindowInteropHelper(window).Handle;
+        var exe = Environment.ProcessPath;
+        if (hwnd == IntPtr.Zero || string.IsNullOrEmpty(exe)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exe,
+                Arguments = $"{ShellThemeHelper.Argument} {hwnd.ToInt64()} dark",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Shell theme helper failed: {ex.GetType().Name}");
         }
     }
 
@@ -1072,7 +1290,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (browser.NavigationOptions.PaneVisibility.Details == state) return;
         browser.NavigationOptions.PaneVisibility.Details = state;
 
-        RenavigateCurrentLocation();
+        ApplyPaneVisibilityChange();
     }
 
     public void ApplyPreviewPaneVisibility(bool visible)
@@ -1084,7 +1302,37 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (browser.NavigationOptions.PaneVisibility.Preview == state) return;
         browser.NavigationOptions.PaneVisibility.Preview = state;
 
+        ApplyPaneVisibilityChange();
+    }
+
+    /// <summary>
+    /// 优先在不离开当前目录的情况下切换窗格。Shell 控件做不到时再走
+    /// 离开再回来，但中间位置对用户不可见，并尽量保住后退历史。
+    /// </summary>
+    private void ApplyPaneVisibilityChange()
+    {
+        if (TryApplyPaneVisibilityInPlace()) return;
         RenavigateCurrentLocation();
+    }
+
+    private bool TryApplyPaneVisibilityInPlace()
+    {
+        if (Browser is not { IsHandleCreated: true } browser || browser.IsDisposed) return false;
+        try
+        {
+            // 视图创建后 NavigationOptions 只被下次建视图读取；Refresh 不会
+            // 重建窗格。这里只在预览/详细信息子窗口已经存在时就地显隐。
+            var preview = browser.NavigationOptions.PaneVisibility.Preview
+                == Microsoft.WindowsAPICodePack.Controls.PaneVisibilityState.Show;
+            var details = browser.NavigationOptions.PaneVisibility.Details
+                == Microsoft.WindowsAPICodePack.Controls.PaneVisibilityState.Show;
+            return ShellViewQuery.TrySetExplorerPanesVisible(browser, preview, details);
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"In-place pane toggle failed: {ex.GetType().Name}");
+            return false;
+        }
     }
 
     private void RenavigateCurrentLocation()
@@ -1096,11 +1344,26 @@ public sealed class BrowserTab : INotifyPropertyChanged
         // Pane visibility is read while the shell creates its view. Navigating
         // to the same location reuses the existing view even with
         // AlwaysNavigate, so briefly visit another location and come back.
+        // 宿主先藏起来，避免中间位置闪到用户眼前。
+        if (Host is { } host) host.Visibility = System.Windows.Visibility.Hidden;
+        if (Browser is { } live) CaptureViewStateBeforePaneRebuild(live);
         var escapePath = EscapeLocation(location.ParsingName);
         CaptureHistoryBeforePaneRebuild(location, escapePath);
         var generation = ++_navigationGeneration;
         _isNavigating = true;
         _ = NavigateEscapeAsync(browser, escapePath, generation);
+    }
+
+    private void CaptureViewStateBeforePaneRebuild(ExplorerBrowser browser)
+    {
+        try
+        {
+            _pendingViewRestore = ShellViewQuery.CaptureViewState(browser);
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"Capture pane-rebuild view state failed: {ex.GetType().Name}");
+        }
     }
 
     private async Task NavigateEscapeAsync(ExplorerBrowser browser, string escapePath, int generation)
@@ -1145,6 +1408,11 @@ public sealed class BrowserTab : INotifyPropertyChanged
         if (Browser is not { } browser ||
             NavigationLogLocationsField?.GetValue(browser.NavigationLog) is not List<ShellObject> locations)
         {
+            AppStorage.Log("Pane rebuild history capture skipped: navigation log fields unavailable.");
+            _paneRebuildTarget = target;
+            _paneRebuildEscapePath = escapePath;
+            _paneRebuildTargetPath = target.ParsingName;
+            _paneRebuildReturnStarted = false;
             return;
         }
 
@@ -1194,15 +1462,26 @@ public sealed class BrowserTab : INotifyPropertyChanged
             return;
         }
 
-        if (string.Equals(parsingName, _paneRebuildTargetPath, StringComparison.OrdinalIgnoreCase) &&
-            NavigationLogLocationsField?.GetValue(browser.NavigationLog) is List<ShellObject> locations &&
-            _historyBeforePaneRebuild is { } originalHistory)
+        if (string.Equals(parsingName, _paneRebuildTargetPath, StringComparison.OrdinalIgnoreCase))
         {
-            locations.Clear();
-            locations.AddRange(originalHistory);
-            NavigationLogCurrentIndexField?.SetValue(
-                browser.NavigationLog,
-                _historyIndexBeforePaneRebuild);
+            if (NavigationLogLocationsField?.GetValue(browser.NavigationLog) is List<ShellObject> locations &&
+                _historyBeforePaneRebuild is { } originalHistory)
+            {
+                locations.Clear();
+                locations.AddRange(originalHistory);
+                NavigationLogCurrentIndexField?.SetValue(
+                    browser.NavigationLog,
+                    _historyIndexBeforePaneRebuild);
+            }
+            else
+            {
+                AppStorage.Log("Pane rebuild history restore failed: navigation log fields unavailable.");
+            }
+            TryRestorePendingViewState();
+            if (Host is { } host && IsActive)
+            {
+                host.Visibility = System.Windows.Visibility.Visible;
+            }
         }
         ClearPaneRebuild();
     }

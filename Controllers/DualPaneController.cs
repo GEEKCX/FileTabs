@@ -228,6 +228,7 @@ internal sealed class DualPaneController
         if (_window.SecondPaneButton is { } btn) btn.IsChecked = show;
         if (show)
         {
+            _window.EnsureSplitPane();
             // 窄窗口打开双栏：按折叠状态开局（开关仍选中，先只显示主窗格，
             // 拉宽后由 OnWindowWidthChanged 自动展开）。
             _collapsedForWidth = DualPaneWidthLogic.IsCollapsedAtStartup(_window.ActualWidth);
@@ -399,7 +400,10 @@ internal sealed class DualPaneController
         if (target.Children.Contains(host)) return;
         // 悬停预取出来的宿主暂存在窗口外的 PrefetchStage，首次激活时也要从那里搬走。
         _window.PrefetchStage.Children.Remove(host);
-        var other = intoSplit ? _window.ViewContainer : _window.SplitLeftPane;
+        // 单栏启动时双栏控件还没创建，宿主只可能在 ViewContainer 或预取区。
+        var other = intoSplit || !_window.SplitPaneCreated
+            ? _window.ViewContainer
+            : _window.SplitLeftPane;
         other.Children.Remove(host);
         target.Children.Add(host);
     }
@@ -725,10 +729,11 @@ internal sealed class DualPaneController
         }
         catch (Exception ex)
         {
-            if (!_isClosing)
-            {
-                MessageBox.Show(_window, ex.Message, "Navigate failed");
-            }
+            if (_isClosing) return;
+            var action = FailureDialog.ShowNavigate(
+                _window, path, ex.Message, offerThisPc: true);
+            if (action == NavigateFailureAction.Retry) NavigateSecondary(path);
+            else if (action == NavigateFailureAction.OpenThisPc) NavigateSecondary(BrowserTab.ThisPc);
         }
     }
 }

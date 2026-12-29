@@ -498,12 +498,25 @@ public static class AppStorage
     {
         try
         {
-            WriteFileAtomically(Path.Combine(DataDirectory, "bookmarks.json"),
-                JsonSerializer.Serialize(bookmarks, JsonOptions));
+            var json = JsonSerializer.Serialize(bookmarks, JsonOptions);
+            GetWriteQueue("bookmarks.json").WriteAndWait(json, TimeSpan.FromSeconds(5));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             Log($"SaveBookmarks failed: {ex.Message}");
+        }
+    }
+
+    public static void SaveBookmarksAsync(IEnumerable<Bookmark> bookmarks)
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(bookmarks, JsonOptions);
+            GetWriteQueue("bookmarks.json").Post(json);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log($"SaveBookmarksAsync failed: {ex.Message}");
         }
     }
 

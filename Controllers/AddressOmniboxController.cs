@@ -562,7 +562,10 @@ internal sealed class AddressOmniboxController
         }
         catch (Exception ex)
         {
-            MessageBox.Show(_window, ex.Message, "Copy failed");
+            MessageBox.Show(
+                _window,
+                UserFacingErrors.CopyPathFailedBody() + (string.IsNullOrWhiteSpace(ex.Message) ? "" : "\n\n" + ex.Message),
+                UserFacingErrors.CopyPathFailedTitle);
         }
         // 复制路径之后焦点停在地址栏尾部的小按钮上，不归还的话视图里的
         // Ctrl+C/X/V 要再点一次文件列表才恢复。
@@ -575,6 +578,7 @@ internal sealed class AddressOmniboxController
     {
         if (_active is not { } tab) return;
         CloseAddressSuggestions();
+        _window.FileCommandCoordinator.ClearUnavailablePathHint();
         try
         {
             if (!tab.IsMaterialized)
@@ -590,10 +594,11 @@ internal sealed class AddressOmniboxController
         }
         catch (Exception ex)
         {
-            if (!_isClosing)
-            {
-                MessageBox.Show(_window, ex.Message, "Navigate failed");
-            }
+            if (_isClosing) return;
+            var action = FailureDialog.ShowNavigate(
+                _window, path, ex.Message, offerThisPc: true);
+            if (action == NavigateFailureAction.Retry) NavigateActive(path);
+            else if (action == NavigateFailureAction.OpenThisPc) NavigateActive(BrowserTab.ThisPc);
         }
     }
 
@@ -630,49 +635,75 @@ internal sealed class AddressOmniboxController
         _window.FileCommandCoordinator.FocusActiveShellView();
     }
 
-    internal void Go_Click(object sender, RoutedEventArgs e) => NavigateAddressBox();
+    internal void Go_Click(object sender, RoutedEventArgs e) => _ = NavigateAddressBoxAsync();
+
+    private int _addressSubmitGeneration;
 
     // The box shows friendly names ("此电脑"), so map them back to the shell
     // GUID before navigating; real paths pass through untouched.
-    private void NavigateAddressBox()
+    private async Task NavigateAddressBoxAsync()
     {
         var typed = _window.AddressBox.Text.Trim();
         if (typed.Length == 0) return;
 
+        var generation = ++_addressSubmitGeneration;
         // 已知 Shell 位置先按友好名解析："此电脑"这类文字不是路径，交给
-        // 意图分类只会被当成搜索词。
-        var shellTarget = ShellFallbackNames.FirstOrDefault(
-            pair => string.Equals(pair.Value, typed, StringComparison.OrdinalIgnoreCase)).Key;
-        if (shellTarget is not null)
-        {
-            NavigateActive(shellTarget);
-            return;
-        }
+            // 意图分类只会被当成搜索词。
+            var shellTarget = ShellFallbackNames.FirstOrDefault(
+                pair => string.Equals(pair.Value, typed, StringComparison.OrdinalIgnoreCase)).Key;
+            if (shellTarget is not null)
+            {
+                NavigateActive(shellTarget);
+                return;
+            }
 
-        // 统一 Omnibox 路由（PRD 3.2）：路径 → 导航；> 前缀 → 命令面板；
-        // 其余 → Everything / 本地递归搜索。
-        var decision = OmniboxInputClassifier.Classify(
-            typed,
-            _window.FileCommandCoordinator.FocusedFolderPath(),
-            path => Directory.Exists(path) || File.Exists(path));
-        switch (decision.Intent)
-        {
-            case OmniboxIntent.None:
-                return;
-            case OmniboxIntent.Command:
-                CloseAddressSuggestions();
-                ShowBreadcrumb(shouldEdit: false);
-                _window.ShortcutRouter.OpenCommandPalette(decision.Argument);
-                return;
-            case OmniboxIntent.Search:
-                CloseAddressSuggestions();
-                ShowBreadcrumb(shouldEdit: false);
-                _window.OmniboxSearchCoordinator.SearchFromOmnibox(decision.Argument);
-                return;
-            default:
-                NavigateActive(decision.Argument);
-                return;
-        }
+            var currentDirectory = _window.FileCommandCoordinator.FocusedFolderPath();
+            var preview = OmniboxInputClassifier.Classify(typed, currentDirectory, pathExists: null);
+            var exists = false;
+            if (preview.Intent == OmniboxIntent.Search)
+            {
+                var expanded = typed.Trim().Trim('"');
+                if (!string.IsNullOrWhiteSpace(currentDirectory))
+                {
+                    try
+                    {
+                        var candidate = Path.GetFullPath(Path.Combine(currentDirectory, expanded));
+                        exists = await BackgroundPathProbe.PathExistsAsync(candidate);
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or IOException
+                        or NotSupportedException or System.Security.SecurityException)
+                    {
+                        exists = false;
+                    }
+                }
+            }
+
+            if (generation != _addressSubmitGeneration) return;
+            if (!string.Equals(_window.AddressBox.Text.Trim(), typed, StringComparison.Ordinal)) return;
+            if (_active is null) return;
+
+            var decision = OmniboxInputClassifier.Classify(
+                typed,
+                currentDirectory,
+                path => exists && preview.Intent == OmniboxIntent.Search);
+            switch (decision.Intent)
+            {
+                case OmniboxIntent.None:
+                    return;
+                case OmniboxIntent.Command:
+                    CloseAddressSuggestions();
+                    ShowBreadcrumb(shouldEdit: false);
+                    _window.ShortcutRouter.OpenCommandPalette(decision.Argument);
+                    return;
+                case OmniboxIntent.Search:
+                    CloseAddressSuggestions();
+                    ShowBreadcrumb(shouldEdit: false);
+                    _window.OmniboxSearchCoordinator.SearchFromOmnibox(decision.Argument);
+                    return;
+                default:
+                    NavigateActive(decision.Argument);
+                    return;
+            }
     }
 
     internal void AddressBox_KeyDown(object sender, KeyEventArgs e)
@@ -684,7 +715,7 @@ internal sealed class AddressOmniboxController
                 e.Handled = true;
                 return;
             }
-            NavigateAddressBox();
+            _ = NavigateAddressBoxAsync();
             ShowBreadcrumb(shouldEdit: false);
             e.Handled = true;
         }

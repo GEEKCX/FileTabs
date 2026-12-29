@@ -232,6 +232,7 @@ internal sealed class NavigationHistory
         // Keep the file view mounted; the drawer takes the bottom 45%.
         _window.HistoryRow.Height = new GridLength(45, GridUnitType.Star);
         _window.BodyRow.Height = new GridLength(55, GridUnitType.Star);
+        _window.EnsureHistoryPanel();
         _window.HistoryPanel.Visibility = Visibility.Visible;
         RefreshHistoryPage();
         _window.HistorySearchBox.Focus();
@@ -242,8 +243,11 @@ internal sealed class NavigationHistory
         _window.BodyRow.Height = new GridLength(1, GridUnitType.Star);
         _window.HistoryRow.Height = new GridLength(0);
         _window.HistoryPanel.Visibility = Visibility.Collapsed;
-        _window.HistorySearchBox.Clear();
-        _window.HistoryItems.ItemsSource = null;
+        if (_window.HistoryPanelCreated)
+        {
+            _window.HistorySearchBox.Clear();
+            _window.HistoryItems.ItemsSource = null;
+        }
         if (_active is null && _tabs.Count > 0) _window.TabStripController.ActivateTab(_tabs[0]);
     }
 

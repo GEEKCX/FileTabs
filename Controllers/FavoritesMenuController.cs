@@ -233,6 +233,10 @@ internal sealed class FavoritesMenuController
         _submenuRow = row;
         _submenuAction = entry.Action;
         _window.FavoritesSubmenuItems.ItemsSource = BuildSubmenuRows(entry.Action, tab);
+        if (entry.Action == FavoriteMenuAction.ThisPc)
+        {
+            _ = FillThisPcRowsAsync(tab);
+        }
         _window.FavoritesSubmenuScroll.ScrollToTop();
         // 换行时 WPF 不会因为 PlacementTarget 变化就重新定位已打开的 Popup，
         // 新旧子菜单尺寸恰好相同时也不会触发尺寸重算；先关再开强制按新行重算。
@@ -290,36 +294,29 @@ internal sealed class FavoritesMenuController
 
     private List<SubmenuRow> BuildThisPcRows(BrowserTab? tab)
     {
+        if (_cachedThisPcRows.Count > 0) return new List<SubmenuRow>(_cachedThisPcRows);
+        return [SubmenuRow.Disabled("正在读取驱动器…")];
+    }
+
+    private List<SubmenuRow> _cachedThisPcRows = new();
+
+    private async Task FillThisPcRowsAsync(BrowserTab? tab)
+    {
+        var drives = await BackgroundPathProbe.GetReadyDrivesAsync();
         var rows = new List<SubmenuRow>();
-        try
+        foreach (var drive in drives)
         {
-            foreach (var drive in DriveInfo.GetDrives())
-            {
-                if (rows.Count >= MaxSubmenuItems) break;
-                string root;
-                string label;
-                try
-                {
-                    if (!drive.IsReady) continue;
-                    root = drive.RootDirectory.FullName;
-                    label = drive.VolumeLabel;
-                }
-                catch (Exception)
-                {
-                    // 光驱/网络盘可能随时不可用，跳过这一项。
-                    continue;
-                }
-                var title = FavoriteMenuLogic.FormatDriveTitle(drive.Name, label);
-                var target = root;
-                rows.Add(new SubmenuRow(title, target, () => Navigate(tab, target)));
-            }
-        }
-        catch (Exception)
-        {
-            // 枚举驱动器失败时退化为空菜单提示。
+            if (rows.Count >= MaxSubmenuItems) break;
+            var title = FavoriteMenuLogic.FormatDriveTitle(drive.Name, drive.VolumeLabel);
+            var target = drive.RootPath;
+            rows.Add(new SubmenuRow(title, target, () => Navigate(tab, target)));
         }
         if (rows.Count == 0) rows.Add(SubmenuRow.Disabled("（没有可用的驱动器）"));
-        return rows;
+        _cachedThisPcRows = rows;
+        if (_submenuAction == FavoriteMenuAction.ThisPc && _window.FavoritesSubmenuPopup.IsOpen)
+        {
+            _window.FavoritesSubmenuItems.ItemsSource = rows;
+        }
     }
 
     private List<SubmenuRow> BuildDocumentsRows(BrowserTab? tab)

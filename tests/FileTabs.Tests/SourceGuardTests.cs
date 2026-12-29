@@ -165,6 +165,21 @@ public sealed partial class SourceGuardTests
         Assert.DoesNotContain(
             "\"" + ShellFocusTarget.DefViewClassName + "\"", block, StringComparison.Ordinal);
         Assert.Contains("\"DirectUIHWND\"", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"SysTreeView32\"", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"NamespaceTreeControl\"", block, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ShellTheme_ReappliesAfterHostIsShown()
+    {
+        // 导航完成时标签宿主仍是 Hidden，分割条要等揭开后才绘制。
+        // 只在 NavigationComplete 下发主题，深色模式会留下粗白分割线。
+        var browserTab = ReadSource("Controls", "BrowserTab.cs");
+        Assert.Contains("Host.IsVisibleChanged += OnHostVisibleChanged;", browserTab);
+        Assert.Contains("ApplyShellThemeAfterHostShown();", browserTab);
+        Assert.Contains("ScheduleExternalShellTheme();", browserTab);
+        Assert.Contains("ShellThemeHelper.Argument", ReadSource("App", "Program.cs"));
+        Assert.Contains("\"--apply-shell-theme\"", ReadSource("App", "ShellThemeHelper.cs"));
     }
 
     [Fact]
@@ -204,11 +219,54 @@ public sealed partial class SourceGuardTests
     }
 
     [Fact]
+    public void DeferredPanels_AreNotParsedInMainWindowXaml()
+    {
+        var xaml = ReadSource("Views", "MainWindow.xaml");
+        Assert.DoesNotContain("x:Name=\"SearchResults\"", xaml);
+        Assert.DoesNotContain("x:Name=\"HistoryItems\"", xaml);
+        Assert.DoesNotContain("x:Name=\"SplitLeftPane\"", xaml);
+        Assert.Contains("x:Name=\"SearchResultsPanel\"", xaml);
+        Assert.Contains("x:Name=\"HistoryPanel\"", xaml);
+        Assert.Contains("x:Name=\"SplitPaneHost\"", xaml);
+        Assert.Contains("EnsureSearchPanel", ReadSource("Views", "MainWindow.DeferredPanels.cs"));
+        Assert.Contains("EnsureHistoryPanel", ReadSource("Controllers", "NavigationHistory.cs"));
+        Assert.Contains("EnsureSplitPane", ReadSource("Controllers", "DualPaneController.cs"));
+    }
+
+    [Fact]
+    public void UserFacingFailureTitles_AreChinese()
+    {
+        var forbidden = new[]
+        {
+            "Navigate failed",
+            "Copy failed",
+            "Open search result failed",
+        };
+        var hits = new List<string>();
+        foreach (var file in EnumerateSourceFiles("*.cs"))
+        {
+            var text = File.ReadAllText(file);
+            foreach (var title in forbidden)
+            {
+                if (text.Contains("\"" + title + "\"", StringComparison.Ordinal))
+                {
+                    hits.Add(Path.GetRelativePath(Root, file) + ": " + title);
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, "失败对话框标题仍是英文：" + string.Join("; ", hits));
+        Assert.Equal("无法打开位置", UserFacingErrors.NavigateFailedTitle);
+        Assert.Equal("复制路径失败", UserFacingErrors.CopyPathFailedTitle);
+        Assert.Equal("无法打开搜索结果", UserFacingErrors.OpenSearchResultFailedTitle);
+    }
+
+    [Fact]
     public void DomainPersistenceWrites_StayInsideTheirOwner()
     {
         // PRD 3.1d：只有对应领域能触发它负责的持久化写入。写入点一旦扩散到
         // 窗口或别的领域，"谁覆盖了谁"的问题就会回来（多窗口时尤其如此）。
-        AssertOnlyCaller("AppStorage.SaveBookmarks(",
+        AssertOnlyCaller("AppStorage.SaveBookmarksAsync(",
             Path.Combine("Controllers", "BookmarkController.cs"));
         AssertOnlyCaller("AppStorage.SaveSession(",
             Path.Combine("Controllers", "SessionCoordinator.cs"));

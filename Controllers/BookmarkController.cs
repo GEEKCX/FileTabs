@@ -75,12 +75,20 @@ internal sealed class BookmarkController
             if (imported.Count > 0)
             {
                 foreach (var b in imported) _bookmarks.Add(b);
-                AppStorage.SaveBookmarks(_bookmarks);
+                SaveBookmarks();
             }
         }
     }
 
-    private void AddBookmarkFromPath(string path)
+    private void SaveBookmarks()
+        => AppStorage.SaveBookmarksAsync(_bookmarks.Select(b => new Bookmark
+        {
+            Name = b.Name,
+            Path = b.Path,
+            IsFolder = b.IsFolder,
+        }).ToList());
+
+    private async void AddBookmarkFromPath(string path)
     {
         var normalized = path.TrimEnd(Path.DirectorySeparatorChar);
         if (_bookmarks.Any(b =>
@@ -91,8 +99,17 @@ internal sealed class BookmarkController
         }
         var name = Path.GetFileName(normalized);
         if (string.IsNullOrEmpty(name)) name = path;
-        _bookmarks.Add(new Bookmark { Name = name, Path = path, IsFolder = Directory.Exists(path) });
-        AppStorage.SaveBookmarks(_bookmarks);
+        // 先按文件夹加入，避免拖放被 Directory.Exists 卡住；类型随后台探测补上。
+        var bookmark = new Bookmark { Name = name, Path = path, IsFolder = true };
+        _bookmarks.Add(bookmark);
+        SaveBookmarks();
+        var isFolder = await BackgroundPathProbe.DirectoryExistsAsync(path);
+        if (!_bookmarks.Contains(bookmark)) return;
+        if (bookmark.IsFolder == isFolder) return;
+        bookmark.IsFolder = isFolder;
+        var index = _bookmarks.IndexOf(bookmark);
+        if (index >= 0) _bookmarks[index] = bookmark;
+        SaveBookmarks();
     }
 
     internal void BookmarkBar_DragOver(object sender, DragEventArgs e)
@@ -162,7 +179,7 @@ internal sealed class BookmarkController
         _window.BookmarkStrip.ReleaseMouseCapture();
         if (wasDragging)
         {
-            AppStorage.SaveBookmarks(_bookmarks);
+            SaveBookmarks();
         }
         else
         {
@@ -183,10 +200,12 @@ internal sealed class BookmarkController
         if (MenuBookmark(sender) is { } b) _window.TabStripController.AddTab(b.Path);
     }
 
-    internal void BookmarkOpenContaining_Click(object sender, RoutedEventArgs e)
+    internal async void BookmarkOpenContaining_Click(object sender, RoutedEventArgs e)
     {
         if (MenuBookmark(sender) is not { } b) return;
-        var directory = Directory.Exists(b.Path) ? b.Path : Path.GetDirectoryName(b.Path);
+        var directory = await BackgroundPathProbe.DirectoryExistsAsync(b.Path)
+            ? b.Path
+            : Path.GetDirectoryName(b.Path);
         if (!string.IsNullOrEmpty(directory)) _window.AddressOmniboxController.NavigateActive(directory);
     }
 
@@ -214,7 +233,7 @@ internal sealed class BookmarkController
     {
         if (MenuBookmark(sender) is not { } b) return;
         _bookmarks.Remove(b);
-        AppStorage.SaveBookmarks(_bookmarks);
+        SaveBookmarks();
     }
 
     internal void RenameOk_Click(object sender, RoutedEventArgs e) => CommitRename();
@@ -247,22 +266,24 @@ internal sealed class BookmarkController
         }
     }
 
-    private void CommitRename()
+    private async void CommitRename()
     {
         var name = _window.RenameBox.Text.Trim();
         if (_window.FileCommandCoordinator.ShellRenameTarget is { } shellPath && name.Length > 0)
         {
             if (!string.Equals(name, Path.GetFileName(shellPath), StringComparison.Ordinal))
             {
-                _window.FileCommandCoordinator.RunShellOperation(() => ShellFileOperations.Rename(shellPath, name),
-                    "重命名失败");
+                await _window.FileCommandCoordinator.RunShellOperationAsync(
+                    () => ShellFileOperations.RenameAsync(shellPath, name),
+                    "重命名失败",
+                    Path.GetDirectoryName(shellPath));
                 _window.FileCommandCoordinator.RefreshFocused();
             }
         }
         else if (_renameTarget is { } b && name.Length > 0)
         {
             b.Name = name;
-            AppStorage.SaveBookmarks(_bookmarks);
+            SaveBookmarks();
             // Force the item template to re-read Name. 期间书签可能已被删除，
             // 越界会抛 ArgumentOutOfRangeException 让整个重命名崩溃。
             var index = _bookmarks.IndexOf(b);
