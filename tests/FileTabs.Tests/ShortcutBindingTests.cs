@@ -183,6 +183,8 @@ public class ShortcutBindingTests
         Assert.Equal(Key.None, normalized[ShortcutAction.CloseTab].WpfKey);
         Assert.Null(ShortcutDescriber.Resolve(normalized, ModifierKeys.Control, Key.W));
         Assert.Equal("未设置", ShortcutDescriber.Format(normalized[ShortcutAction.CloseTab]));
+        Assert.False(new ShortcutRow { Binding = normalized[ShortcutAction.CloseTab] }.HasBinding);
+        Assert.True(new ShortcutRow { Binding = normalized[ShortcutAction.NewTab] }.HasBinding);
         // 缺失项与空串 Key 仍回退默认，保持旧行为。
         Assert.Equal(Key.T, normalized[ShortcutAction.NewTab].WpfKey);
     }

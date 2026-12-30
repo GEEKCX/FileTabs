@@ -118,7 +118,7 @@ Tab, address bar, and bookmark shortcuts follow Chrome; file and view shortcuts 
 | `Ctrl+R` / `F5` | Native refresh on the focused pane |
 | `Alt+F` / `Ctrl+,` / `F1` | Open the More menu / Settings / shortcut list |
 
-Window shortcuts can be rebound under **Settings → Shortcuts** and take effect immediately.
+Window shortcuts can be rebound or removed individually under **Settings → Shortcuts** and take effect immediately.
 
 ## Download & Install
 

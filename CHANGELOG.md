@@ -14,6 +14,7 @@ and this project adheres to
 - **Chrome 式快捷键**：新增 `Ctrl+1…9` 直达标签、`Ctrl+Shift+PgUp/PgDn` 移动标签、`Ctrl+Shift+A` 搜索标签、`Ctrl+D` / `Ctrl+Shift+D` / `Ctrl+Shift+B` / `Ctrl+Shift+O` 书签操作、`Alt+Home` 回主页、`Alt+D` / `Ctrl+E` / `Ctrl+K` / `Ctrl+F4` 等备用按键、`F6` 切换焦点、`Alt+F` 打开菜单、`Ctrl+Shift+W` 关闭窗口，以及地址栏内 `Alt+Enter` 在新标签打开。
 - 新增 `Ctrl+Enter` 在新标签打开选中文件夹、`Ctrl+Shift+K` 复制标签、`Ctrl+=` / `Ctrl+-` / `Ctrl+0` 调整图标大小、`Alt+P` / `Alt+Shift+P` / `Ctrl+B` 开关窗格、`Ctrl+Shift+S` 开关双栏、`Alt+Shift+C` 复制路径、``Ctrl+` `` 打开终端、`Ctrl+,` 打开设置和 `F1` 查看快捷键。
 - 固定标签、关闭其他 / 右侧标签和双栏联动可以自行绑定快捷键；命令面板收录了这些动作。
+- 设置页每一行快捷键都有「删除」按钮，可以单独去掉某个功能的快捷键；设置按键时按 `Delete` 也能删除。
 
 ### Fixed
 

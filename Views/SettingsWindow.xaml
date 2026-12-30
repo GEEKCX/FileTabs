@@ -802,7 +802,7 @@
                     </DockPanel>
                     <Border Style="{StaticResource SettingsRow}">
                         <StackPanel>
-                            <TextBlock Text="点击按键后直接按下新组合；Esc 取消，Backspace 清除。可用 Ctrl 或 Alt（可加 Shift）搭配字母、数字、符号、方向键、翻页键和 Tab，F1–F12 也可以单按。改绑或清除某个动作后，它的备用按键会一并停用。"
+                            <TextBlock Text="点击按键后直接按下新组合；Esc 取消，Delete 或 Backspace 删除。也可以直接点某一行的「删除」。可用 Ctrl 或 Alt（可加 Shift）搭配字母、数字、符号、方向键、翻页键和 Tab，F1–F12 也可以单按。改绑或删除某个动作后，它的备用按键会一并停用。"
                                        Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
                             <TextBlock x:Name="ShortcutHintText" Style="{StaticResource SettingsRowHint}"
                                        Margin="0,8,0,0" Visibility="Collapsed"/>
@@ -818,7 +818,8 @@
                                         <Grid MinHeight="36" Margin="0,1">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="160"/>
+                                                <ColumnDefinition Width="150"/>
+                                                <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
@@ -836,11 +837,19 @@
                                                     Tag="{Binding Action}"
                                                     PreviewKeyDown="ShortcutCapture_PreviewKeyDown"
                                                     GotFocus="ShortcutCapture_GotFocus"
+                                                    Click="ShortcutCapture_GotFocus"
                                                     LostFocus="ShortcutCapture_LostFocus"
                                                     AutomationProperties.HelpText="{Binding DisplayName}"
                                                     ToolTip="点击后按下新组合键"/>
-                                            <Button Grid.Column="2" Content="重置" Height="28" Padding="10,0"
-                                                    Margin="8,0,0,0" Click="ShortcutReset_Click"
+                                            <Button Grid.Column="2" Content="删除" Height="28" Padding="10,0"
+                                                    Margin="8,0,0,0" Click="ShortcutClear_Click"
+                                                    IsEnabled="{Binding HasBinding}"
+                                                    Style="{StaticResource SettingsButton}"
+                                                    AutomationProperties.HelpText="{Binding DisplayName}"
+                                                    ToolTip="删除这一项的快捷键"
+                                                    Tag="{Binding Action}"/>
+                                            <Button Grid.Column="3" Content="重置" Height="28" Padding="10,0"
+                                                    Margin="6,0,0,0" Click="ShortcutReset_Click"
                                                     Style="{StaticResource SettingsButton}"
                                                     AutomationProperties.HelpText="{Binding DisplayName}"
                                                     Tag="{Binding Action}"/>

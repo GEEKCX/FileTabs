@@ -17,6 +17,9 @@ public sealed class ShortcutRow
     /// <summary>当前生效的备用按键说明；没有时为空串。</summary>
     public string AliasHint { get; set; } = "";
 
+    /// <summary>这一行有快捷键，可以删除。</summary>
+    public bool HasBinding => Binding is { WpfKey: not Key.None };
+
     public bool HasGroupHeader => GroupHeader.Length > 0;
     public bool HasAliasHint => AliasHint.Length > 0;
 }

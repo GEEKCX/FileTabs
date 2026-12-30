@@ -496,45 +496,71 @@ public partial class SettingsWindow : Window
         FixedShortcutList.ItemsSource ??= ShortcutDescriber.FixedShortcuts;
     }
 
-    private void ShowShortcutHint(string message, bool warning = false)
+    private System.Windows.Controls.Button? _capturingButton;
+
+    private System.Windows.Controls.TextBlock? FindRowHint(ShortcutRow? row)
+        => row is not null
+            && ShortcutList.ItemContainerGenerator.ContainerFromItem(row)
+                is System.Windows.Controls.ContentPresenter presenter
+            ? ShortcutList.ItemTemplate.FindName("RowHint", presenter) as System.Windows.Controls.TextBlock
+            : null;
+
+    /// <summary>在某一行下面显示操作结果；列表很长，顶部提示常常看不到。</summary>
+    private void ShowRowHint(ShortcutAction action, string message, bool warning = false)
+    {
+        ShortcutHintText.Visibility = Visibility.Collapsed;
+        ShortcutList.UpdateLayout();
+        ShowShortcutHint(message, warning, _shortcutRows.FirstOrDefault(row => row.Action == action));
+    }
+
+    private void ShowShortcutHint(string message, bool warning = false, ShortcutRow? row = null)
     {
         // 列表很长，提示显示在正在设置的那一行下面。
-        var target = ShortcutHintText;
-        if (_capturingRow is not null
-            && ShortcutList.ItemContainerGenerator.ContainerFromItem(_capturingRow)
-                is System.Windows.Controls.ContentPresenter presenter
-            && ShortcutList.ItemTemplate.FindName("RowHint", presenter)
-                is System.Windows.Controls.TextBlock rowHint)
-        {
-            target = rowHint;
-        }
-        target.Text = message;
+        var target = FindRowHint(row ?? _capturingRow) ?? ShortcutHintText;
+        // SetCurrentValue 保留绑定，取消时还能原地恢复。
+        target.SetCurrentValue(System.Windows.Controls.TextBlock.TextProperty, message);
         // 颜色改走主题资源：硬编码的 Brushes.Gray 在浅色卡片(#F7F9FB)上对比度约
         // 3.7:1、深色卡片(#2D3843)上只有约 3:1，12px 小字达不到 4.5:1；OrangeRed
         // 在深色卡片上同样偏暗。这两个 WPF UI 资源键随深浅主题各自取值。
         target.SetResourceReference(
             System.Windows.Controls.TextBlock.ForegroundProperty,
             warning ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-        target.Visibility = Visibility.Visible;
+        target.SetCurrentValue(VisibilityProperty, Visibility.Visible);
     }
 
+    // 获得焦点和点击都会进入捕获；按 Esc 取消后焦点还在按钮上，再点一次要能重新开始。
     private void ShortcutCapture_GotFocus(object sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.Button button) return;
+        if (_capturingRow is not null && ReferenceEquals(_capturingButton, button)) return;
         _capturingRow = _shortcutRows.FirstOrDefault(
             row => row.Action.Equals(button.Tag));
         if (_capturingRow is null) return;
+        _capturingButton = button;
         ShortcutHintText.Visibility = Visibility.Collapsed;
-        button.Content = "请按键…";
-        ShowShortcutHint("请按下新组合。Esc 取消，Backspace 清除。");
+        button.SetCurrentValue(ContentProperty, "请按键…");
+        ShowShortcutHint("请按下新组合。Esc 取消，Delete 删除。");
     }
 
     private void ShortcutCapture_LostFocus(object sender, RoutedEventArgs e)
+        => CancelShortcutCapture();
+
+    /// <summary>
+    /// 原地退出捕获。这里重建列表会销毁用户正按下的「删除」「重置」按钮，
+    /// 那次点击就丢了。
+    /// </summary>
+    private void CancelShortcutCapture()
     {
-        if (_capturingRow is null) return;
+        if (_capturingRow is not { } row) return;
         _capturingRow = null;
-        RefreshShortcutRows();
-        ShortcutHintText.Visibility = Visibility.Collapsed;
+        _capturingButton?.SetCurrentValue(ContentProperty, row.Display);
+        _capturingButton = null;
+        if (FindRowHint(row) is { } hint)
+        {
+            hint.SetCurrentValue(System.Windows.Controls.TextBlock.TextProperty, row.AliasHint);
+            hint.ClearValue(System.Windows.Controls.TextBlock.ForegroundProperty);
+            hint.SetCurrentValue(VisibilityProperty, row.HasAliasHint ? Visibility.Visible : Visibility.Collapsed);
+        }
     }
 
     private void ShortcutCapture_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -559,14 +585,13 @@ public partial class SettingsWindow : Window
 
         if (key == Key.Escape)
         {
-            EndShortcutCapture();
+            CancelShortcutCapture();
             return;
         }
 
-        if (key == Key.Back && modifiers == ModifierKeys.None)
+        if (key is Key.Back or Key.Delete && modifiers == ModifierKeys.None)
         {
-            _shortcuts[_capturingRow.Action] = new ShortcutBinding(ModifierKeys.None, Key.None);
-            EndShortcutCapture();
+            ClearShortcut(_capturingRow.Action);
             return;
         }
 
@@ -599,44 +624,50 @@ public partial class SettingsWindow : Window
     private void EndShortcutCapture()
     {
         _capturingRow = null;
+        _capturingButton = null;
         RefreshShortcutRows();
         ShortcutHintText.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShortcutClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button { Tag: ShortcutAction action }) ClearShortcut(action);
+    }
+
+    /// <summary>删除单个动作的快捷键。存成 Key="None"，重启后不会恢复成默认键。</summary>
+    private void ClearShortcut(ShortcutAction action)
+    {
+        _shortcuts[action] = new ShortcutBinding(ModifierKeys.None, Key.None);
+        EndShortcutCapture();
+        ShowRowHint(action, "已删除，点「确定」后生效。");
     }
 
     private void ShortcutReset_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.Button button
             || button.Tag is not ShortcutAction action) return;
-        RevertFocusedShortcutCapture();
+        CancelShortcutCapture();
         var fallback = ShortcutDescriber.Defaults[action];
         if (ShortcutDescriber.FindConflict(_shortcuts, action, fallback.Modifiers, fallback.WpfKey)
             is { } conflict)
         {
-            ShowShortcutHint(
+            ShowRowHint(action,
                 $"默认键 {ShortcutDescriber.Format(fallback)} 已被“{ShortcutDescriber.DisplayName(conflict)}”占用，请先修改那一项。",
                 warning: true);
-            ContentScroll.ScrollToTop();
             return;
         }
         _shortcuts[action] = fallback.Clone();
         RefreshShortcutRows();
-        ShowShortcutHint(
-            $"“{ShortcutDescriber.DisplayName(action)}”已恢复默认：{ShortcutDescriber.Format(_shortcuts[action])}。");
+        ShowRowHint(action, "已恢复默认，点「确定」后生效。");
     }
 
     private void ShortcutResetAll_Click(object sender, RoutedEventArgs e)
     {
         _capturingRow = null;
+        _capturingButton = null;
         foreach (var (action, binding) in ShortcutDescriber.Normalize(null)) _shortcuts[action] = binding;
         RefreshShortcutRows();
         ShowShortcutHint("已全部恢复默认，点「确定」后生效。");
-    }
-
-    private void RevertFocusedShortcutCapture()
-    {
-        if (_capturingRow is null) return;
-        _capturingRow = null;
-        RefreshShortcutRows();
     }
 
     private void Browse_Click(object sender, RoutedEventArgs e)
