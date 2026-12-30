@@ -19,15 +19,20 @@ public partial class QuickLookWindow : Window
     private readonly string _path;
     private readonly CancellationTokenSource _cts = new();
     private bool _closed;
+    private readonly Dictionary<ShortcutAction, ShortcutBinding> _shortcuts;
 
     public QuickLookWindow(string path, bool externalMissing = false)
     {
         InitializeComponent();
         _path = path;
-        if (externalMissing)
-        {
-            FooterText.Text = "未检测到本机 QuickLook，当前使用内置预览 · Esc 或 Ctrl+Q 关闭";
-        }
+        _shortcuts = AppSettings.Current.GetShortcutBindings();
+        var binding = _shortcuts[ShortcutAction.QuickLook];
+        var closeHint = binding.WpfKey == Key.None
+            ? "Esc 关闭"
+            : $"Esc 或 {ShortcutDescriber.Format(binding)} 关闭";
+        FooterText.Text = externalMissing
+            ? $"未检测到本机 QuickLook，当前使用内置预览 · {closeHint}"
+            : closeHint;
         var workArea = SystemParameters.WorkArea;
         Width = Math.Min(960, workArea.Width * 0.9);
         Height = Math.Min(680, workArea.Height * 0.9);
@@ -112,8 +117,10 @@ public partial class QuickLookWindow : Window
 
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (e.Key == Key.Escape
-            || (e.Key == Key.Q && Keyboard.Modifiers == ModifierKeys.Control))
+            || (!e.IsRepeat
+                && ShortcutDescriber.Resolve(_shortcuts, Keyboard.Modifiers, key) == ShortcutAction.QuickLook))
         {
             Close();
             e.Handled = true;

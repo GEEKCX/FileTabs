@@ -128,19 +128,21 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public event EventHandler? ItemsPresented;
 
     /// <summary>
-    /// Alt/Ctrl+方向键在原生 shell 视图里有焦点时上报。参数依次是虚拟键码与
-    /// 修饰键位掩码，窗口按可配置映射决定是前进后退还是切换标签。
+    /// 原生 shell 视图持焦点时的按键先交给窗口判断。shell 子窗口拿走了键盘，
+    /// WPF 的 PreviewKeyDown 收不到这些键。返回 true 表示窗口接管，这个键
+    /// 不再交给 shell。
     /// </summary>
-    public event Action<int, ModifierKeys>? ShortcutRequested;
+    internal Func<ShellKeyPress, bool>? ShellShortcutHandler
+    {
+        get => _shellShortcutHandler;
+        set
+        {
+            _shellShortcutHandler = value;
+            InstallKeyPreprocessHook();
+        }
+    }
 
-    /// <summary>
-    /// A Ctrl shortcut typed while the native shell view owns the focus. The
-    /// shell's child HWNDs take the keyboard, so WM_KEYDOWN never reaches the
-    /// main window and the WPF key path cannot see it; the subclass reports
-    /// the virtual key instead. Arguments are the virtual key code and whether
-    /// Shift was held.
-    /// </summary>
-    public event Action<int, bool>? ShellShortcutRequested;
+    private Func<ShellKeyPress, bool>? _shellShortcutHandler;
 
     /// <summary>
     /// 文件列表里无修饰键的空格、Esc、回车，在消息预处理阶段同步询问；
@@ -152,16 +154,23 @@ public sealed class BrowserTab : INotifyPropertyChanged
         set
         {
             _fileListKeyHandler = value;
-            if (_fileListKeyHookInstalled) return;
-            _fileListKeyHookInstalled = true;
-            // shell 会在 TranslateAccelerator 里先吃掉部分按键，子类过程看不到，
-            // 所以在消息预处理阶段观察。
-            System.Windows.Interop.ComponentDispatcher.ThreadPreprocessMessage += PreprocessFileListKey;
+            InstallKeyPreprocessHook();
         }
     }
 
     private Func<int, bool>? _fileListKeyHandler;
     private static bool _fileListKeyHookInstalled;
+
+    private static void InstallKeyPreprocessHook()
+    {
+        if (_fileListKeyHookInstalled) return;
+        _fileListKeyHookInstalled = true;
+        // ExplorerBrowser 的消息过滤器挂在 ThreadFilterMessage 上，会先把 F6、
+        // Ctrl+D、Ctrl+= 等键交给 shell 的 TranslateAccelerator，所以窗口快捷键
+        // 要在同一阶段、排在它前面判断。
+        System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += FilterShellShortcut;
+        System.Windows.Interop.ComponentDispatcher.ThreadPreprocessMessage += PreprocessFileListKey;
+    }
 
     /// <summary>
     /// 视图模式被显式设置时上报（菜单、Ctrl+滚轮、按文件夹恢复都走这里）。
@@ -297,6 +306,20 @@ public sealed class BrowserTab : INotifyPropertyChanged
         set
         {
             _isActive = value;
+            OnPropertyChanged();
+        }
+    }
+
+    private bool _showSeparator;
+
+    /// <summary>左侧是否画分隔线：只出现在两块未激活标签之间。</summary>
+    public bool ShowSeparator
+    {
+        get => _showSeparator;
+        set
+        {
+            if (_showSeparator == value) return;
+            _showSeparator = value;
             OnPropertyChanged();
         }
     }
@@ -1369,27 +1392,8 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private bool _spaceSwallowed;
     private const uint WmSetFocus = 0x0007;
     private const int VkControl = 0x11;
-    private const int VkLeft = 0x25;
-    private const int VkRight = 0x27;
     private const int VkShift = 0x10;
-    private const int VkF5 = 0x74;
-
-    // Ctrl shortcuts the window owns. The shell has its own bindings on most
-    // of these (Ctrl+F search, Ctrl+L address bar, Ctrl+H history, Ctrl+W
-    // close window), so the subclass swallows the key and lets the window act
-    // instead. Everything else -- Ctrl+A/C/V/X/Z, Ctrl+Shift+N -- must reach
-    // the shell untouched or file operations break.
-    /// <summary>
-    /// 由 MainWindow 注入：查当前绑定表判断 shell 视图里的按键是否属于窗口快捷键。
-    /// 未注入时用默认白名单（BrowserTab 单独构造 / 单测场景）。
-    /// </summary>
-    private Func<int, bool, bool>? _isWindowShortcut;
-
-    public void SetShortcutResolver(Func<int, bool, bool> resolver)
-        => _isWindowShortcut = resolver;
-
-    private static bool DefaultWindowShortcut(int vk, bool shift)
-        => ShellShortcutRouting.IsWindowShortcut(vk, shift);
+    private const int VkMenu = 0x12;
 
     // Keyboard and wheel messages go to the deepest shell window, not to the
     // ExplorerBrowser HWND itself, so every descendant needs the subclass.
@@ -1592,83 +1596,89 @@ public sealed class BrowserTab : INotifyPropertyChanged
             return IntPtr.Zero;
         }
 
-        var isRepeat = (lParam.ToInt64() & (1L << 30)) != 0;
-        var ctrlHeld = (GetKeyState(VkControl) & 0x8000) != 0;
-
-        // Alt+方向键在 shell 视图里是系统键；bit 29 区分按住 Alt 的变体。
-        // 上报原始虚拟键与修饰键，由窗口按可配置映射决定是前进后退还是切标签。
-        if (msg == WmSysKeyDown && (lParam.ToInt64() & (1L << 29)) != 0)
+        // 兜底：没经过消息预处理的按键（直接发送的消息）在这里再判断一次。
+        if (msg is WmKeyDown or WmSysKeyDown
+            && tab.TryClaimShellShortcut(hwnd, msg, wParam, lParam))
         {
-            var vk = wParam.ToInt64();
-            if (vk is VkLeft or VkRight)
-            {
-                if (!isRepeat)
-                {
-                    var modifiers = ModifierKeys.Alt;
-                    if (ctrlHeld) modifiers |= ModifierKeys.Control;
-                    if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
-                    tab.ShortcutRequested?.Invoke((int)vk, modifiers);
-                }
-                return IntPtr.Zero;
-            }
-        }
-
-        // Ctrl + 方向键到达 shell 视图时是普通 WM_KEYDOWN（不是系统键）。
-        // 同样转发给窗口，让默认 Ctrl+Left/Right 切标签生效。
-        if (msg == WmKeyDown && ctrlHeld)
-        {
-            var vk = wParam.ToInt64();
-            if (vk is VkLeft or VkRight)
-            {
-                if (!isRepeat)
-                {
-                    var modifiers = ModifierKeys.Control;
-                    if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
-                    tab.ShortcutRequested?.Invoke((int)vk, modifiers);
-                }
-                return IntPtr.Zero;
-            }
-        }
-
-        // Ctrl shortcuts never reach the main window while the shell owns the
-        // keyboard, so the window's PreviewKeyDown handler would never fire.
-        // Report the key and swallow it, otherwise the shell runs its own
-        // binding for the same chord as well.
-        if (msg == WmKeyDown && ctrlHeld)
-        {
-            var vk = (int)wParam.ToInt64();
-            var shift = (GetKeyState(VkShift) & 0x8000) != 0;
-            if ((tab._isWindowShortcut ?? DefaultWindowShortcut)(vk, shift))
-            {
-                if (!isRepeat)
-                {
-                    // 不能在自己的子类过程里同步执行：Ctrl+W 会 Dispose 当前
-                    // 标签（含本 HWND 的子类化/销毁），在消息处理中途拆掉
-                    // 正在执行的窗口不安全，也可能让焦点无处可去。
-                    var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                    if (dispatcher is not null)
-                    {
-                        dispatcher.BeginInvoke(new Action(() =>
-                            tab.ShellShortcutRequested?.Invoke(vk, shift)));
-                    }
-                    else
-                    {
-                        tab.ShellShortcutRequested?.Invoke(vk, shift);
-                    }
-                }
-                return IntPtr.Zero;
-            }
+            return IntPtr.Zero;
         }
 
         return DefSubclassProc(hwnd, msg, wParam, lParam);
     }
 
+    /// <summary>
+    /// 窗口拥有的组合键在这里吞掉，否则 shell 会再执行一遍自己的同键命令。
+    /// 其余按键（Ctrl+A/C/V/X/Z、Ctrl+Shift+N 等）原样交给 shell。
+    /// </summary>
+    private bool TryClaimShellShortcut(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (_shellShortcutHandler is not { } handler) return false;
+        var vk = (int)wParam.ToInt64();
+        var modifiers = ModifierKeys.None;
+        if ((GetKeyState(VkControl) & 0x8000) != 0) modifiers |= ModifierKeys.Control;
+        if ((GetKeyState(VkMenu) & 0x8000) != 0
+            || (msg == WmSysKeyDown && (lParam.ToInt64() & (1L << 29)) != 0))
+        {
+            modifiers |= ModifierKeys.Alt;
+        }
+        // 普通打字和方向键不进快捷键判断。
+        if (modifiers == ModifierKeys.None && vk is < 0x70 or > 0x87) return false;
+        if (vk is VkShift or VkControl or VkMenu) return false;
+        if ((GetKeyState(VkShift) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
+        if ((GetKeyState(0x5B) & 0x8000) != 0 || (GetKeyState(0x5C) & 0x8000) != 0) return false;
+
+        var key = ShellShortcutRouting.KeyFromVirtualKey(vk);
+        if (key == Key.None) return false;
+        var isRepeat = (lParam.ToInt64() & (1L << 30)) != 0;
+        return handler(new ShellKeyPress(this, modifiers, key, isRepeat, IsNativeEditHandle(hwnd)));
+    }
+
+    /// <summary>shell 里的原生输入框（F2 重命名等）。</summary>
+    private static bool IsNativeEditHandle(IntPtr hwnd)
+    {
+        Span<char> buffer = stackalloc char[32];
+        var length = GetClassName(hwnd, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+        if (length <= 0) return false;
+        var name = buffer[..length];
+        return name.Equals("Edit", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>找到按键所在的标签。晚创建、还没子类化的子窗口沿父链查找。</summary>
+    private static BrowserTab? FindShellOwner(IntPtr hwnd)
+    {
+        var current = hwnd;
+        for (var depth = 0; depth < 16 && current != IntPtr.Zero; depth++)
+        {
+            if (ShellSubclassOwners.TryGetValue(current, out var tab)) return tab;
+            current = GetParent(current);
+        }
+        return null;
+    }
+
+    private static void FilterShellShortcut(ref System.Windows.Interop.MSG msg, ref bool handled)
+    {
+        if (handled || msg.message is not ((int)WmKeyDown or (int)WmSysKeyDown)) return;
+        var vk = (int)msg.wParam.ToInt64();
+        if (vk is VkShift or VkControl or VkMenu) return;
+        if (msg.message == WmSysKeyDown || vk is >= 0x70 and <= 0x87
+            || (GetKeyState(VkControl) & 0x8000) != 0)
+        {
+            if (FindShellOwner(msg.hwnd) is { } owner
+                && owner.TryClaimShellShortcut(msg.hwnd, (uint)msg.message, msg.wParam, msg.lParam))
+            {
+                handled = true;
+            }
+        }
+    }
+
     private static void PreprocessFileListKey(ref System.Windows.Interop.MSG msg, ref bool handled)
     {
         if (handled || msg.message is not ((int)WmKeyDown or (int)WmKeyUp)) return;
+        var vk = (int)msg.wParam.ToInt64();
         if (!ShellSubclassOwners.TryGetValue(msg.hwnd, out var tab) || tab._fileListKeyHandler is null) return;
         // 预处理阶段吞掉 WM_KEYDOWN 后不会再生成 WM_CHAR。
-        handled = tab.HandleFileListKey(msg.hwnd, (uint)msg.message, (int)msg.wParam.ToInt64(),
+        handled = tab.HandleFileListKey(msg.hwnd, (uint)msg.message, vk,
             (GetKeyState(VkControl) & 0x8000) != 0, (msg.lParam.ToInt64() & (1L << 30)) != 0);
     }
 
@@ -1824,6 +1834,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private void StepViewByWheel(int direction)
     {
         if (!AppSettings.Current.EnableWheelViewSwitch) return;
+        StepViewZoom(direction);
+    }
+
+    /// <summary>沿视图阶梯放大（1）或缩小（-1）一档，滚轮与键盘共用。</summary>
+    internal void StepViewZoom(int direction)
+    {
         if (Browser is not { IsHandleCreated: true } browser || browser.IsDisposed) return;
         try
         {
@@ -1835,7 +1851,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
             var (mode, size) = ladder[next];
             SetViewMode(mode, size);
         }
-        catch (COMException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
             // The shell can be between views mid-navigation; skip this tick.
         }

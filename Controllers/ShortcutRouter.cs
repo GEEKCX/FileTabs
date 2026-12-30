@@ -46,13 +46,10 @@ internal sealed class ShortcutRouter
     private BrowserTab? _active => _window.TabStripController.Active;
     private ObservableCollection<BrowserTab> _tabs => _window.TabStripController.Tabs;
     private List<RecentLocation> _recentLocations => _window.NavigationHistory.RecentLocations;
-    // 后退/前进与"最近访问"作用于焦点窗格。
+    // 导航、视图与文件动作作用于焦点窗格。
     private BrowserTab? FocusedTab => _window.DualPaneController.FocusedTab;
 
     internal ShortcutRouter(MainWindow window) => _window = window;
-
-    // ToKey 只认 F5 与字母；Ctrl/Alt/Shift 的键码由窗口钩子自己持有。
-    private const int VkF5 = 0x74;
 
     /// <summary>窗口级快捷键映射；设置页修改 AppSettings 后由 RefreshShortcuts 同步。</summary>
     private Dictionary<ShortcutAction, ShortcutBinding> _shortcuts =
@@ -60,45 +57,289 @@ internal sealed class ShortcutRouter
 
     /// <summary>设置页确定后调用，立即让新绑定生效。</summary>
     internal void RefreshShortcuts()
-        => _shortcuts = AppSettings.Current.GetShortcutBindings();
+    {
+        _shortcuts = AppSettings.Current.GetShortcutBindings();
+        _commandItems = null;
+        _window.SyncShortcutHints();
+        SyncHints();
+    }
+
+    /// <summary>界面上提示用的快捷键文字；未绑定时返回空串。</summary>
+    internal string DescribeShortcut(ShortcutAction action)
+        => _shortcuts.TryGetValue(action, out var binding) && binding.WpfKey != Key.None
+            ? ShortcutDescriber.Format(binding)
+            : string.Empty;
+
     // 命令面板是非模态窗口：同一时间只留一个，重新打开时只是激活。
     private CommandPaletteWindow? _commandPalette;
+    private ShortcutAction _paletteScope = ShortcutAction.CommandPalette;
 
-    /// <summary>
-    /// 解析一次组合键并调用对应动作。WPF 按键路径、native shell 子类、
-    /// 顶层窗口钩子三处共用这一入口，保证设置页改完后所有焦点位置一致。
-    /// </summary>
-    internal bool DispatchShortcut(ModifierKeys modifiers, Key key, bool shift)
+    // ---------- 按键入口 ----------
+
+    /// <summary>原生 shell 视图里的按键。动作推迟到消息处理完之后执行。</summary>
+    internal bool HandleShellKey(ShellKeyPress press)
     {
-        var action = ShortcutDescriber.Resolve(_shortcuts, modifiers, key);
-        if (action is null) return false;
-        return action switch
+        if (_window.IsClosing || _window.ChromeLayout.IsEditing) return false;
+        var run = ResolveKey(press.Modifiers, press.Key, press.Tab, press.InTextEdit, out var repeatable);
+        if (run is null) return false;
+        if (press.IsRepeat && !repeatable) return true;
+        _window.Dispatcher.BeginInvoke(new Action(() =>
         {
-            ShortcutAction.NewTab => AddTabAndClaim(AppSettings.Current.NewTabPath),
-            ShortcutAction.CloseTab when _active is not null => CloseTabAndClaim(_active),
-            ShortcutAction.ReopenClosedTab => Claim(_window.SessionCoordinator.ReopenClosedTab),
-            ShortcutAction.History => Claim(_window.NavigationHistory.ShowHistoryPage),
-            ShortcutAction.Search => Claim(_window.OmniboxSearchCoordinator.FocusSearchBox),
-            ShortcutAction.AddressBar => Claim(() => _window.AddressOmniboxController.ShowBreadcrumb(shouldEdit: true)),
-            ShortcutAction.SaveWorkspace => Claim(() =>
-                _window.SessionCoordinator.SaveWorkspace_Click(_window, new RoutedEventArgs())),
-            ShortcutAction.OpenWorkspace => Claim(() =>
-                _window.SessionCoordinator.OpenWorkspace_Click(_window, new RoutedEventArgs())),
-            ShortcutAction.Refresh => Claim(_window.FileCommandCoordinator.RefreshFocused),
-            ShortcutAction.Back => Claim(() => NavigateFocusedHistory(NavigationLogDirection.Backward)),
-            ShortcutAction.Forward => Claim(() => NavigateFocusedHistory(NavigationLogDirection.Forward)),
-            ShortcutAction.PreviousTab => Claim(() => _window.TabStripController.CycleTabBy(-1)),
-            ShortcutAction.NextTab => Claim(() => _window.TabStripController.CycleTabBy(1)),
-            ShortcutAction.CopyToOtherPane => Claim(() => _window.FileCommandCoordinator.TransferFocusedSelectionToOtherPane(move: false)),
-            ShortcutAction.MoveToOtherPane => Claim(() => _window.FileCommandCoordinator.TransferFocusedSelectionToOtherPane(move: true)),
-            ShortcutAction.QuickLook => Claim(() => _window.FileCommandCoordinator.ShowQuickLookForFocusedSelection()),
-            ShortcutAction.CommandPalette => Claim(() => ShowCommandPalette()),
-            _ => false,
-        };
+            if (_window.IsClosing) return;
+            // 不能在按键消息处理中途同步执行：Ctrl+W 会销毁正在收键的 HWND。
+            _window.FavoritesMenuController.CloseIfOpen();
+            _window.DualPaneController.NoteShellKeySource(press.Tab);
+            run();
+        }));
+        return true;
+    }
 
-        bool Claim(Action run) { run(); return true; }
-        bool AddTabAndClaim(string path) { _window.TabStripController.AddTab(path); return true; }
-        bool CloseTabAndClaim(BrowserTab tab) { _window.TabStripController.CloseTab(tab); return true; }
+    /// <summary>顶层窗口钩子。比 WPF 输入系统更早拿到按键。</summary>
+    internal bool HandleWindowKey(int virtualKey, ModifierKeys modifiers, bool isRepeat)
+        => HandleWpfKey(modifiers, ShellShortcutRouting.KeyFromVirtualKey(virtualKey), isRepeat);
+
+    internal void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        // 自由布局编辑期间只响应编辑模式自己的按键。
+        if (_window.ChromeLayout.IsEditing) return;
+        var modifiers = e.KeyboardDevice.Modifiers;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (HandleWpfKey(modifiers, key, e.IsRepeat))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (e.IsRepeat) return;
+        // 兜底：焦点还落在 WPF 控件上时，文件类快捷键进不了 shell 视图。
+        // 文本框/列表控件有自己的复制与全选语义，绝不能转发。
+        if (WpfFocusClaimsFileShortcuts(Keyboard.FocusedElement)) return;
+        var files = _window.FileCommandCoordinator;
+        var args = new RoutedEventArgs();
+        if (ShellShortcutRouting.IsReservedForFiles(modifiers, key))
+        {
+            ForwardKeyToShellView(key);
+        }
+        else if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.N)
+        {
+            files.NewFolderButton_Click(_window, args);
+        }
+        else if (modifiers == ModifierKeys.Alt && key == Key.Enter)
+        {
+            files.PropertiesButton_Click(_window, args);
+        }
+        else if (modifiers == ModifierKeys.None && key == Key.F2)
+        {
+            files.RenameButton_Click(_window, args);
+        }
+        else
+        {
+            return;
+        }
+        e.Handled = true;
+    }
+
+    private bool HandleWpfKey(ModifierKeys modifiers, Key key, bool isRepeat)
+    {
+        if (key == Key.None) return false;
+        if ((modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0
+            && key is not (>= Key.F1 and <= Key.F24)) return false;
+        if (_window.ChromeLayout.IsEditing) return false;
+
+        var focused = Keyboard.FocusedElement;
+        var textEditing = focused is System.Windows.Controls.Primitives.TextBoxBase
+            or System.Windows.Controls.PasswordBox;
+        // 搜索结果列表里的 Ctrl+Enter 用来打开所在文件夹。
+        if (key == Key.Enter && WpfFocusClaimsFileShortcuts(focused)) return false;
+        // 下拉框用 F4 展开。
+        if (key == Key.F4 && modifiers == ModifierKeys.None
+            && focused is System.Windows.Controls.ComboBox) return false;
+
+        var run = ResolveKey(modifiers, key, FocusedTab, textEditing, out var repeatable);
+        if (run is null) return false;
+        // 按住不放产生的重复按键默认不再触发（否则按住 Ctrl+W 会连关多个标签）。
+        if (isRepeat && !repeatable) return true;
+        _window.FavoritesMenuController.CloseIfOpen();
+        run();
+        return true;
+    }
+
+    /// <summary>把一次按键解析成待执行的动作；不属于窗口时返回 null。</summary>
+    private Action? ResolveKey(
+        ModifierKeys modifiers, Key key, BrowserTab? tab, bool textEditing, out bool repeatable)
+    {
+        repeatable = false;
+        if (ShellShortcutRouting.Resolve(_shortcuts, modifiers, key, textEditing) is { } action)
+        {
+            repeatable = ShortcutDescriber.AllowsRepeat(action);
+            switch (action)
+            {
+                case ShortcutAction.CloseTab when _active is null:
+                    return null;
+                case ShortcutAction.OpenInNewTab:
+                    // 选中的是文件时，把 Ctrl+Enter 留给 shell。
+                    if (tab is null) return null;
+                    var folders = _window.FileCommandCoordinator.SelectedFoldersForNewTabs(tab);
+                    return folders.Count == 0
+                        ? null
+                        : () => _window.TabStripController.OpenTabsBesideActive(folders);
+                case ShortcutAction.CycleFocus:
+                    var backward = modifiers.HasFlag(ModifierKeys.Shift);
+                    return () => CycleFocus(backward);
+                case ShortcutAction.OpenSettings or ShortcutAction.ShowShortcuts
+                    or ShortcutAction.OpenMenu or ShortcutAction.CloseWindow
+                    or ShortcutAction.SaveWorkspace or ShortcutAction.OpenWorkspace:
+                    // 菜单和模态窗口等这次按键处理完再打开。
+                    return () => _window.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (!_window.IsClosing) Execute(action);
+                    }));
+                default:
+                    return () => Execute(action);
+            }
+        }
+
+        if (ShortcutDescriber.TabNumberFor(modifiers, key) is > 0 and var number)
+        {
+            return () => _window.TabStripController.ActivateTabByNumber(number);
+        }
+        if (ShortcutDescriber.ViewTagFor(modifiers, key) is { } tag)
+        {
+            return () => ApplyViewTag(tag);
+        }
+        return null;
+    }
+
+    /// <summary>快捷键与命令面板共用的执行入口。</summary>
+    private void Execute(ShortcutAction action)
+    {
+        var strip = _window.TabStripController;
+        var panes = _window.DualPaneController;
+        var files = _window.FileCommandCoordinator;
+        var args = new RoutedEventArgs();
+        switch (action)
+        {
+            case ShortcutAction.NewTab:
+                strip.AddTab(AppSettings.Current.NewTabPath);
+                strip.FocusActiveWhenReady();
+                break;
+            case ShortcutAction.CloseTab:
+                if (_active is { IsPinned: true }) _window.ShowStatusHint("标签页已固定，取消固定后才能关闭");
+                else if (_active is { } closing) strip.CloseTab(closing);
+                break;
+            case ShortcutAction.ReopenClosedTab:
+                if (_window.SessionCoordinator.RecentlyClosed.Count == 0)
+                {
+                    _window.ShowStatusHint("没有可重开的标签页");
+                    break;
+                }
+                _window.SessionCoordinator.ReopenClosedTab();
+                strip.FocusActiveWhenReady();
+                break;
+            case ShortcutAction.PreviousTab: strip.CycleTabBy(-1); break;
+            case ShortcutAction.NextTab: strip.CycleTabBy(1); break;
+            case ShortcutAction.MoveTabLeft: strip.MoveActiveTabBy(-1); break;
+            case ShortcutAction.MoveTabRight: strip.MoveActiveTabBy(1); break;
+            case ShortcutAction.SearchTabs:
+            case ShortcutAction.SearchBookmarks:
+            case ShortcutAction.CommandPalette:
+                ShowCommandPalette(scope: action);
+                break;
+            case ShortcutAction.DuplicateTab:
+                if (_active is { CurrentPath.Length: > 0 } source) strip.OpenTabsBesideActive([source.CurrentPath]);
+                break;
+            case ShortcutAction.OpenInNewTab:
+                if (FocusedTab is { } owner && files.SelectedFoldersForNewTabs(owner) is { Count: > 0 } folders)
+                    strip.OpenTabsBesideActive(folders);
+                else
+                    _window.ShowStatusHint("请先选中要打开的文件夹（最多 20 个）");
+                break;
+            case ShortcutAction.TogglePinTab:
+                if (_active is { } pin) strip.TogglePin(pin);
+                break;
+            case ShortcutAction.CloseOtherTabs:
+                if (_active is { } keep) strip.CloseOtherTabs(keep);
+                break;
+            case ShortcutAction.CloseTabsToRight:
+                if (_active is { } anchor) strip.CloseTabsToRight(anchor);
+                break;
+
+            case ShortcutAction.Back: NavigateFocusedHistory(NavigationLogDirection.Backward); break;
+            case ShortcutAction.Forward: NavigateFocusedHistory(NavigationLogDirection.Forward); break;
+            case ShortcutAction.Up:
+                if (panes.IsSecondaryFocused) panes.SecondaryUp_Click(_window, args);
+                else _window.AddressOmniboxController.Up_Click(_window, args);
+                break;
+            case ShortcutAction.Home:
+                var home = AppSettings.Current.NewTabPath;
+                if (string.IsNullOrWhiteSpace(home)) home = BrowserTab.ThisPc;
+                if (panes.IsSecondaryFocused) panes.NavigateSecondaryTo(home);
+                else _window.AddressOmniboxController.NavigateActive(home);
+                files.FocusFocusedShellView();
+                break;
+            case ShortcutAction.Refresh: files.RefreshFocused(); break;
+            case ShortcutAction.AddressBar: FocusAddressBar(); break;
+            case ShortcutAction.Search: _window.OmniboxSearchCoordinator.FocusSearchBox(); break;
+            case ShortcutAction.History: _window.NavigationHistory.ToggleHistoryPage(); break;
+            case ShortcutAction.CopyPath:
+                if (_window.AddressOmniboxController.CopyFocusedPath() is { } copied)
+                    _window.ShowStatusHint($"已复制：{copied}");
+                break;
+            case ShortcutAction.CycleFocus: CycleFocus(backward: false); break;
+
+            case ShortcutAction.AddBookmark:
+                if (FocusedTab is { } target)
+                {
+                    _window.ShowStatusHint(_window.BookmarkController.AddBookmarksFor([target]) > 0
+                        ? $"已加入书签：{target.Title}"
+                        : "这个文件夹已在书签中");
+                }
+                break;
+            case ShortcutAction.BookmarkAllTabs:
+                var added = _window.BookmarkController.AddBookmarksFor(_tabs);
+                _window.ShowStatusHint(added > 0 ? $"已添加 {added} 个书签" : "所有标签页都已在书签中");
+                break;
+            case ShortcutAction.ToggleBookmarkBar:
+                ToggleMenuItem(_window.ShowBookmarkBarMenuItem);
+                if (AppSettings.Current.ShowBookmarkBar && _window.BookmarkBar.Visibility != Visibility.Visible)
+                    _window.ShowStatusHint("书签栏已开启，退出双栏后显示");
+                break;
+            case ShortcutAction.SaveWorkspace: _window.SessionCoordinator.SaveWorkspace_Click(_window, args); break;
+            case ShortcutAction.OpenWorkspace: _window.SessionCoordinator.OpenWorkspace_Click(_window, args); break;
+
+            case ShortcutAction.ZoomIn: FocusedTab?.StepViewZoom(1); break;
+            case ShortcutAction.ZoomOut: FocusedTab?.StepViewZoom(-1); break;
+            case ShortcutAction.ResetZoom: ApplyViewTag("Details"); break;
+            case ShortcutAction.TogglePreviewPane:
+                ToggleMenuItem(_window.ShowPreviewPaneMenuItem);
+                if (AppSettings.Current.ShowPreviewPane && panes.IsSecondPaneDisplayed)
+                    _window.ShowStatusHint("预览窗格已开启，退出双栏后显示");
+                break;
+            case ShortcutAction.ToggleDetailsPane:
+                ToggleMenuItem(_window.ShowDetailsPaneMenuItem);
+                if (AppSettings.Current.ShowDetailsPane && panes.IsSecondPaneDisplayed)
+                    _window.ShowStatusHint("详细信息窗格已开启，退出双栏后显示");
+                break;
+            case ShortcutAction.ToggleSidebar: ToggleMenuItem(_window.ShowNativeSidebarMenuItem); break;
+
+            case ShortcutAction.ToggleDualPane:
+                panes.SetSecondPaneVisible(!panes.IsSecondPaneVisible);
+                _window.Dispatcher.BeginInvoke(DispatcherPriority.Background,
+                    new Action(files.FocusFocusedShellView));
+                break;
+            case ShortcutAction.TogglePaneSync:
+                if (panes.IsSecondPaneVisible) panes.ToggleSync();
+                else _window.ShowStatusHint("请先开启双栏视图");
+                break;
+            case ShortcutAction.CopyToOtherPane: files.TransferFocusedSelectionToOtherPane(move: false); break;
+            case ShortcutAction.MoveToOtherPane: files.TransferFocusedSelectionToOtherPane(move: true); break;
+
+            case ShortcutAction.OpenMenu: OpenToolbarMenu(); break;
+            case ShortcutAction.OpenSettings: _window.OpenSettings(); break;
+            case ShortcutAction.ShowShortcuts: _window.OpenSettings(showShortcuts: true); break;
+            case ShortcutAction.CloseWindow: _window.Close(); break;
+            case ShortcutAction.OpenTerminal: files.OpenTerminal_Click(_window, args); break;
+            case ShortcutAction.QuickLook: files.ShowQuickLookForFocusedSelection(); break;
+        }
     }
 
     private void NavigateFocusedHistory(NavigationLogDirection direction)
@@ -109,64 +350,104 @@ internal sealed class ShortcutRouter
         tab.FocusShellView();
     }
 
-    // shell 子类只上报"是否按住 Shift"，Ctrl 一定按着才进来；这里必须
-    // 还原成 Ctrl(+Shift)，否则 Ctrl+Shift+T 这类组合在 shell 焦点下解析不到。
-    internal bool DispatchShortcut(Key key, bool shift)
-        => DispatchShortcut(
-            ModifierKeys.Control | (shift ? ModifierKeys.Shift : ModifierKeys.None),
-            key,
-            shift);
-
-    internal void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    private void FocusAddressBar()
     {
-        // 按住不放产生的重复按键不再重复触发快捷键（否则按住 Ctrl+W 会连关多个标签）。
-        if (e.IsRepeat) return;
-        // Alt / Ctrl + 方向键由统一映射处理；原生 shell 视图里同样组合会走
-        // BrowserTab 的子类钩子并转发到 DispatchShortcut。
-        var modifiers = e.KeyboardDevice.Modifiers;
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        var textEditingFocus = Keyboard.FocusedElement
-            is System.Windows.Controls.Primitives.TextBoxBase
-            or System.Windows.Controls.PasswordBox;
-        if (key is Key.Left or Key.Right
-            && (modifiers.HasFlag(ModifierKeys.Alt) || modifiers.HasFlag(ModifierKeys.Control))
-            && !ShellShortcutRouting.TextEditingClaimsArrow(textEditingFocus, key, modifiers))
-        {
-            if (DispatchShortcut(modifiers, key,
-                modifiers.HasFlag(ModifierKeys.Shift)))
-            {
-                e.Handled = true;
-                return;
-            }
-        }
+        if (_window.DualPaneController.IsSecondaryFocused) _window.DualPaneController.BeginSecondaryPathEdit();
+        else _window.AddressOmniboxController.ShowBreadcrumb(shouldEdit: true);
+    }
 
-        // 无修饰键的 F5 单独保留：工具栏 ToolTip 承诺了"刷新 (F5)"，但焦点
-        // 落在 WPF 控件上时既进不了 Ctrl 分支，也到不了 shell 视图。只有
-        // 用户没把 Refresh 改绑走时才由这里接住。
-        if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None
-            && ShortcutDescriber.Resolve(_shortcuts, ModifierKeys.Control, Key.F5)
-                == ShortcutAction.Refresh)
+    // 菜单项的 Checked/Unchecked 处理器负责落盘和应用，这里只翻转勾选。
+    private static void ToggleMenuItem(MenuItem item) => item.IsChecked = !item.IsChecked;
+
+    private void ApplyViewTag(string tag)
+    {
+        if (FocusedTab is not { } tab || FolderViewMemory.ModeFor(tag) is not { } mode) return;
+        if (AppSettings.Current.DisableThumbnailViews && PerformanceSettingsLogic.IsThumbnailViewTag(tag))
         {
-            _window.FileCommandCoordinator.RefreshFocused();
-            e.Handled = true;
+            _window.ShowStatusHint("已在性能设置中禁用大图标视图");
             return;
         }
-
-        var shift = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-        if (ShellShortcutRouting.IsRoutableToWindow((int)Keyboard.Modifiers)
-            && DispatchShortcut(e.Key, shift))
+        try
         {
-            e.Handled = true;
+            tab.SetViewMode(mode, FolderViewMemory.ThumbnailSizeFor(tag));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            // 视图正在切换，忽略这一次。
+        }
+    }
+
+    private void OpenToolbarMenu()
+    {
+        var menu = _window.ToolbarMenu;
+        if (menu.IsOpen)
+        {
+            menu.IsOpen = false;
             return;
         }
-        // 兜底：焦点还落在 WPF 控件上时，文件类 Ctrl 快捷键进不了 shell
-        // 视图（窗口自己的快捷键上面已处理完）。文本框/列表控件有自己的
-        // 复制与全选语义，绝不能转发，否则"复制文本、全选列表"会被抢成
-        // "复制文件、全选文件"。
-        if (WpfFocusClaimsFileShortcuts(Keyboard.FocusedElement)) return;
-        if (e.Key is not (Key.C or Key.X or Key.V or Key.A or Key.Z or Key.Y)) return;
-        ForwardKeyToShellView(e.Key);
-        e.Handled = true;
+        _window.SyncToolbarMenuState();
+        // 菜单的弹出窗口不接收 Win32 焦点。焦点留在 shell 视图里时，方向键和
+        // Esc 都会进文件列表，所以先把焦点收回主窗口。
+        SetFocus(new WindowInteropHelper(_window).Handle);
+        menu.PlacementTarget = _window.ToolbarMenuButton.IsVisible
+            ? _window.ToolbarMenuButton
+            : _window;
+        menu.Closed -= RestoreFocusAfterMenu;
+        menu.Closed += RestoreFocusAfterMenu;
+        menu.IsOpen = true;
+        // 选中第一项，方向键和回车可以直接用。
+        _window.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (!menu.IsOpen) return;
+            menu.Items.OfType<MenuItem>()
+                .FirstOrDefault(item => item.IsEnabled && item.Visibility == Visibility.Visible)
+                ?.Focus();
+        }));
+    }
+
+    private void RestoreFocusAfterMenu(object sender, RoutedEventArgs e)
+    {
+        _window.ToolbarMenu.Closed -= RestoreFocusAfterMenu;
+        _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            // 菜单命令自己打开了面板、弹窗或编辑模式时不抢焦点。
+            if (_window.IsClosing || !_window.IsActive || _commandPalette is not null
+                || _window.ChromeLayout.IsEditing
+                || _window.RecentLocationsPopup.IsOpen || _window.ExtensionSwitchPopup.IsOpen
+                || WpfFocusClaimsFileShortcuts(Keyboard.FocusedElement)) return;
+            _window.FileCommandCoordinator.FocusFocusedShellView();
+        }));
+    }
+
+    /// <summary>F6 在地址栏、搜索框、搜索结果和各个文件窗格之间轮换焦点。</summary>
+    private void CycleFocus(bool backward)
+    {
+        var panes = _window.DualPaneController;
+        var search = _window.OmniboxSearchCoordinator;
+        var inAddress = _window.AddressBox.IsKeyboardFocusWithin
+            || (panes.IsSecondaryFocused && _window.SecondaryPathBox.IsKeyboardFocusWithin);
+        var inSearch = _window.SearchBox.IsKeyboardFocusWithin;
+        var inResults = _window.SearchResultsPanel.IsKeyboardFocusWithin;
+        var inFiles = !inAddress && !inSearch && !inResults;
+
+        var stops = new List<(bool Current, Action Focus)>
+        {
+            (inAddress, FocusAddressBar),
+            (inSearch, search.FocusSearchBox),
+        };
+        if (_window.SearchResultsPanel.Visibility == Visibility.Visible
+            && _window.SearchPanelCreated && _window.SearchResults.Items.Count > 0)
+        {
+            stops.Add((inResults, () => search.TryFocusResults()));
+        }
+        stops.Add((inFiles && !panes.IsSecondaryFocused, () => panes.FocusPane(secondary: false)));
+        if (panes.IsSecondPaneDisplayed)
+        {
+            stops.Add((inFiles && panes.IsSecondaryFocused, () => panes.FocusPane(secondary: true)));
+        }
+
+        var index = Math.Max(0, stops.FindIndex(stop => stop.Current));
+        stops[(index + (backward ? -1 : 1) + stops.Count) % stops.Count].Focus();
     }
 
     /// <summary>
@@ -175,9 +456,12 @@ internal sealed class ShortcutRouter
     /// </summary>
     private static bool WpfFocusClaimsFileShortcuts(object? focused)
         => focused is System.Windows.Controls.Primitives.TextBoxBase
-            || focused is System.Windows.Controls.PasswordBox
-            || focused is System.Windows.Controls.Primitives.Selector
-            || focused is System.Windows.Controls.Primitives.MultiSelector;
+            or System.Windows.Controls.PasswordBox
+            or System.Windows.Controls.Primitives.Selector
+            or System.Windows.Controls.ListBoxItem
+            or System.Windows.Controls.TreeViewItem
+            or MenuItem
+            or ContextMenu;
 
     private void ForwardKeyToShellView(Key key)
     {
@@ -205,41 +489,100 @@ internal sealed class ShortcutRouter
     private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
     private static extern int MapVirtualKey(int virtualKey, int mapType);
 
-    internal void HandleShellDirectionShortcut(int virtualKey, ModifierKeys modifiers)
-        => DispatchShortcut(modifiers, ToKey(virtualKey),
-            modifiers.HasFlag(ModifierKeys.Shift));
+    // ---------- 界面上的快捷键提示 ----------
 
-    /// <summary>
-    /// Entry point for shortcuts typed inside the native shell view. Only the
-    /// chords BrowserTab decided the window owns get here, so no extra
-    /// filtering is needed.
-    /// </summary>
-    internal void HandleShellShortcut(int virtualKey, bool shift)
-        => DispatchShortcut(ToKey(virtualKey), shift);
-
-    /// <summary>
-    /// 注入给 BrowserTab 的 shell 子类钩子：按当前绑定表判断按键是否属于窗口快捷键。
-    /// 这样设置页改绑到默认白名单之外的键（例如 Ctrl+X）也能在原生 shell 视图
-    /// 持焦点时触发；裸 Ctrl+C/V/X/A/Z 由 ShellShortcutRouting 硬性排除。
-    /// </summary>
-    internal bool IsShellWindowShortcut(int virtualKey, bool shift)
-        => ShellShortcutRouting.HasBindingFor(_shortcuts, virtualKey, shift);
-
-    /// <summary>
-    /// Maps the virtual keys the shortcuts use onto WPF's Key enum. Only the
-    /// keys listed here can arrive from the shell subclass or the window hook,
-    /// so the letter range plus F5 covers every case.
-    /// </summary>
-    internal static Key ToKey(int virtualKey) => virtualKey switch
+    private static readonly Dictionary<string, ShortcutAction> MenuActions = new()
     {
-        VkF5 => Key.F5,
-        0x25 => Key.Left,
-        0x27 => Key.Right,
-        >= 'A' and <= 'Z' => (Key)((int)Key.A + (virtualKey - 'A')),
-        _ => Key.None,
+        ["设置"] = ShortcutAction.OpenSettings,
+        ["保存工作区"] = ShortcutAction.SaveWorkspace,
+        ["打开工作区"] = ShortcutAction.OpenWorkspace,
+        ["撤销关闭标签页"] = ShortcutAction.ReopenClosedTab,
+        ["显示书签栏"] = ShortcutAction.ToggleBookmarkBar,
+        ["显示原生侧边栏"] = ShortcutAction.ToggleSidebar,
+        ["在终端打开"] = ShortcutAction.OpenTerminal,
+        ["快速预览"] = ShortcutAction.QuickLook,
+        ["复制到另一窗格"] = ShortcutAction.CopyToOtherPane,
+        ["移动到另一窗格"] = ShortcutAction.MoveToOtherPane,
+        ["命令面板"] = ShortcutAction.CommandPalette,
+        ["详细信息窗格"] = ShortcutAction.ToggleDetailsPane,
+        ["预览窗格"] = ShortcutAction.TogglePreviewPane,
+        ["固定标签页"] = ShortcutAction.TogglePinTab,
+        ["关闭"] = ShortcutAction.CloseTab,
+        ["关闭其他标签页"] = ShortcutAction.CloseOtherTabs,
+        ["关闭右侧标签页"] = ShortcutAction.CloseTabsToRight,
+        ["复制此标签页"] = ShortcutAction.DuplicateTab,
     };
+
+    /// <summary>菜单打开时挂上当前绑定的提示。</summary>
+    internal void AttachHints()
+    {
+        _window.ToolbarMenu.Opened += (_, _) => SyncMenuHints(_window.ToolbarMenu.Items);
+        _window.ViewMenu.Opened += (_, _) => SyncMenuHints(_window.ViewMenu.Items);
+        _window.MenuPopup.Opened += (_, _) =>
+        {
+            if (_window.MenuPopup.Child is System.Windows.Controls.Decorator
+                { Child: System.Windows.Controls.Panel panel })
+            {
+                SyncMenuHints(panel.Children);
+            }
+        };
+        SyncHints();
+    }
+
+    internal void SyncMenuHints(System.Collections.IEnumerable items)
+    {
+        foreach (var item in items.OfType<MenuItem>())
+        {
+            if (item.Header is string header && MenuActions.TryGetValue(header, out var action))
+            {
+                item.InputGestureText = DescribeShortcut(action);
+            }
+            else if (item.Tag is string tag)
+            {
+                for (var digit = 1; digit <= 8; digit++)
+                {
+                    const ModifierKeys chord = ModifierKeys.Control | ModifierKeys.Shift;
+                    var key = Key.D0 + digit;
+                    if (ShortcutDescriber.ViewTagFor(chord, key) != tag) continue;
+                    item.InputGestureText = ShortcutDescriber.Resolve(_shortcuts, chord, key) is null
+                        ? ShortcutDescriber.Format(chord, key)
+                        : string.Empty;
+                    break;
+                }
+            }
+        }
+    }
+
+    private void SyncHints()
+    {
+        void Tip(FrameworkElement? element, string title, ShortcutAction action)
+        {
+            if (element is null) return;
+            var shortcut = DescribeShortcut(action);
+            element.ToolTip = shortcut.Length > 0 ? $"{title} ({shortcut})" : title;
+        }
+
+        Tip(_window.UpButton, "上一级", ShortcutAction.Up);
+        Tip(_window.RefreshButton, "刷新", ShortcutAction.Refresh);
+        Tip(_window.TabListButton, "标签页列表", ShortcutAction.SearchTabs);
+        Tip(_window.SecondPaneButton, "双栏视图", ShortcutAction.ToggleDualPane);
+        Tip(_window.SyncPaneButton, "双栏联动（同步浏览）", ShortcutAction.TogglePaneSync);
+        Tip(_window.TerminalButton, "在终端打开", ShortcutAction.OpenTerminal);
+        Tip(_window.ToolbarMenuButton, "更多操作", ShortcutAction.OpenMenu);
+        Tip(_window.CopyPathButton, "复制当前路径", ShortcutAction.CopyPath);
+        _window.NewFolderButton.ToolTip = "新建文件夹 (Ctrl+Shift+N)";
+        _window.CutButton.ToolTip = "剪切 (Ctrl+X)";
+        _window.CopyButton.ToolTip = "复制 (Ctrl+C)";
+        _window.PasteButton.ToolTip = "粘贴 (Ctrl+V)";
+        _window.RenameButton.ToolTip = "重命名 (F2)";
+        _window.DeleteButton.ToolTip = "删除到回收站 (Delete)";
+        _window.PropertiesButton.ToolTip = "属性 (Alt+Enter)";
+    }
 
     // ---------- 命令面板 ----------
 
@@ -253,13 +596,21 @@ internal sealed class ShortcutRouter
     /// 第二个。执行动作由 ActivateCommandPaletteItem 分发，面板本身
     /// 不直接操作标签或 shell 视图。
     /// </summary>
-    private void ShowCommandPalette(string? initialQuery = null)
+    private void ShowCommandPalette(
+        string? initialQuery = null, ShortcutAction scope = ShortcutAction.CommandPalette)
     {
         if (!_window.Dispatcher.CheckAccess())
         {
-            _ = _window.Dispatcher.BeginInvoke(() => ShowCommandPalette(initialQuery));
+            _ = _window.Dispatcher.BeginInvoke(() => ShowCommandPalette(initialQuery, scope));
             return;
         }
+        if (scope == ShortcutAction.SearchBookmarks && _window.BookmarkController.Items.Count == 0)
+        {
+            _window.ShowStatusHint("还没有书签");
+            return;
+        }
+        // 换一种范围打开时，先收起旧面板。
+        if (_commandPalette is { } other && _paletteScope != scope) other.Close();
         // 判定本身在 CommandPaletteLogic.DecideOpen 里，有单测钉住；这里只负责
         // 执行：只有 Create 才继续往下新建，其余一律复用已有面板。
         var action = CommandPaletteLogic.DecideOpen(
@@ -271,17 +622,43 @@ internal sealed class ShortcutRouter
             return;
         }
 
-        var palette = new CommandPaletteWindow(
-            BuildCommandPaletteItems(), ActivateCommandPaletteItem, initialQuery)
+        var palette = scope switch
         {
-            Owner = _window,
+            ShortcutAction.SearchTabs => BuildTabSearch(),
+            ShortcutAction.SearchBookmarks => new CommandPaletteWindow(
+                _window.BookmarkController.Items
+                    .Select(b => new CommandPaletteItem(CommandPaletteKind.Bookmark, b.Name,
+                        AddressOmniboxController.ShellDisplayName(b.Path, b.Name), b.Path))
+                    .ToList(),
+                ActivateCommandPaletteItem, scopeTitle: "搜索书签"),
+            _ => new CommandPaletteWindow(BuildCommandPaletteItems(), ActivateCommandPaletteItem, initialQuery),
         };
+        palette.Owner = _window;
+        palette.IsToggleKey = (modifiers, key) =>
+            ShortcutDescriber.Resolve(_shortcuts, modifiers, key) == scope;
         _commandPalette = palette;
+        _paletteScope = scope;
         palette.Closed += (_, _) =>
         {
             if (ReferenceEquals(_commandPalette, palette)) _commandPalette = null;
+            if (!_window.IsClosing) _window.FileCommandCoordinator.FocusFocusedShellView();
         };
         palette.Show();
+    }
+
+    // 按标签本身切换，两个路径相同的标签也能区分。
+    private CommandPaletteWindow BuildTabSearch()
+    {
+        var tabs = _tabs.ToList();
+        var items = tabs.Select((tab, i) => new CommandPaletteItem(
+            CommandPaletteKind.Tab, tab.Title,
+            AddressOmniboxController.ShellDisplayName(tab.CurrentPath, tab.Title),
+            i.ToString(CultureInfo.InvariantCulture))).ToList();
+        return new CommandPaletteWindow(items, item =>
+        {
+            var tab = tabs[int.Parse(item.Target, CultureInfo.InvariantCulture)];
+            if (_tabs.Contains(tab)) _window.TabStripController.ActivateTabFromKeyboard(tab);
+        }, scopeTitle: "搜索标签页", initialIndex: _active is null ? 0 : tabs.IndexOf(_active));
     }
 
     /// <summary>
@@ -291,28 +668,24 @@ internal sealed class ShortcutRouter
     /// </summary>
     internal List<CommandPaletteItem> BuildCommandPaletteItems()
     {
-        var items = new List<CommandPaletteItem>(16);
+        var items = new List<CommandPaletteItem>(48);
 
-        void AddCommand(string title, ShortcutAction action, string command)
-        {
-            var shortcut = _shortcuts.TryGetValue(action, out var binding)
-                ? ShortcutDescriber.Format(binding)
-                : string.Empty;
-            items.Add(new CommandPaletteItem(
-                CommandPaletteKind.WindowCommand, title, shortcut, command));
-        }
+        void AddCommand(ShortcutAction action, string? title = null)
+            => items.Add(new CommandPaletteItem(
+                CommandPaletteKind.WindowCommand, title ?? ShortcutDescriber.DisplayName(action),
+                DescribeShortcut(action), action.ToString()));
 
-        AddCommand("新建标签页", ShortcutAction.NewTab, "new-tab");
-        AddCommand("关闭当前标签页", ShortcutAction.CloseTab, "close-tab");
-        AddCommand("刷新当前文件夹", ShortcutAction.Refresh, "refresh");
+        AddCommand(ShortcutAction.NewTab);
+        AddCommand(ShortcutAction.CloseTab);
+        AddCommand(ShortcutAction.Refresh);
         if (AppSettings.Current.IsExtensionEnabled("quick-look"))
         {
-            AddCommand("快速预览选中项", ShortcutAction.QuickLook, "quick-look");
+            AddCommand(ShortcutAction.QuickLook);
         }
-        AddCommand("编辑地址栏", ShortcutAction.AddressBar, "address-bar");
-        AddCommand("打开历史记录", ShortcutAction.History, "history");
-        AddCommand("保存当前标签组为工作区", ShortcutAction.SaveWorkspace, "save-workspace");
-        AddCommand("打开 / 切换工作区", ShortcutAction.OpenWorkspace, "open-workspace");
+        AddCommand(ShortcutAction.AddressBar);
+        AddCommand(ShortcutAction.History, "打开历史记录");
+        AddCommand(ShortcutAction.SaveWorkspace);
+        AddCommand(ShortcutAction.OpenWorkspace);
 
         // 命令面板只列已启用的扩展；关闭后立即从检索结果消失。
         foreach (var feature in ExtensionSettingsLogic.VisibleFeatures(
@@ -324,6 +697,9 @@ internal sealed class ShortcutRouter
         items.Add(new CommandPaletteItem(
             CommandPaletteKind.WindowCommand, "管理扩展…", "打开扩展开关中心",
             "manage-extensions"));
+        items.Add(new CommandPaletteItem(
+            CommandPaletteKind.WindowCommand, "自由布局", "拖动调整各栏顺序和扩展图标位置",
+            "edit-layout"));
 
         foreach (var workspace in AppStorage.LoadWorkspaces()
                      .OrderByDescending(w => w.LastUsedAt))
@@ -332,6 +708,22 @@ internal sealed class ShortcutRouter
             items.Add(new CommandPaletteItem(
                 CommandPaletteKind.Workspace, workspace.Name,
                 $"工作区 · {workspace.Tabs.Count} 个标签", workspace.Name));
+        }
+
+        // 其余动作排在扩展和工作区之后，收藏夹子菜单截断时不会把它们挤掉。
+        var dualPane = _window.DualPaneController.IsSecondPaneVisible;
+        foreach (var action in ShortcutDescriber.DisplayOrder)
+        {
+            if (action is ShortcutAction.NewTab or ShortcutAction.CloseTab or ShortcutAction.Refresh
+                or ShortcutAction.QuickLook or ShortcutAction.AddressBar or ShortcutAction.History
+                or ShortcutAction.SaveWorkspace or ShortcutAction.OpenWorkspace
+                or ShortcutAction.CommandPalette or ShortcutAction.CycleFocus or ShortcutAction.OpenMenu)
+            {
+                continue;
+            }
+            if (!dualPane && action is ShortcutAction.TogglePaneSync
+                or ShortcutAction.CopyToOtherPane or ShortcutAction.MoveToOtherPane) continue;
+            AddCommand(action, action == ShortcutAction.Search ? "搜索文件" : null);
         }
 
         foreach (var tab in _tabs)
@@ -389,6 +781,9 @@ internal sealed class ShortcutRouter
             case CommandPaletteKind.Tab:
                 ActivateTabByPath(item.Target);
                 break;
+            case CommandPaletteKind.Bookmark:
+                _window.AddressOmniboxController.NavigateActive(item.Target);
+                break;
             case CommandPaletteKind.Recent:
                 if (FocusedTab is { } tab) tab.NavigateTo(item.Target);
                 else _window.TabStripController.AddTab(item.Target);
@@ -402,36 +797,23 @@ internal sealed class ShortcutRouter
     /// </summary>
     private void RunCommandPaletteCommand(string command)
     {
-        switch (command)
+        if (command == "manage-extensions")
         {
-            case "new-tab":
-                _window.TabStripController.AddTab(AppSettings.Current.NewTabPath);
-                break;
-            case "close-tab":
-                if (_active is { } active) _window.TabStripController.CloseTab(active);
-                break;
-            case "manage-extensions":
-                _window.ExtensionToolbarCoordinator.RefreshExtensionSwitchRows();
-                _window.ExtensionSwitchPopup.IsOpen = true;
-                break;
-            case "refresh":
-                _window.FileCommandCoordinator.RefreshFocused();
-                break;
-            case "quick-look":
-                _window.FileCommandCoordinator.ShowQuickLookForFocusedSelection();
-                break;
-            case "address-bar":
-                _window.AddressOmniboxController.ShowBreadcrumb(shouldEdit: true);
-                break;
-            case "history":
-                _window.NavigationHistory.ShowHistoryPage();
-                break;
-            case "save-workspace":
-                _window.SessionCoordinator.SaveWorkspace_Click(_window, new RoutedEventArgs());
-                break;
-            case "open-workspace":
-                _window.SessionCoordinator.OpenWorkspace_Click(_window, new RoutedEventArgs());
-                break;
+            _window.ExtensionToolbarCoordinator.RefreshExtensionSwitchRows();
+            _window.ExtensionSwitchPopup.IsOpen = true;
+        }
+        else if (command == "edit-layout")
+        {
+            _window.Dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background, _window.ChromeLayout.EnterEditMode);
+        }
+        else if (command == nameof(ShortcutAction.History))
+        {
+            _window.NavigationHistory.ShowHistoryPage();
+        }
+        else if (Enum.TryParse<ShortcutAction>(command, out var action))
+        {
+            Execute(action);
         }
     }
 

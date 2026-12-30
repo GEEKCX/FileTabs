@@ -122,11 +122,11 @@ internal sealed class OmniboxSearchCoordinator
     {
         _window.SearchBox.IsEnabled = true;
         _window.SearchBox.ToolTip = _everythingAvailable
-            ? "Everything search"
+            ? "Everything 搜索"
             : "未检测到 Everything，将搜索当前文件夹及子目录（本地扫描）";
-        _window.SearchBox.PlaceholderText = _everythingAvailable
-            ? "在此电脑中搜索"
-            : "在当前文件夹中搜索";
+        _window.SearchPlaceholder.Text = _everythingAvailable
+            ? "搜索此电脑"
+            : "搜索当前文件夹";
         UpdateScopeText();
     }
 
@@ -138,6 +138,7 @@ internal sealed class OmniboxSearchCoordinator
         _window.SearchBox.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         _window.SearchPanel.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         _window.SearchToggleButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
+        _window.ApplySearchBoxWidth();
         // 窗口变窄时收缩/折叠已打开的搜索结果列，避免把双栏窗格挤出可视区。
         UpdateSearchColumnWidth();
     }
@@ -164,6 +165,12 @@ internal sealed class OmniboxSearchCoordinator
 
     internal void SearchToggleButton_Click(object sender, RoutedEventArgs e)
         => FocusSearchBox();
+
+    internal void ClearSearchBox()
+    {
+        _window.SearchBox.Clear();
+        _window.SearchBox.Focus();
+    }
 
     /// <summary>
     /// Omnibox 意图路由的落点：把关键词交给搜索面板。Everything 在线走全盘，
@@ -915,11 +922,12 @@ internal sealed class OmniboxSearchCoordinator
                 e.Handled = true;
                 break;
             case Key.Enter:
-                OpenSelectedSearchResult();
+                OpenSearchResultFromKeyboard(sender, e);
                 e.Handled = true;
                 break;
             case Key.Escape:
                 CloseSearchPanel();
+                _window.FileCommandCoordinator.FocusFocusedShellView();
                 e.Handled = true;
                 break;
         }
@@ -935,14 +943,34 @@ internal sealed class OmniboxSearchCoordinator
                 e.Handled = true;
                 break;
             case Key.Enter:
-                OpenSelectedSearchResult();
+                OpenSearchResultFromKeyboard(sender, e);
                 e.Handled = true;
                 break;
             case Key.Escape:
                 CloseSearchPanel();
+                _window.FileCommandCoordinator.FocusFocusedShellView();
                 e.Handled = true;
                 break;
         }
+    }
+
+    // Ctrl+Enter 与 Everything 一致：打开所在文件夹。
+    private void OpenSearchResultFromKeyboard(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers == ModifierKeys.Control && _window.SearchPanelCreated)
+            SearchResultOpenContaining_Click(sender, e);
+        else
+            OpenSelectedSearchResult();
+    }
+
+    /// <summary>把焦点移进已打开的搜索结果列表；没有结果时返回 false。</summary>
+    internal bool TryFocusResults()
+    {
+        if (_window.SearchResultsPanel.Visibility != Visibility.Visible
+            || !_window.SearchPanelCreated || _window.SearchResults.Items.Count == 0) return false;
+        _window.SearchResults.Focus();
+        _window.SearchResults.SelectedIndex = Math.Max(0, _window.SearchResults.SelectedIndex);
+        return true;
     }
 
     internal void SearchResults_PreviewMouseDown(object sender, MouseButtonEventArgs e)

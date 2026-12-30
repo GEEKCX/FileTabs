@@ -117,7 +117,7 @@
                     <TreeView.ItemTemplate>
                         <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                             <StackPanel Orientation="Horizontal" Margin="0,2">
-                                <local:LucideIcon Kind="Folder" Width="11" Height="11" Foreground="#D6A536" Margin="0,0,6,0"/>
+                                <local:LucideIcon Kind="FolderFilled" Width="16" Height="16" Margin="0,0,6,0"/>
                                 <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
                                 <TextBlock Text="{Binding Status}" Margin="8,0,0,0"
                                            VerticalAlignment="Center"

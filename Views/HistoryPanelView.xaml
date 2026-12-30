@@ -11,7 +11,7 @@
                 <ui:Button DockPanel.Dock="Right" Width="28" Height="28" Padding="0"
                            Appearance="Transparent" Click="HistoryPageClose_Click"
                            ToolTip="关闭历史记录">
-                    <local:LucideIcon Kind="X" Width="10" Height="10"/>
+                    <local:LucideIcon Kind="X" Width="16" Height="16"/>
                 </ui:Button>
                 <ui:TextBox x:Name="HistorySearchBox" DockPanel.Dock="Right"
                             Width="240" Height="28" Margin="8,0,0,0"

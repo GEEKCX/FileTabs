@@ -15,27 +15,53 @@ public partial class CommandPaletteWindow : Window
 {
     private readonly IReadOnlyList<CommandPaletteItem> _items;
     private readonly Action<CommandPaletteItem> _activate;
+    private readonly bool _keepOrder;
+    private readonly int _initialIndex;
+
+    /// <summary>再按一次打开面板的快捷键时关闭面板。</summary>
+    internal Func<ModifierKeys, Key, bool>? IsToggleKey { get; set; }
 
     public CommandPaletteWindow(
         IReadOnlyList<CommandPaletteItem> items, Action<CommandPaletteItem> activate,
-        string? initialQuery = null)
+        string? initialQuery = null, string? scopeTitle = null, int initialIndex = 0)
     {
         _items = items;
         _activate = activate;
+        _keepOrder = scopeTitle is not null;
+        _initialIndex = initialIndex;
         InitializeComponent();
+        if (scopeTitle is not null)
+        {
+            Title = scopeTitle;
+            System.Windows.Automation.AutomationProperties.SetName(QueryBox, scopeTitle);
+        }
+        PreviewKeyDown += (_, e) =>
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (e.IsRepeat || IsToggleKey?.Invoke(e.KeyboardDevice.Modifiers, key) != true) return;
+            e.Handled = true;
+            Close();
+        };
         if (!string.IsNullOrEmpty(initialQuery)) QueryBox.Text = initialQuery;
         RefreshResults();
-        Loaded += (_, _) => QueryBox.Focus();
+        Loaded += (_, _) =>
+        {
+            QueryBox.Focus();
+            if (ResultList.SelectedItem is { } selected) ResultList.ScrollIntoView(selected);
+        };
     }
 
     private void RefreshResults()
     {
-        var filtered = CommandPaletteLogic.Filter(_items, QueryBox.Text);
+        var filtered = CommandPaletteLogic.Filter(_items, QueryBox.Text, _keepOrder);
         ResultList.ItemsSource = filtered;
-        ResultList.SelectedIndex = filtered.Count > 0 ? 0 : -1;
-        HintText.Text = filtered.Count == 0
+        ResultList.SelectedIndex = filtered.Count == 0 ? -1
+            : string.IsNullOrEmpty(QueryBox.Text) ? Math.Clamp(_initialIndex, 0, filtered.Count - 1)
+            : 0;
+        var prefix = _keepOrder ? Title + " · " : string.Empty;
+        HintText.Text = prefix + (filtered.Count == 0
             ? "没有匹配项。Esc 关闭。"
-            : $"共 {filtered.Count} 项 · Enter 执行 · ↑↓ 选择 · Esc 关闭";
+            : $"共 {filtered.Count} 项 · Enter 执行 · ↑↓ 选择 · Esc 关闭");
     }
 
     private void QueryBox_TextChanged(
@@ -60,6 +86,14 @@ public partial class CommandPaletteWindow : Window
                 break;
             case Key.Up:
                 MoveSelection(-1);
+                e.Handled = true;
+                break;
+            case Key.PageDown:
+                MoveSelection(6);
+                e.Handled = true;
+                break;
+            case Key.PageUp:
+                MoveSelection(-6);
                 e.Handled = true;
                 break;
         }

@@ -53,6 +53,7 @@ internal sealed class TabStripController
         {
             UpdateTabCount();
             UpdateTabWidth();
+            UpdateTabSeparators();
         };
         _tabLoadingWatchdog.Tick += (_, _) => HandleTabLoadingTimeout();
         _tabHibernationTimer.Tick += (_, _) => HibernateIdleTabs();
@@ -101,6 +102,14 @@ internal sealed class TabStripController
 
     private void UpdateTabCount() => _window.TabCountText.Text = _tabs.Count.ToString();
 
+    private void UpdateTabSeparators()
+    {
+        for (var i = 0; i < _tabs.Count; i++)
+        {
+            _tabs[i].ShowSeparator = i > 0 && !_tabs[i].IsActive && !_tabs[i - 1].IsActive;
+        }
+    }
+
     internal void TabListButton_Click(object sender, RoutedEventArgs e)
     {
         _window.TabListMenu.PlacementTarget = _window.TabListButton;
@@ -126,7 +135,7 @@ internal sealed class TabStripController
     // Sizes of the pieces WPF-UI puts to the right of the TitleBar Header.
     // Keep these in sync with MainWindow.xaml.
     private const double CaptionButtonWidth = 44;   // minimise / maximise / close
-    private const double TabListButtonWidth = 30;
+    private const double TabListButtonWidth = 44;
     private const double TabListButtonMargin = 6;
     private const double TitleBarTrailingChromeWidth =
         TabListButtonWidth + TabListButtonMargin + 3 * CaptionButtonWidth;
@@ -134,7 +143,7 @@ internal sealed class TabStripController
     internal const double TabScoopWidth = 8;
     private const double TabStripLeftInset = 8;
     private const double MenuButtonSlotWidth = 34;   // menu button 30 + right margin 4
-    private const double NewTabButtonSlotWidth = 30; // new-tab button 28 + left margin 2
+    private const double NewTabButtonSlotWidth = 30; // new-tab button 30
     // Keep a bare patch of title bar next to the new-tab button so the window
     // can still be dragged when the tab strip is full.
     private const double TitleBarDragZoneWidth = 96;
@@ -181,6 +190,7 @@ internal sealed class TabStripController
         // TabWidth 是标签项目的宽度，比标签体左右各宽 8px 给反向外圆弧留位；
         // 标签体本身靠项目上的 Margin="8,0" 内缩，所以两块标签体依然紧挨着。
         _window.TabWidth = bodyWidth + 2 * TabScoopWidth;
+        _window.IsTabCompact = bodyWidth < 112;
 
         var contentWidth = TabStripLeftInset + (_tabs.Count * bodyWidth) + TabScoopWidth;
         _window.TabStrip.Width = Math.Min(contentWidth, stripSpace);
@@ -191,7 +201,7 @@ internal sealed class TabStripController
     internal BrowserTab CreateTab(string path, string? title = null)
     {
         var tab = new BrowserTab(path, title);
-        tab.SetShortcutResolver(_window.ShortcutRouter.IsShellWindowShortcut);
+        tab.ShellShortcutHandler = _window.ShortcutRouter.HandleShellKey;
         tab.NavigationCompleted += (_, _) =>
         {
             if (ReferenceEquals(_active, tab))
@@ -238,11 +248,6 @@ internal sealed class TabStripController
             if (!ReferenceEquals(_active, tab)) return;
             _window.FileCommandCoordinator.SyncSelectionButtonsAndStatusBar();
         };
-        // Alt/Ctrl + 方向键在原生 shell 视图里按可配置映射分发。
-        tab.ShortcutRequested += _window.ShortcutRouter.HandleShellDirectionShortcut;
-        // Ctrl shortcuts have the same problem, one step worse: the shell also
-        // binds most of the same chords, so BrowserTab reports and swallows.
-        tab.ShellShortcutRequested += _window.ShortcutRouter.HandleShellShortcut;
         _window.FileCommandCoordinator.AttachQuickLookKeys(tab);
         // 主窗格的 shell 视图拿到键盘焦点（WM_SETFOCUS）时清掉副窗格焦点
         // 标记；双栏下焦点来回移动靠这条路径保持 FocusedTab 正确。
@@ -292,8 +297,7 @@ internal sealed class TabStripController
             {
                 _tabLoadingWatchdog.Stop();
                 _loadingTab = tab;
-                _window.TabLoadingTitle.Text = "无法打开此标签";
-                _window.TabLoadingHint.Text = ex.Message;
+                _window.ShowTabError("无法打开此标签", ex.Message);
             }
         }
     }
@@ -350,8 +354,7 @@ internal sealed class TabStripController
         {
             _loadingTab = tab;
             _loadingFallbackApplied = false;
-            _window.TabLoadingTitle.Text = tab.Title;
-            _window.TabLoadingHint.Text = "正在加载文件视图…";
+            _window.ShowTabLoading($"正在加载 {tab.Title}…");
         }
         _window.TabLoadingOverlay.Visibility = Visibility.Visible;
         StartupTiming.Mark($"overlay-show {tab.Title}");
@@ -407,14 +410,13 @@ internal sealed class TabStripController
         {
             // Even This PC did not finish; keep the overlay so the empty HWND
             // area is never mistaken for an empty folder.
-            _window.TabLoadingTitle.Text = "无法打开此位置";
-            _window.TabLoadingHint.Text = "保存的路径暂时不可用，可尝试切换标签或在地址栏输入其他位置。";
+            _window.ShowTabError("无法打开此位置", "保存的路径暂时不可用，可尝试切换标签或在地址栏输入其他位置。");
             return;
         }
 
         _loadingFallbackApplied = true;
         StartupTiming.Mark($"overlay-fallback {tab.Title}");
-        _window.TabLoadingHint.Text = "保存的路径暂时不可用，正在打开此电脑…";
+        _window.ShowTabLoading("保存的路径暂时不可用，正在打开此电脑…");
         try
         {
             EnsureTabMaterialized(tab);
@@ -536,6 +538,7 @@ internal sealed class TabStripController
             }
         }
         _active = tab;
+        UpdateTabSeparators();
         tab.LastActivatedUtc = DateTime.UtcNow;
         // 双栏开关只搬当时激活那个标签的宿主；切到另一个标签时它的宿主
         // 可能还留在另一个（此刻折叠的）容器里，直接显示会得到一块空白。
@@ -593,6 +596,39 @@ internal sealed class TabStripController
         if (!tab.HasViewContentReady) return;
         if (tab.Host is { } host) host.Visibility = Visibility.Visible;
         HideTabLoadingOverlay(tab);
+        if (ReferenceEquals(_focusWhenRevealed, tab))
+        {
+            _focusWhenRevealed = null;
+            _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                // 加载期间用户去了地址栏或搜索框，就不抢焦点。
+                if (ReferenceEquals(_active, tab) && !_isClosing
+                    && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+                {
+                    tab.FocusShellView();
+                }
+            }));
+        }
+    }
+
+    private BrowserTab? _focusWhenRevealed;
+
+    /// <summary>
+    /// 键盘切换或新建标签后，把焦点交给新标签的文件列表。原标签的宿主被隐藏
+    /// 后焦点会落空，方向键和 Ctrl+C/V 都要再点一下才恢复。
+    /// </summary>
+    internal void FocusActiveWhenReady()
+    {
+        _focusWhenRevealed = null;
+        if (_active is not { } tab) return;
+        if (tab.HasCompletedNavigation && tab.HasViewContentReady) tab.FocusShellView();
+        else _focusWhenRevealed = tab;
+    }
+
+    internal void ActivateTabFromKeyboard(BrowserTab tab)
+    {
+        if (!ReferenceEquals(_active, tab)) ActivateTab(tab);
+        FocusActiveWhenReady();
     }
 
     /// <summary>
@@ -618,7 +654,7 @@ internal sealed class TabStripController
     }
 
     /// <summary>
-    /// Alt+Left / Alt+Right step through the open tabs and wrap around.
+    /// Ctrl+Tab / Ctrl+Shift+Tab step through the open tabs and wrap around.
     /// </summary>
     internal void CycleTabBy(int direction)
     {
@@ -627,7 +663,41 @@ internal sealed class TabStripController
         if (index < 0) return;
         var next = (index + direction + _tabs.Count) % _tabs.Count;
         if (next == index) return;
-        ActivateTab(_tabs[next]);
+        ActivateTabFromKeyboard(_tabs[next]);
+    }
+
+    /// <summary>Ctrl+1…9 直达标签。</summary>
+    internal void ActivateTabByNumber(int number)
+    {
+        var index = ShortcutDescriber.TabIndexForNumber(number, _tabs.Count);
+        if (index >= 0) ActivateTabFromKeyboard(_tabs[index]);
+    }
+
+    internal void MoveActiveTabBy(int direction)
+    {
+        if (_active is not { IsPinned: false } tab) return;
+        var from = _tabs.IndexOf(tab);
+        var target = ShortcutDescriber.MoveTarget(from, direction, _tabs.Count, _tabs.Count(t => t.IsPinned));
+        if (from < 0 || target == from) return;
+        _tabs.Move(from, target);
+        _window.SessionCoordinator.MarkSessionDirty();
+        _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => BringTabIntoView(tab)));
+    }
+
+    /// <summary>在当前标签右侧依次打开新标签，并切到第一个。</summary>
+    internal void OpenTabsBesideActive(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return;
+        var insertAt = _active is null ? _tabs.Count : _tabs.IndexOf(_active) + 1;
+        insertAt = Math.Max(insertAt, _tabs.Count(t => t.IsPinned));
+        BrowserTab? first = null;
+        foreach (var path in paths)
+        {
+            var tab = CreateTab(path);
+            _tabs.Move(_tabs.Count - 1, insertAt++);
+            first ??= tab;
+        }
+        ActivateTabFromKeyboard(first!);
     }
 
     internal void CloseTab(BrowserTab tab)
@@ -655,7 +725,7 @@ internal sealed class TabStripController
             ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
             // 被关标签的宿主已销毁，键盘焦点要还给新激活标签的 shell 视图，
             // 否则关闭后方向键/快捷键全部失效，直到用户再点一下。
-            _window.FileCommandCoordinator.FocusActiveShellView();
+            FocusActiveWhenReady();
         }
         if (!string.IsNullOrEmpty(closedPath)) _window.SessionCoordinator.RememberClosedPath(closedPath);
         _window.SessionCoordinator.SaveCurrentSession();
@@ -889,6 +959,7 @@ internal sealed class TabStripController
     {
         if (sender is not FrameworkElement { ContextMenu: { } menu } element) return;
         menu.PlacementTarget = element;
+        _window.ShortcutRouter.SyncMenuHints(menu.Items);
         menu.IsOpen = true;
         e.Handled = true;
     }
@@ -903,6 +974,17 @@ internal sealed class TabStripController
     internal void TabPin_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        MoveToPinnedSlot(tab);
+    }
+
+    internal void TogglePin(BrowserTab tab)
+    {
+        tab.IsPinned = !tab.IsPinned;
+        MoveToPinnedSlot(tab);
+    }
+
+    private void MoveToPinnedSlot(BrowserTab tab)
+    {
         var from = _tabs.IndexOf(tab);
         if (from < 0) return;
 
@@ -915,6 +997,11 @@ internal sealed class TabStripController
     internal void TabCloseOthers_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        CloseOtherTabs(tab);
+    }
+
+    internal void CloseOtherTabs(BrowserTab tab)
+    {
         foreach (var other in _tabs.Where(t => !ReferenceEquals(t, tab)).ToList())
         {
             CloseTab(other);
@@ -924,6 +1011,11 @@ internal sealed class TabStripController
     internal void TabCloseRight_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: BrowserTab tab }) return;
+        CloseTabsToRight(tab);
+    }
+
+    internal void CloseTabsToRight(BrowserTab tab)
+    {
         var index = _tabs.IndexOf(tab);
         for (var i = _tabs.Count - 1; i > index; i--)
         {

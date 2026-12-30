@@ -72,7 +72,7 @@ public partial class MainWindow
 
         // 收藏夹卡片原本留 10px Margin 给阴影；不透明弹窗下这圈留白会变成
         // 实色边框，所以连圆角与留白一起收掉。
-        var corner = disableLayeredPopups ? new CornerRadius(0) : new CornerRadius(10);
+        var corner = disableLayeredPopups ? new CornerRadius(0) : new CornerRadius(8);
         var margin = disableLayeredPopups ? new Thickness(0) : new Thickness(10);
         FavoritesMenuCard.CornerRadius = corner;
         FavoritesMenuCard.Margin = margin;

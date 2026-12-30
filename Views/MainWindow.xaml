@@ -6,33 +6,34 @@
         Title="FileTabs" Height="640" Width="1000" MinHeight="320" MinWidth="520"
         ExtendsContentIntoTitleBar="True"
         WindowBackdropType="None"
-        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-        FontFamily="{x:Static SystemFonts.MessageFontFamily}"
-        FontSize="{x:Static SystemFonts.MessageFontSize}"
+        Background="{DynamicResource FileTabs.SurfaceBrush}"
+        Foreground="{DynamicResource FileTabs.ChromeTextBrush}"
+        FontFamily="{StaticResource FileTabs.FontFamily}"
+        FontSize="{StaticResource FileTabs.FontSizeBody}"
     UseLayoutRounding="True"
     TextOptions.TextFormattingMode="Display"
     TextOptions.TextRenderingMode="ClearType">
     <Window.Resources>
-        <!-- Tab close glyph: invisible until hovered, red on hover like the
-             native caption close button. -->
-        <Style x:Key="TabCloseButton" TargetType="Button" BasedOn="{StaticResource Fluent.IconButton}">
+        <!-- 标签关闭按钮：悬停时用中性底色。 -->
+        <Style x:Key="TabCloseButton" TargetType="Button">
             <Setter Property="Width" Value="20"/>
             <Setter Property="Height" Value="20"/>
-            <Setter Property="Padding" Value="0"/>
-            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Focusable" Value="False"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bg" Background="Transparent" CornerRadius="4">
+                        <Border x:Name="bg" Background="Transparent"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource PaletteRedBrush}"/>
-                                <Setter Property="Foreground" Value="White"/>
+                                        Value="{DynamicResource FileTabs.ChromePressedBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -43,34 +44,30 @@
         <!-- 搜索结果上方的类型筛选：只有当前选中的一类是高亮状态，
              点击已选中的类不会把筛选清空。 -->
         <Style x:Key="SearchFilterChip" TargetType="ToggleButton">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
             <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Padding" Value="4,2"/>
+            <Setter Property="Padding" Value="5,2"/>
             <Setter Property="Margin" Value="0,0,2,2"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="bg" CornerRadius="4"
+                        <Border x:Name="bg" CornerRadius="{StaticResource FileTabs.RadiusSmall}"
                                 Padding="{TemplateBinding Padding}"
-                                Background="Transparent"
-                                BorderBrush="Transparent"
-                                BorderThickness="1">
+                                Background="Transparent">
                             <ContentPresenter HorizontalAlignment="Center"
                                               VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource ControlFillColorSecondaryBrush}"/>
+                                        Value="{DynamicResource FileTabs.SurfaceHoverBrush}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
-                                <Setter TargetName="bg" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentSoftBrush}"/>
                                 <Setter Property="Foreground"
-                                        Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -83,13 +80,13 @@
                BasedOn="{StaticResource Fluent.IconButton}">
             <Setter Property="Height" Value="24"/>
             <Setter Property="Padding" Value="0"/>
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
         </Style>
 
         <!-- 双栏分割线：常态只在 5px 列中画一条居中细线；hover / 拖拽时整条
-             淡强调色铺底、细线加粗成强调色并露出抓手。模板根带透明背景，
+             浅强调色铺底、细线加粗成强调色并露出抓手。模板根带透明背景，
              命中区仍是完整 5px 列（空白处不响应鼠标就拖不动了）。 -->
         <Style x:Key="SplitPaneSplitterStyle" TargetType="GridSplitter">
             <Setter Property="Background" Value="Transparent"/>
@@ -98,33 +95,33 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="GridSplitter">
-                        <Grid Background="Transparent">
-                            <Border x:Name="HoverWash" Opacity="0"
-                                    Background="{DynamicResource AccentFillColorDefaultBrush}"/>
+                        <Grid x:Name="HoverWash" Background="Transparent">
                             <Rectangle x:Name="GuideLine" Width="1"
                                        HorizontalAlignment="Center"
-                                       Fill="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+                                       Fill="{DynamicResource FileTabs.DividerBrush}"/>
                             <Border x:Name="Grip" Width="3" Height="24" CornerRadius="1.5"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Opacity="0"
-                                    Background="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                    Visibility="Hidden"
+                                    Background="{DynamicResource FileTabs.AccentBrush}"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="HoverWash" Property="Opacity" Value="0.14"/>
+                                <Setter TargetName="HoverWash" Property="Background"
+                                        Value="{DynamicResource FileTabs.AccentSoftBrush}"/>
                                 <Setter TargetName="GuideLine" Property="Width" Value="2"/>
                                 <Setter TargetName="GuideLine" Property="Fill"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
-                                <Setter TargetName="Grip" Property="Opacity" Value="1"/>
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
+                                <Setter TargetName="Grip" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <!-- Tag 由代码在 DragStarted / DragCompleted 里切换：
                                  拖拽时鼠标可能已离开 5px 列，只靠 IsMouseOver 会闪回常态。 -->
                             <Trigger Property="Tag" Value="Dragging">
-                                <Setter TargetName="HoverWash" Property="Opacity" Value="0.14"/>
+                                <Setter TargetName="HoverWash" Property="Background"
+                                        Value="{DynamicResource FileTabs.AccentSoftBrush}"/>
                                 <Setter TargetName="GuideLine" Property="Width" Value="2"/>
                                 <Setter TargetName="GuideLine" Property="Fill"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
-                                <Setter TargetName="Grip" Property="Opacity" Value="1"/>
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
+                                <Setter TargetName="Grip" Property="Visibility" Value="Visible"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -132,15 +129,15 @@
             </Setter>
         </Style>
 
-        <!-- 双栏焦点窗格：活动侧顶部 2px 强调线，非活动侧降回分割线色。
+        <!-- 双栏焦点窗格：活动侧顶部 2px 强调线，非活动侧与表面同色。
              两侧粗细一致，切换焦点只换画刷，不触发任何重排。 -->
         <Style x:Key="ActivePaneFrameStyle" TargetType="Border">
             <Setter Property="BorderThickness" Value="0,2,0,0"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.AccentBrush}"/>
         </Style>
         <Style x:Key="InactivePaneFrameStyle" TargetType="Border">
             <Setter Property="BorderThickness" Value="0,2,0,0"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.SurfaceBrush}"/>
         </Style>
 
         <!-- 收藏夹菜单（文件列表空白处双击弹出）：白色圆角卡片，行内图标+文字+›。 -->
@@ -179,11 +176,9 @@
     <DockPanel>
         <!-- Rename popup: zero-size in layout, shown near the mouse -->
         <Popup x:Name="RenamePopup" Placement="Mouse" StaysOpen="False" AllowsTransparency="True">
-            <Border Background="{DynamicResource ContextMenuBackground}"
-                    BorderBrush="{DynamicResource ContextMenuBorderBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="6">
+            <Border Style="{StaticResource FileTabs.PopupCard}" Padding="8">
                 <StackPanel Orientation="Horizontal">
-                    <TextBox x:Name="RenameBox" Width="180" FontSize="12" KeyDown="RenameBox_KeyDown"/>
+                    <TextBox x:Name="RenameBox" Width="200" Height="30" FontSize="13" KeyDown="RenameBox_KeyDown"/>
                     <Button Content="确定" Width="48" Margin="6,0,0,0" Click="RenameOk_Click"/>
                     <Button Content="取消" Width="48" Margin="4,0,0,0" Click="RenameCancel_Click"/>
                 </StackPanel>
@@ -231,16 +226,16 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="18"/>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="12"/>
+                                                <ColumnDefinition Width="14"/>
                                             </Grid.ColumnDefinitions>
                                             <local:LucideIcon Grid.Column="0" Kind="{Binding Icon}"
-                                                              Width="14" Height="14" VerticalAlignment="Center"
+                                                              Width="16" Height="16" VerticalAlignment="Center"
                                                               Foreground="{DynamicResource FileTabs.FavoritesMenuIconBrush}"/>
                                             <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="8,0,0,0"
                                                        VerticalAlignment="Center"
                                                        Foreground="{DynamicResource FileTabs.FavoritesMenuTextBrush}"/>
                                             <local:LucideIcon Grid.Column="2" Kind="ChevronRight"
-                                                              Width="12" Height="12" VerticalAlignment="Center"
+                                                              Width="14" Height="14" VerticalAlignment="Center"
                                                               Foreground="{DynamicResource FileTabs.FavoritesMenuMutedBrush}"
                                                               Visibility="{Binding HasSubmenu, Converter={StaticResource BoolToVisibility}}"/>
                                         </Grid>
@@ -311,11 +306,10 @@
                Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
                PopupAnimation="Fade"
                IsOpen="{Binding IsChecked, ElementName=MenuButton, Mode=TwoWay}">
-            <Border Background="{DynamicResource ContextMenuBackground}"
-                    BorderBrush="{DynamicResource ContextMenuBorderBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="4" MinWidth="160">
+            <Border Style="{StaticResource FileTabs.PopupCard}" Padding="4" MinWidth="160">
                 <StackPanel>
                     <MenuItem Header="设置" Click="Settings_Click" Padding="10,4" MinWidth="150"/>
+                    <MenuItem Header="自由布局" Click="EditLayout_Click" Padding="10,4" MinWidth="150"/>
                     <Separator/>
                     <MenuItem Header="保存工作区" InputGestureText="Ctrl+S" Click="SaveWorkspace_Click" Padding="10,4" MinWidth="150"/>
                     <MenuItem Header="打开工作区" InputGestureText="Ctrl+O" Click="OpenWorkspace_Click" Padding="10,4" MinWidth="150"/>
@@ -323,12 +317,12 @@
             </Border>
         </Popup>
 
-        <!-- 标题区沿用 360 文件夹的浅蓝灰底、紧凑白标签和右侧标签列表按钮。
+        <!-- 标题区是外框色，激活标签与下方工具区同色，连成一块。
              ui:TitleBar 继续负责标题栏拖动、双击最大化和系统窗口按钮。 -->
-        <ui:TitleBar x:Name="MainTitleBar" DockPanel.Dock="Top" Height="36" ShowHelp="False"
+        <ui:TitleBar x:Name="MainTitleBar" DockPanel.Dock="Top" Height="38" ShowHelp="False"
                      Background="{DynamicResource FileTabs.ChromeFillBrush}">
             <ui:TitleBar.Header>
-                <Border x:Name="TabBar" Background="Transparent" Margin="6,0,0,0"
+                <Border x:Name="TabBar" Background="Transparent" Margin="8,0,0,0"
                         MouseDown="TabStripBackground_MouseDown"
                         MouseRightButtonUp="TabStrip_RightButtonUp"
                         PreviewMouseMove="TabStrip_PreviewMouseMove"
@@ -338,25 +332,20 @@
                         DragOver="TabBar_DragOver"
                         DragLeave="TabBar_DragLeave"
                         Drop="TabBar_Drop">
-                    <Grid>
+                    <Grid Height="38">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <ToggleButton x:Name="MenuButton" Width="30" Height="30"
-                                      Margin="0,0,4,0" VerticalAlignment="Center"
+                        <ToggleButton x:Name="MenuButton" Style="{StaticResource FileTabs.ChromeToggle}"
+                                      Margin="0,6,4,2" VerticalAlignment="Bottom"
                                       Focusable="False" ToolTip="菜单"
                                       AutomationProperties.Name="菜单">
-                            <local:LucideIcon Kind="Menu" Width="11" Height="11"/>
+                            <local:LucideIcon Kind="Menu" Width="16" Height="16"/>
                         </ToggleButton>
-                        <Grid Grid.Column="1">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <!-- 标签和 + 同组摆放，+ 紧跟最后一块标签；右侧 * 列留白，
-                                 既不会把窗口按钮挤出窗口，也给标题栏拖动留出区域。 -->
-                            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <!-- 标签和 + 同组摆放，+ 紧跟最后一块标签；右侧留白，
+                             既不会把窗口按钮挤出窗口，也给标题栏拖动留出区域。 -->
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
                             <!-- 标签多到放不下时可横向滚动：无滚动条（Hidden），
                                  激活/新建标签时由代码 BringIntoView 滚进可视区。
                                  Focusable=False 避免抢走标签的键盘焦点链。 -->
@@ -391,10 +380,11 @@
                                          自己的边界内，用负边距溢出的元素会被 WPF 的 layout clip
                                          裁掉（Grid 的 layoutClip 等于它自己的尺寸）。负边距把项目
                                          左移 8px，相邻项目因此重叠 8px，标签体仍然严丝合缝。 -->
-                                    <Grid x:Name="TabRoot" Height="30"
+                                    <Grid x:Name="TabRoot" Height="32"
                                           Width="{Binding TabWidth, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                           MinWidth="80" MaxWidth="256"
                                           Margin="-8,6,-8,0" VerticalAlignment="Bottom"
+                                          TextElement.Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
                                           MouseDown="TabItem_MouseDown"
                                           MouseRightButtonUp="TabItem_RightButtonUp"
                                           ToolTip="{Binding Title}">
@@ -413,69 +403,68 @@
                                         </Grid.ContextMenu>
                                         <!-- 命中区只铺在标签体上：项目左右多出的 8px 与邻居重叠，
                                              项目自身带透明底会把这 8px 的 hover 和点击抢给邻居。 -->
-                                        <Border Background="Transparent" Margin="8,0"/>
-                                        <Border x:Name="TabBorder" Padding="0" Margin="8,0"
-                                                CornerRadius="6,6,0,0"
-                                                Background="{DynamicResource FileTabs.TabInactiveBrush}">
-                                            <!-- 关闭按钮浮在标题右端而不是占一列：标签统一宽度后，
-                                                 隐藏状态不再白占 20px，标题能多显示几个字。 -->
-                                            <Grid Margin="7,0,3,0">
+                                        <Border x:Name="TabBorder" Margin="8,0" Padding="10,0,6,0"
+                                                CornerRadius="8,8,0,0"
+                                                Background="Transparent">
+                                            <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
                                                 </Grid.ColumnDefinitions>
-                                                <!-- 普通文件夹用黄色文件夹图形；特殊 Shell 位置
-                                                     用对应图标，文字色跟随标题区主题。 -->
-                                                <Grid Width="17" Height="16" Margin="0,0,6,0"
-                                                      VerticalAlignment="Center">
-                                                    <Path x:Name="TabFolderIcon" Style="{StaticResource FileTabs.TabFolderIcon}"/>
-                                                    <local:LucideIcon Kind="Folder"
-    Width="10" Height="10"
-    x:Name="TabSymbolIcon"
-    Visibility="Collapsed"
-    Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                                                </Grid>
-                                                <TextBlock Grid.Column="1" Text="{Binding Title}" VerticalAlignment="Center"
-                                                           Margin="0,0,2,0" FontSize="12.5"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                                                <!-- 普通文件夹用双色文件夹；特殊 Shell 位置
+                                                     用对应图标，颜色跟随标题。 -->
+                                                <local:LucideIcon x:Name="TabIcon" Kind="FolderFilled"
+                                                                  Width="16" Height="16" Margin="0,0,8,0"
+                                                                  VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="TabTitle" Grid.Column="1" Text="{Binding Title}"
+                                                           VerticalAlignment="Center" Margin="0,0,2,0"
+                                                           FontSize="{StaticResource FileTabs.FontSizeBody}"
+                                                           TextTrimming="CharacterEllipsis"/>
                                                 <Button x:Name="CloseButton" Grid.Column="1"
                                                         Style="{StaticResource TabCloseButton}"
-                                                        Width="18" Height="18" Margin="0,0,-3,0"
                                                         HorizontalAlignment="Right" VerticalAlignment="Center"
                                                         Visibility="Hidden"
+                                                        AutomationProperties.Name="关闭标签页"
                                                         Click="TabClose_Click">
-                                                    <local:LucideIcon Kind="X" Width="10" Height="10"/>
+                                                    <local:LucideIcon Kind="X" Width="14" Height="14"/>
                                                 </Button>
+                                                <local:LucideIcon x:Name="PinIcon" Grid.Column="1" Kind="Pin"
+                                                                  Width="14" Height="14" Margin="0,0,3,0"
+                                                                  HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                  Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
+                                                                  Visibility="Collapsed"/>
                                             </Grid>
                                         </Border>
-                                        <!-- 原有的外圆角标签造型：底部两个反向圆弧把标签和标题区
-                                             连成一体，相邻标签共用这条曲线；激活标签不透明，
-                                             画在最后，压住邻居的弧线，形成 Chrome 式波浪底边。
+                                        <!-- 两块未激活标签之间的短分隔线。 -->
+                                        <Rectangle x:Name="TabSeparator" Width="1" Height="14"
+                                                   Margin="8,0,0,0" HorizontalAlignment="Left"
+                                                   IsHitTestVisible="False" Visibility="Collapsed"
+                                                   Fill="{DynamicResource FileTabs.StrongDividerBrush}"/>
+                                        <!-- 底部两个反向圆弧把激活标签和下方工具区连成一体。
                                              圆弧贴在项目自己的左右边缘（不再用负边距），
                                              左弧落在本项目左 8px，右弧落在本项目右 8px。 -->
                                         <Path x:Name="ScoopLeft" Width="8" Height="8"
                                               HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                                              Margin="0" IsHitTestVisible="False"
-                                              Fill="{Binding Background, ElementName=TabBorder}"
+                                              IsHitTestVisible="False" Visibility="Collapsed"
+                                              Fill="{DynamicResource FileTabs.SurfaceBrush}"
                                               Data="M 8,0 A 8,8 0 0 1 0,8 L 8,8 Z"/>
                                         <Path x:Name="ScoopRight" Width="8" Height="8"
                                               HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                              Margin="0" IsHitTestVisible="False"
-                                              Fill="{Binding Background, ElementName=TabBorder}"
+                                              IsHitTestVisible="False" Visibility="Collapsed"
+                                              Fill="{DynamicResource FileTabs.SurfaceBrush}"
                                               Data="M 0,0 A 8,8 0 0 0 8,8 L 0,8 Z"/>
                                         <!-- 跨标签拖放的悬停高亮层：由 BrowserTab.DropTargetHint
                                              驱动（null = 隐藏，见模板触发器），提示文字随修饰键
                                              在“移动/复制”间切换。盖在标签体上但不参与命中，
                                              左右 8px 收缩保证不遮住底部波浪圆弧。 -->
                                         <Border x:Name="DropTargetHint" Margin="8,0"
-                                                CornerRadius="6,6,0,0"
-                                                BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+                                                CornerRadius="8,8,0,0"
+                                                BorderBrush="{DynamicResource FileTabs.AccentBrush}"
                                                 BorderThickness="1,1,1,0"
-                                                Background="{DynamicResource FileTabs.TabActiveBrush}"
+                                                Background="{DynamicResource FileTabs.AccentSoftBrush}"
                                                 IsHitTestVisible="False">
-                                            <TextBlock x:Name="DropHintText" Text="{Binding DropTargetHint}"
-                                                       FontSize="11" Margin="6,0"
+                                            <TextBlock Text="{Binding DropTargetHint}"
+                                                       FontSize="{StaticResource FileTabs.FontSizeCaption}" Margin="6,0"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                                        TextTrimming="CharacterEllipsis"
                                                        Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
@@ -485,67 +474,87 @@
                                         <DataTrigger Binding="{Binding DropTargetHint}" Value="{x:Null}">
                                             <Setter TargetName="DropTargetHint" Property="Visibility" Value="Collapsed"/>
                                         </DataTrigger>
+                                        <DataTrigger Binding="{Binding ShowSeparator}" Value="True">
+                                            <Setter TargetName="TabSeparator" Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
                                         <Trigger SourceName="TabRoot" Property="IsMouseOver" Value="True">
                                             <Setter TargetName="TabBorder" Property="Background"
                                                     Value="{DynamicResource FileTabs.ChromeHoverBrush}"/>
+                                            <Setter TargetName="TabRoot" Property="TextElement.Foreground"
+                                                    Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                                            <Setter TargetName="TabSeparator" Property="Visibility" Value="Collapsed"/>
                                             <Setter TargetName="CloseButton" Property="Visibility" Value="Visible"/>
+                                            <Setter TargetName="TabTitle" Property="Margin" Value="0,0,22,0"/>
                                         </Trigger>
                                         <DataTrigger Binding="{Binding IsActive}" Value="True">
                                             <Setter TargetName="TabBorder" Property="Background"
-                                                    Value="{DynamicResource FileTabs.TabActiveBrush}"/>
+                                                    Value="{DynamicResource FileTabs.SurfaceBrush}"/>
+                                            <Setter TargetName="TabRoot" Property="TextElement.Foreground"
+                                                    Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                                            <Setter TargetName="TabTitle" Property="FontWeight" Value="SemiBold"/>
+                                            <Setter TargetName="TabTitle" Property="Margin" Value="0,0,22,0"/>
+                                            <Setter TargetName="CloseButton" Property="Visibility" Value="Visible"/>
+                                            <Setter TargetName="ScoopLeft" Property="Visibility" Value="Visible"/>
+                                            <Setter TargetName="ScoopRight" Property="Visibility" Value="Visible"/>
                                         </DataTrigger>
+                                        <!-- 标签很窄时收紧间距；激活标签让出图标的位置给标题和关闭按钮。 -->
+                                        <DataTrigger Binding="{Binding IsTabCompact, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True">
+                                            <Setter TargetName="TabBorder" Property="Padding" Value="6,0,4,0"/>
+                                            <Setter TargetName="TabIcon" Property="Margin" Value="0,0,4,0"/>
+                                        </DataTrigger>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsTabCompact, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
+                                                <Condition Binding="{Binding IsActive}" Value="True"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter TargetName="TabIcon" Property="Visibility" Value="Collapsed"/>
+                                        </MultiDataTrigger>
                                         <DataTrigger Binding="{Binding IsPinned}" Value="True">
                                             <Setter TargetName="CloseButton" Property="Visibility" Value="Collapsed"/>
+                                            <Setter TargetName="PinIcon" Property="Visibility" Value="Visible"/>
+                                            <Setter TargetName="TabTitle" Property="Margin" Value="0,0,22,0"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding TabKind}" Value="Computer">
-                                            <Setter TargetName="TabFolderIcon" Property="Visibility" Value="Collapsed"/>
-                                            <Setter TargetName="TabSymbolIcon" Property="Visibility" Value="Visible"/>
-                                            <Setter TargetName="TabSymbolIcon" Property="Kind" Value="Monitor"/>
+                                            <Setter TargetName="TabIcon" Property="Kind" Value="Monitor"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding TabKind}" Value="Network">
-                                            <Setter TargetName="TabFolderIcon" Property="Visibility" Value="Collapsed"/>
-                                            <Setter TargetName="TabSymbolIcon" Property="Visibility" Value="Visible"/>
-                                            <Setter TargetName="TabSymbolIcon" Property="Kind" Value="Globe"/>
+                                            <Setter TargetName="TabIcon" Property="Kind" Value="Globe"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding TabKind}" Value="RecycleBin">
-                                            <Setter TargetName="TabFolderIcon" Property="Visibility" Value="Collapsed"/>
-                                            <Setter TargetName="TabSymbolIcon" Property="Visibility" Value="Visible"/>
-                                            <Setter TargetName="TabSymbolIcon" Property="Kind" Value="Trash2"/>
+                                            <Setter TargetName="TabIcon" Property="Kind" Value="Trash2"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding TabKind}" Value="Library">
-                                            <Setter TargetName="TabFolderIcon" Property="Visibility" Value="Collapsed"/>
-                                            <Setter TargetName="TabSymbolIcon" Property="Visibility" Value="Visible"/>
-                                            <Setter TargetName="TabSymbolIcon" Property="Kind" Value="Library"/>
+                                            <Setter TargetName="TabIcon" Property="Kind" Value="Library"/>
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                             </ScrollViewer>
-                            <Button x:Name="NewTabButton" Width="28" Height="30" Padding="0"
-                                    Style="{StaticResource Fluent.IconButton}"
-                                    Margin="2,6,0,0" VerticalAlignment="Bottom"
-                                    Click="NewTab_Click" ToolTip="New tab (Ctrl+T)"
-                            AutomationProperties.Name="New tab (Ctrl+T)">
-                                <local:LucideIcon Kind="Plus" Width="10" Height="10"/>
+                            <Button x:Name="NewTabButton" Width="30" Height="30"
+                                    Style="{StaticResource FileTabs.InsetButton}"
+                                    Focusable="False"
+                                    Margin="0,6,0,2" VerticalAlignment="Bottom"
+                                    Click="NewTab_Click" ToolTip="新建标签页 (Ctrl+T)"
+                                    AutomationProperties.Name="新建标签页">
+                                <local:LucideIcon Kind="Plus" Width="16" Height="16"/>
                             </Button>
-                            </StackPanel>
-                        </Grid>
+                        </StackPanel>
                     </Grid>
                 </Border>
             </ui:TitleBar.Header>
             <!-- 标签页列表按钮贴在系统窗口按钮左侧：Header 只占内容宽度，
                  只有 TrailingContent 会一路右对齐到最小化按钮前面。 -->
             <ui:TitleBar.TrailingContent>
-                <Button x:Name="TabListButton" Width="30" Height="28" Padding="0"
-                        Style="{StaticResource Fluent.IconButton}"
+                <Button x:Name="TabListButton" Width="44" Height="26"
+                        Style="{StaticResource FileTabs.ChromePillButton}"
                         VerticalAlignment="Center" Margin="0,0,6,0"
                         Click="TabListButton_Click" ToolTip="标签页列表"
-                            AutomationProperties.Name="标签页列表">
+                        AutomationProperties.Name="标签页列表">
                     <StackPanel Orientation="Horizontal">
-                        <local:LucideIcon Kind="ChevronDown" Width="11" Height="11"/>
-                        <TextBlock x:Name="TabCountText" Text="0" FontSize="11" Margin="2,0,0,0"
+                        <TextBlock x:Name="TabCountText" Text="0" FontSize="12"
                                    VerticalAlignment="Center"/>
+                        <local:LucideIcon Kind="ChevronDown" Width="14" Height="14" Margin="2,0,0,0"/>
                     </StackPanel>
                     <Button.ContextMenu>
                         <ContextMenu x:Name="TabListMenu" Placement="Bottom"
@@ -556,105 +565,424 @@
             </ui:TitleBar.TrailingContent>
         </ui:TitleBar>
 
-        <!-- 两行命令区：上排文件操作，下排完整地址栏与搜索。 -->
-        <Border DockPanel.Dock="Top" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+        <!-- 地址栏、书签栏、工具栏可以在自由布局里调整上下顺序，底部分隔线固定在最下面。 -->
+        <Border x:Name="ChromeHost" DockPanel.Dock="Top"
+                Background="{DynamicResource FileTabs.SurfaceBrush}"
                 BorderBrush="{DynamicResource FileTabs.DividerBrush}"
                 BorderThickness="0,0,0,1">
-            <Grid Margin="8,4,8,5">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="30"/>
-                    <RowDefinition Height="4"/>
-                    <RowDefinition Height="32"/>
-                </Grid.RowDefinitions>
-                <Grid x:Name="CommandBarGrid" Grid.Row="0">
+        <Grid x:Name="ChromeHostGrid">
+        <StackPanel x:Name="ChromeBars">
+        <!-- 地址栏：导航按钮 + 地址 + 搜索。 -->
+        <DockPanel x:Name="AddressBar" Height="40" Background="{DynamicResource FileTabs.SurfaceBrush}">
+            <DockPanel x:Name="AddressBarContent" Margin="8,0">
+                <Button x:Name="BackButton" DockPanel.Dock="Left"
+                        Style="{StaticResource FileTabs.CommandButton}"
+                        Click="Back_Click" ToolTip="后退"
+                        AutomationProperties.Name="后退">
+                    <local:LucideIcon Kind="ArrowLeft" Width="16" Height="16"/>
+                </Button>
+                <Button x:Name="ForwardButton" DockPanel.Dock="Left"
+                        Style="{StaticResource FileTabs.CommandButton}"
+                        Click="Forward_Click" ToolTip="前进"
+                        AutomationProperties.Name="前进">
+                    <local:LucideIcon Kind="ArrowRight" Width="16" Height="16"/>
+                </Button>
+                <Button x:Name="UpButton" DockPanel.Dock="Left"
+                        Style="{StaticResource FileTabs.CommandButton}"
+                        Click="Up_Click" ToolTip="上一级"
+                        AutomationProperties.Name="上一级">
+                    <local:LucideIcon Kind="ArrowUp" Width="16" Height="16"/>
+                </Button>
+                <Button x:Name="RefreshButton" DockPanel.Dock="Left"
+                        Style="{StaticResource FileTabs.CommandButton}"
+                        Click="Refresh_Click" ToolTip="刷新 (F5)"
+                        AutomationProperties.Name="刷新">
+                    <local:LucideIcon Kind="RefreshCw" Width="16" Height="16"/>
+                </Button>
+                <StackPanel x:Name="AddressLeftExtensions" DockPanel.Dock="Left"
+                            Orientation="Horizontal" VerticalAlignment="Center"/>
+
+                <Border x:Name="SearchPanel" DockPanel.Dock="Right" Width="240" VerticalAlignment="Center">
+                    <Border.Style>
+                        <Style TargetType="Border" BasedOn="{StaticResource FileTabs.FieldFrame}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsKeyboardFocusWithin, ElementName=SearchBox}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource FileTabs.SurfaceBrush}"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.AccentBrush}"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Grid>
+                        <local:LucideIcon Kind="Search" Width="16" Height="16" Margin="9,0,0,0"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                        <TextBox x:Name="SearchBox" Style="{StaticResource FileTabs.AddressBox}"
+                                 Padding="31,0,30,0"
+                                 ToolTip="Everything 搜索"
+                                 AutomationProperties.Name="搜索"
+                                 TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown"
+                                 LostKeyboardFocus="SearchBox_LostKeyboardFocus"/>
+                        <DockPanel Margin="33,0,5,0" IsHitTestVisible="False">
+                            <DockPanel.Style>
+                                <Style TargetType="DockPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DockPanel.Style>
+                            <Border x:Name="SearchShortcutHint" DockPanel.Dock="Right" Margin="8,0,0,0"
+                                    Style="{StaticResource FileTabs.KeyHint}">
+                                <TextBlock x:Name="SearchShortcutText" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="SearchPlaceholder" Text="搜索此电脑"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                        </DockPanel>
+                        <Button HorizontalAlignment="Right" Margin="0,0,2,0"
+                                Focusable="False" Click="SearchClear_Click"
+                                ToolTip="清除搜索" AutomationProperties.Name="清除搜索">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource FileTabs.InsetButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <local:LucideIcon Kind="X" Width="14" Height="14"/>
+                        </Button>
+                    </Grid>
+                </Border>
+                <!-- 窄窗口时藏起搜索框，只留这个搜索图标。 -->
+                <Button x:Name="SearchToggleButton" DockPanel.Dock="Right" Margin="0"
+                        Style="{StaticResource FileTabs.CommandButton}"
+                        Click="SearchToggleButton_Click"
+                        ToolTip="搜索 (Ctrl+F)"
+                        AutomationProperties.Name="搜索">
+                    <local:LucideIcon Kind="Search" Width="16" Height="16"/>
+                </Button>
+                <StackPanel x:Name="AddressRightExtensions" DockPanel.Dock="Right"
+                            Orientation="Horizontal" VerticalAlignment="Center"/>
+
+                <Popup x:Name="RecentLocationsPopup" PlacementTarget="{Binding ElementName=RecentLocationsButton}"
+                       Placement="Bottom" VerticalOffset="4" StaysOpen="False" AllowsTransparency="True">
+                    <Border Style="{StaticResource FileTabs.PopupCard}" Width="360" Padding="6">
+                        <StackPanel>
+                            <ListBox x:Name="RecentLocationsList" BorderThickness="0" Background="Transparent"
+                                     PreviewMouseLeftButtonUp="RecentLocationsList_PreviewMouseLeftButtonUp"
+                                     PreviewKeyDown="RecentLocationsList_PreviewKeyDown">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="6,4" ToolTip="{Binding Path}">
+                                            <TextBlock Text="{Binding DisplayTitle}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                                            <TextBlock Text="{Binding VisitedAtText}" FontSize="12"
+                                                       Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <ui:Button Content="打开历史记录" HorizontalAlignment="Stretch" Margin="6,6,0,0"
+                                       Click="RecentLocationsOpenFullPage_Click"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+                <Popup x:Name="SearchHintPopup" PlacementTarget="{Binding ElementName=SearchBox}" Placement="Bottom"
+                       StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                            BorderBrush="{DynamicResource SystemFillColorCautionBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="6,3">
+                        <TextBlock x:Name="SearchHintText"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    </Border>
+                </Popup>
+                <Popup x:Name="AddressSuggestPopup" PlacementTarget="{Binding ElementName=AddressArea}"
+                       Placement="Bottom" VerticalOffset="4" StaysOpen="True" AllowsTransparency="True">
+                    <Border x:Name="AddressSuggestContent" Style="{StaticResource FileTabs.PopupCard}"
+                            Width="{Binding ActualWidth, ElementName=AddressArea}" Padding="4">
+                        <ListBox x:Name="AddressSuggestList" BorderThickness="0" Background="Transparent"
+                                 MaxHeight="360"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 PreviewMouseLeftButtonUp="AddressSuggestList_PreviewMouseLeftButtonUp">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="6,3" ToolTip="{Binding Path}">
+                                        <TextBlock Text="{Binding Name}"
+                                                   Foreground="{DynamicResource FileTabs.ChromeTextBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Path}" FontSize="12"
+                                                   Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+                </Popup>
+
+                <!-- Breadcrumb path editor: inline path segments when not editing;
+                     swap in the plain TextBox on focus / Escape. -->
+                <Grid x:Name="AddressArea" VerticalAlignment="Center" Margin="6,0,8,0" MinWidth="120">
+                    <Border x:Name="AddressFrame">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource FileTabs.FieldFrame}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Visibility, ElementName=AddressBox}" Value="Visible">
+                                        <Setter Property="Background" Value="{DynamicResource FileTabs.SurfaceBrush}"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.AccentBrush}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                    <Grid>
+                    <TextBox x:Name="AddressBox" Style="{StaticResource FileTabs.AddressBox}"
+                             Visibility="Collapsed"
+                             Padding="9,0,34,0"
+                             TextChanged="AddressBox_TextChanged"
+                             LostKeyboardFocus="AddressBox_LostKeyboardFocus"
+                             PreviewKeyDown="AddressBox_PreviewKeyDown"
+                             KeyDown="AddressBox_KeyDown"
+                             MouseDoubleClick="AddressBox_MouseDoubleClick"/>
+                    <!-- 右侧留出 48px：复制路径按钮，外加一段可点击进入编辑的空白。 -->
+                    <Border x:Name="BreadcrumbBar" Background="Transparent" Padding="3,0,48,0"
+                            MouseLeftButtonDown="BreadcrumbBar_MouseLeftButtonDown">
+                        <Border.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="复制路径" Click="CopyAddress_Click"/>
+                                <MenuItem Header="编辑地址" Click="EditAddress_Click"/>
+                                <Separator/>
+                                <MenuItem Header="自由布局" Click="EditLayout_Click"/>
+                            </ContextMenu>
+                        </Border.ContextMenu>
+                        <DockPanel>
+                        <!-- 开头的此电脑图标：点开可直接跳到此电脑或某个驱动器。
+                             宽度 28px 计入 ApplyBreadcrumbDisplay。 -->
+                        <Button x:Name="BreadcrumbRootButton" DockPanel.Dock="Left"
+                                Style="{StaticResource FileTabs.InsetButton}" Margin="0,0,2,0"
+                                Click="BreadcrumbRoot_Click" ToolTip="此电脑和驱动器"
+                                AutomationProperties.Name="此电脑和驱动器">
+                            <local:LucideIcon x:Name="BreadcrumbRootIcon" Kind="Monitor" Width="16" Height="16"/>
+                        </Button>
+                        <ItemsControl x:Name="BreadcrumbItems" VerticalAlignment="Center" Focusable="False"
+                                      FontSize="{StaticResource FileTabs.FontSizeBody}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.Resources>
+                                <!-- 普通路径段：段间箭头可点（任务3），弹出该层同级文件夹菜单。 -->
+                                <DataTemplate DataType="{x:Type local:BreadcrumbSegment}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border x:Name="Chevron" Style="{StaticResource FileTabs.BreadcrumbSeparator}"
+                                                MouseLeftButtonDown="BreadcrumbChevron_Click"
+                                                ToolTip="查看同级文件夹">
+                                            <local:LucideIcon Kind="ChevronRight" Width="14" Height="14"
+                                                              Foreground="{DynamicResource FileTabs.BreadcrumbSeparatorBrush}"/>
+                                        </Border>
+                                        <Border Style="{StaticResource FileTabs.BreadcrumbSegment}"
+                                                MouseLeftButtonDown="BreadcrumbPart_Click">
+                                            <TextBlock x:Name="Label" Text="{Binding Label}"
+                                                       Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
+                                                       VerticalAlignment="Center"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsFirst}" Value="True">
+                                            <Setter TargetName="Chevron" Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsLast}" Value="True">
+                                            <Setter TargetName="Label" Property="Foreground"
+                                                    Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                                            <Setter TargetName="Label" Property="FontWeight" Value="SemiBold"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                                <!-- 折叠省略段（任务2）：左键/右键弹出被隐藏层级的菜单，
+                                     点菜单项直接跳到该层。 -->
+                                <DataTemplate DataType="{x:Type local:BreadcrumbEllipsis}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border x:Name="Chevron" Style="{StaticResource FileTabs.BreadcrumbSeparator}"
+                                                MouseLeftButtonDown="BreadcrumbChevron_Click">
+                                            <local:LucideIcon Kind="ChevronRight" Width="14" Height="14"
+                                                              Foreground="{DynamicResource FileTabs.BreadcrumbSeparatorBrush}"/>
+                                        </Border>
+                                        <Border Style="{StaticResource FileTabs.BreadcrumbSegment}"
+                                                MouseLeftButtonDown="BreadcrumbEllipsis_Click"
+                                                ToolTip="显示被折叠的层级">
+                                            <Border.ContextMenu>
+                                                <ContextMenu ItemsSource="{Binding HiddenSegments}"
+                                                             DisplayMemberPath="Label"
+                                                             Placement="Bottom"
+                                                             MenuItem.Click="HiddenBreadcrumb_Click">
+                                                    <ContextMenu.ItemContainerStyle>
+                                                        <Style TargetType="MenuItem">
+                                                            <Setter Property="ToolTip" Value="{Binding Path}"/>
+                                                        </Style>
+                                                    </ContextMenu.ItemContainerStyle>
+                                                </ContextMenu>
+                                            </Border.ContextMenu>
+                                            <local:LucideIcon Kind="Ellipsis" Width="16" Height="16"
+                                                              VerticalAlignment="Center"
+                                                              Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsFirst}" Value="True">
+                                            <Setter TargetName="Chevron" Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.Resources>
+                        </ItemsControl>
+                        </DockPanel>
+                    </Border>
+                    <!-- 地址栏末尾的复制路径：必须位于 AddressBox / BreadcrumbBar 之上
+                         （XAML 末尾 + 显式 ZIndex），否则 Transparent 的 BreadcrumbBar 会拦截
+                         点击并误触发地址栏编辑与下拉建议。 -->
+                    <Button x:Name="CopyPathButton" Panel.ZIndex="2"
+                            HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,2,0"
+                            Style="{StaticResource FileTabs.InsetButton}"
+                            Click="CopyAddress_Click" ToolTip="复制当前路径"
+                            AutomationProperties.Name="复制当前路径">
+                        <local:LucideIcon x:Name="CopyPathIcon" Kind="Link" Width="16" Height="16"/>
+                    </Button>
+                    </Grid>
+                    </Border>
+                </Grid>
+            </DockPanel>
+        </DockPanel>
+
+        <!-- 书签栏：当前所在目录的书签带浅底色。 -->
+        <Border x:Name="BookmarkBar" Padding="8,0"
+                Background="{DynamicResource FileTabs.SurfaceBrush}"
+                AllowDrop="True" DragOver="BookmarkBar_DragOver" Drop="BookmarkBar_Drop"
+                PreviewMouseMove="BookmarkStrip_PreviewMouseMove"
+                MouseLeftButtonUp="BookmarkStrip_MouseLeftButtonUp">
+            <DockPanel Height="30">
+            <StackPanel x:Name="BookmarkExtensions" DockPanel.Dock="Right"
+                        Orientation="Horizontal" VerticalAlignment="Center"/>
+            <Grid>
+                <TextBlock x:Name="BookmarkEmptyHint"
+                           Text="把文件夹、文档或软件拖到这里，之后一点就能打开"
+                           FontSize="{StaticResource FileTabs.FontSizeCaption}"
+                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
+                           HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0"/>
+                <ScrollViewer x:Name="BookmarkScroll" Style="{StaticResource FileTabs.BookmarkScroll}">
+                    <ItemsControl x:Name="BookmarkStrip">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource FileTabs.BookmarkItem}"
+                                        MouseDown="Bookmark_MouseDown" ToolTip="{Binding Path}">
+                                    <Border.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="打开" Click="BookmarkOpen_Click"/>
+                                            <MenuItem Header="在新标签页打开" Click="BookmarkOpenNewTab_Click"/>
+                                            <MenuItem Header="打开所在位置" Click="BookmarkOpenContaining_Click"/>
+                                            <Separator/>
+                                            <MenuItem Header="重命名" Click="BookmarkRename_Click"/>
+                                            <MenuItem Header="删除书签" Click="BookmarkDelete_Click"/>
+                                            <Separator/>
+                                            <MenuItem Header="自由布局" Click="EditLayout_Click"/>
+                                        </ContextMenu>
+                                    </Border.ContextMenu>
+                                    <StackPanel Orientation="Horizontal">
+                                        <local:LucideIcon x:Name="BookmarkIcon" Kind="FolderFilled"
+                                                          Width="16" Height="16" Margin="0,0,6,0"
+                                                          VerticalAlignment="Center"
+                                                          Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontSize="{StaticResource FileTabs.FontSizeCaption}"
+                                                   MaxWidth="160" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                                    </StackPanel>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsFolder}" Value="False">
+                                        <Setter TargetName="BookmarkIcon" Property="Kind" Value="File"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+            </DockPanel>
+        </Border>
+
+        <!-- 命令栏：默认紧贴文件列表。各按钮宽度与 CommandBarLayout 的常量一致。 -->
+        <Border x:Name="CommandBar" Background="{DynamicResource FileTabs.SurfaceBrush}">
+                <Grid x:Name="CommandBarGrid" Height="36" Margin="8,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel x:Name="LeftCommandPanel" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <!-- Native shell views (This PC, Libraries) place their own
-                     command bar inside the view; this is the same set of
-                     view choices in one place for every folder. -->
-                    <Button x:Name="ViewModeButton" Style="{StaticResource FileTabs.CommandButton}"
-                            Click="ViewModeButton_Click" ToolTip="视图"
-                            AutomationProperties.Name="视图">
-                        <Button.ContextMenu>
-                            <ContextMenu x:Name="ViewMenu" Placement="Bottom"
-                                         PlacementTarget="{Binding ElementName=ViewModeButton}"
-                                         Opened="ViewMenu_Opened">
-                                <MenuItem Header="详细信息" Tag="Details" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
-                                <MenuItem Header="列表" Tag="List" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
-                                <MenuItem Header="小图标" Tag="SmallIcon" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
-                                <MenuItem Header="中图标" Tag="Icon" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
-                                <MenuItem Header="大图标" Tag="LargeIcon" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
-                                <MenuItem Header="超大图标" Tag="ExtraLargeIcon" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
-                                <MenuItem Header="平铺" Tag="Tile" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
-                                <MenuItem Header="内容" Tag="Content" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
-                                <Separator/>
-                                <MenuItem x:Name="ShowDetailsPaneMenuItem"
-                                          Header="详细信息窗格"
-                                          IsCheckable="True"
-                                          Checked="ShowDetailsPane_Changed"
-                                          Unchecked="ShowDetailsPane_Changed"/>
-                                <MenuItem x:Name="ShowPreviewPaneMenuItem"
-                                          Header="预览窗格"
-                                          IsCheckable="True"
-                                          Checked="ShowPreviewPane_Changed"
-                                          Unchecked="ShowPreviewPane_Changed"/>
-                            </ContextMenu>
-                        </Button.ContextMenu>
-                        <local:LucideIcon Kind="PanelRight" Width="14" Height="14"/>
-                    </Button>
-                    <Button x:Name="NewFolderButton" Style="{StaticResource FileTabs.CommandButton}"
+                    <Button x:Name="NewFolderButton" Style="{StaticResource FileTabs.AccentCommandButton}"
                             Click="NewFolderButton_Click" ToolTip="新建文件夹"
                             AutomationProperties.Name="新建文件夹">
-                        <local:LucideIcon Kind="FolderPlus" Width="14" Height="14"/>
+                        <StackPanel Orientation="Horizontal">
+                            <local:LucideIcon Kind="FolderPlus" Width="16" Height="16" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="NewFolderLabel" Text="新建" Width="36" Padding="6,0,0,0"
+                                       FontSize="{StaticResource FileTabs.FontSizeBody}"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
                     </Button>
                     <Border Style="{StaticResource FileTabs.CommandSeparator}"/>
                     <Button x:Name="CutButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="CutButton_Click" ToolTip="剪切"
                             AutomationProperties.Name="剪切">
-                        <local:LucideIcon Kind="Scissors" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Scissors" Width="16" Height="16"/>
                     </Button>
                     <Button x:Name="CopyButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="CopyButton_Click" ToolTip="复制"
                             AutomationProperties.Name="复制">
-                        <local:LucideIcon Kind="Copy" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Copy" Width="16" Height="16"/>
                     </Button>
                     <Button x:Name="PasteButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="PasteButton_Click" ToolTip="粘贴"
                             AutomationProperties.Name="粘贴">
-                        <local:LucideIcon Kind="ClipboardPaste" Width="14" Height="14"/>
-                    </Button>
-                    <Button x:Name="DeleteButton" Style="{StaticResource FileTabs.CommandButton}"
-                            Click="DeleteButton_Click" ToolTip="删除到回收站"
-                            AutomationProperties.Name="删除到回收站">
-                        <local:LucideIcon Kind="Trash2" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="ClipboardPaste" Width="16" Height="16"/>
                     </Button>
                     <Button x:Name="RenameButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="RenameButton_Click" ToolTip="重命名"
                             AutomationProperties.Name="重命名">
-                        <local:LucideIcon Kind="Pencil" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Pencil" Width="16" Height="16"/>
                     </Button>
-                    <Border Style="{StaticResource FileTabs.CommandSeparator}"/>
+                    <Button x:Name="DeleteButton" Style="{StaticResource FileTabs.CommandButton}"
+                            Click="DeleteButton_Click" ToolTip="删除到回收站"
+                            AutomationProperties.Name="删除到回收站">
+                        <local:LucideIcon Kind="Trash2" Width="16" Height="16"/>
+                    </Button>
+                    <Border x:Name="ToolsSeparator" Style="{StaticResource FileTabs.CommandSeparator}"/>
                     <Button x:Name="TerminalButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="OpenTerminal_Click" ToolTip="在终端打开"
                             AutomationProperties.Name="在终端打开">
-                        <local:LucideIcon Kind="Terminal" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Terminal" Width="16" Height="16"/>
                     </Button>
                     <Button x:Name="PropertiesButton" Style="{StaticResource FileTabs.CommandButton}"
                             Click="PropertiesButton_Click" ToolTip="属性"
                             AutomationProperties.Name="属性">
-                        <local:LucideIcon Kind="Info" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Info" Width="16" Height="16"/>
                     </Button>
                     </StackPanel>
                     <StackPanel x:Name="RightCommandPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <!-- 已启用的扩展图标：固定在「双栏视图」前方，关闭时连同分隔线一起隐藏。
+                        <!-- 已启用的扩展图标：默认在视图按钮前方，可在自由布局里挪走。
                              按钮只在开关变化时创建，SizeChanged 只切 Visibility（见 RebuildExtensionToolbar）。 -->
-                        <Border x:Name="ExtensionToolbarSeparator"
-                                Style="{StaticResource FileTabs.CommandSeparator}"
-                                Visibility="Collapsed"/>
                         <StackPanel x:Name="ExtensionToolbarPanel" Orientation="Horizontal"
                                     VerticalAlignment="Center"/>
                         <Button x:Name="ExtensionOverflowButton"
@@ -663,33 +991,97 @@
                                 Visibility="Collapsed"
                                 ToolTip="更多已启用的扩展"
                                 AutomationProperties.Name="更多已启用的扩展">
-                            <TextBlock Text="»" FontSize="15" VerticalAlignment="Center"/>
+                            <local:LucideIcon Kind="ChevronsRight" Width="16" Height="16"/>
                         </Button>
-                        <!-- 双栏开关放在右侧固定列：左侧按钮组过长时 StackPanel 不折叠，
-                             放末尾会被裁掉；贴着「更多操作」才保证任何窗口宽度都可见。 -->
+                        <Border x:Name="ExtensionToolbarSeparator"
+                                Style="{StaticResource FileTabs.CommandSeparator}"
+                                Visibility="Collapsed"/>
+                        <!-- Native shell views (This PC, Libraries) place their own
+                             command bar inside the view; this is the same set of
+                             view choices in one place for every folder. -->
+                        <Button x:Name="ViewModeButton" Style="{StaticResource FileTabs.LabeledCommandButton}"
+                                Click="ViewModeButton_Click" ToolTip="视图"
+                                AutomationProperties.Name="视图">
+                            <Button.ContextMenu>
+                                <ContextMenu x:Name="ViewMenu" Placement="Bottom"
+                                             PlacementTarget="{Binding ElementName=ViewModeButton}"
+                                             Opened="ViewMenu_Opened">
+                                    <MenuItem Header="详细信息" Tag="Details" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
+                                    <MenuItem Header="列表" Tag="List" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
+                                    <MenuItem Header="小图标" Tag="SmallIcon" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
+                                    <MenuItem Header="中图标" Tag="Icon" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
+                                    <MenuItem Header="大图标" Tag="LargeIcon" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
+                                    <MenuItem Header="超大图标" Tag="ExtraLargeIcon" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
+                                    <MenuItem Header="平铺" Tag="Tile" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
+                                    <MenuItem Header="内容" Tag="Content" IsCheckable="True" Click="ViewModeMenuItem_Click"/>
+                                    <Separator/>
+                                    <MenuItem x:Name="ShowDetailsPaneMenuItem"
+                                              Header="详细信息窗格"
+                                              IsCheckable="True"
+                                              Checked="ShowDetailsPane_Changed"
+                                              Unchecked="ShowDetailsPane_Changed"/>
+                                    <MenuItem x:Name="ShowPreviewPaneMenuItem"
+                                              Header="预览窗格"
+                                              IsCheckable="True"
+                                              Checked="ShowPreviewPane_Changed"
+                                              Unchecked="ShowPreviewPane_Changed"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                            <StackPanel Orientation="Horizontal">
+                                <local:LucideIcon x:Name="ViewModeIcon" Kind="List" Width="16" Height="16"
+                                                  VerticalAlignment="Center"/>
+                                <local:LucideIcon x:Name="ViewModeChevron" Kind="ChevronDown" Width="12" Height="12"
+                                                  Margin="4,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                         <ToggleButton x:Name="SecondPaneButton" Style="{StaticResource FileTabs.CommandToggle}"
                                       Click="SecondPaneButton_Click" ToolTip="双栏视图"
-                            AutomationProperties.Name="双栏视图">
-                            <local:LucideIcon Kind="Columns2" Width="14" Height="14"/>
+                                      AutomationProperties.Name="双栏视图">
+                            <local:LucideIcon Kind="Columns2" Width="16" Height="16"/>
                         </ToggleButton>
                         <!-- 双栏联动开关：只在双栏时出现，单栏时折叠（没有"另一个窗格"
                              可同步）。开关状态由 SecondPaneVisible 与设置共同驱动。 -->
                         <ToggleButton x:Name="SyncPaneButton" Style="{StaticResource FileTabs.CommandToggle}"
                                       Click="SyncPaneButton_Click" ToolTip="双栏联动（同步浏览）"
                                       Visibility="Collapsed"
-                            AutomationProperties.Name="双栏联动（同步浏览）">
-                            <local:LucideIcon Kind="RefreshCw" Width="14" Height="14"/>
+                                      AutomationProperties.Name="双栏联动（同步浏览）">
+                            <local:LucideIcon Kind="ArrowLeftRight" Width="16" Height="16"/>
                         </ToggleButton>
+                        <Border x:Name="UtilitySeparator" Style="{StaticResource FileTabs.CommandSeparator}"/>
+                        <Button x:Name="RecentLocationsButton" Style="{StaticResource FileTabs.CommandButton}"
+                                Click="RecentLocationsButton_Click"
+                                ToolTip="最近访问 (Ctrl+H)"
+                                AutomationProperties.Name="最近访问">
+                            <local:LucideIcon Kind="History" Width="16" Height="16"/>
+                        </Button>
+                        <Button x:Name="ExtensionsButton"
+                                Style="{StaticResource FileTabs.CommandButton}"
+                                Click="ExtensionsButton_Click" ToolTip="扩展管理"
+                                AutomationProperties.Name="扩展管理">
+                            <local:LucideIcon Kind="Blocks" Width="16" Height="16"/>
+                        </Button>
                         <Button x:Name="ToolbarMenuButton" Style="{StaticResource FileTabs.CommandButton}"
+                                Margin="0"
                                 Click="ToolbarMenuButton_Click"
                                 ToolTip="更多操作"
-                            AutomationProperties.Name="更多操作">
+                                AutomationProperties.Name="更多操作">
                         <!-- The menu must hang off an element's ContextMenu property:
                              a ContextMenu placed directly in a panel's children throws
                              "ContextMenu cannot have a logical or visual parent". -->
                         <Button.ContextMenu>
                             <ContextMenu x:Name="ToolbarMenu" Placement="Bottom"
                                          PlacementTarget="{Binding ElementName=ToolbarMenuButton}">
+                                <!-- 窄窗口下从命令栏收进来的按钮。 -->
+                                <MenuItem x:Name="OverflowPropertiesMenuItem" Header="属性"
+                                          Visibility="Collapsed" Click="PropertiesButton_Click"
+                                          Padding="10,4" MinWidth="180"/>
+                                <MenuItem x:Name="OverflowRecentMenuItem" Header="最近访问"
+                                          Visibility="Collapsed" Click="RecentLocationsButton_Click"
+                                          Padding="10,4" MinWidth="180"/>
+                                <MenuItem x:Name="OverflowExtensionsMenuItem" Header="扩展管理"
+                                          Visibility="Collapsed" Click="ExtensionsButton_Click"
+                                          Padding="10,4" MinWidth="180"/>
+                                <Separator x:Name="OverflowMenuSeparator" Visibility="Collapsed"/>
                                 <MenuItem x:Name="ReopenClosedTabMenuItem"
                                           Header="撤销关闭标签页"
                                           InputGestureText="Ctrl+Shift+T"
@@ -713,6 +1105,8 @@
                                           IsCheckable="True"
                                           Checked="ShowNativeCommandBar_Changed"
                                           Unchecked="ShowNativeCommandBar_Changed"
+                                          Padding="10,4" MinWidth="180"/>
+                                <MenuItem Header="自由布局" Click="EditLayout_Click"
                                           Padding="10,4" MinWidth="180"/>
                                 <Separator/>
                                 <MenuItem x:Name="OpenTerminalMenuItem"
@@ -742,32 +1136,17 @@
                                           Padding="10,4" MinWidth="180"/>
                             </ContextMenu>
                         </Button.ContextMenu>
-                        <local:LucideIcon Kind="Ellipsis" Width="14" Height="14"/>
-                    </Button>
-                    <Button x:Name="RecentLocationsButton" Style="{StaticResource FileTabs.CommandButton}"
-                            Click="RecentLocationsButton_Click"
-                            ToolTip="最近访问 (Ctrl+H)"
-                            AutomationProperties.Name="最近访问 (Ctrl+H)">
-                        <local:LucideIcon Kind="History" Width="14" Height="14"/>
-                    </Button>
-                    <Button x:Name="ExtensionsButton" Width="30" Height="30" Padding="0"
-                            Style="{StaticResource FileTabs.CommandButton}"
-                            Click="ExtensionsButton_Click" ToolTip="扩展管理"
-                            AutomationProperties.Name="扩展管理">
-                        <local:LucideIcon Kind="Blocks" Width="14" Height="14"/>
+                        <local:LucideIcon Kind="Ellipsis" Width="16" Height="16"/>
                     </Button>
                 </StackPanel>
 
-                <!-- 扩展开关中心：锚定在右上角「扩展管理」按钮下方。
-                     只列 ExtensionsRegistry 的 7 个内置扩展，全部默认关闭。 -->
+                <!-- 扩展开关中心：锚定在「扩展管理」按钮下方。
+                     只列 ExtensionsRegistry 的内置扩展，全部默认关闭。 -->
                 <Popup x:Name="ExtensionSwitchPopup"
                        PlacementTarget="{Binding ElementName=ExtensionsButton}"
-                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
-                       HorizontalOffset="-250">
-                    <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                            BorderThickness="1" CornerRadius="8" Width="360"
-                            Padding="12,10,12,10">
+                       Placement="Bottom" VerticalOffset="4" StaysOpen="False" AllowsTransparency="True"
+                       HorizontalOffset="-298">
+                    <Border Style="{StaticResource FileTabs.PopupCard}" Width="360" Padding="12">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top">
                                 <Grid>
@@ -775,13 +1154,18 @@
                                     <TextBlock x:Name="ExtensionEnabledCountText"
                                                HorizontalAlignment="Right"
                                                VerticalAlignment="Center"
-                                               FontSize="11"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                               FontSize="12"
+                                               Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
                                 </Grid>
-                                <TextBlock Text="开启后图标将固定在「双栏视图」前方。"
-                                           Margin="0,2,0,0" FontSize="11"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock Text="开启后图标会出现在工具栏上。"
+                                           Margin="0,2,0,0" FontSize="12"
+                                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
                             </StackPanel>
+                            <Button DockPanel.Dock="Bottom" Margin="0,8,0,0" Height="28"
+                                    HorizontalAlignment="Left" Padding="8,0"
+                                    Style="{StaticResource FileTabs.AccentCommandButton}"
+                                    Content="自由布局，拖动调整图标位置"
+                                    Click="EditLayout_Click"/>
                             <ScrollViewer Margin="0,8,0,0" MaxHeight="400"
                                           VerticalScrollBarVisibility="Auto"
                                           HorizontalScrollBarVisibility="Disabled">
@@ -795,13 +1179,14 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <local:LucideIcon Kind="{Binding Icon}" Width="15" Height="15"
-                                                                  Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                                <local:LucideIcon Kind="{Binding Icon}" Width="16" Height="16"
+                                                                  Margin="0,0,10,0" VerticalAlignment="Center"
+                                                                  Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12"/>
-                                                    <TextBlock Text="{Binding Description}" FontSize="11"
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13"/>
+                                                    <TextBlock Text="{Binding Description}" FontSize="12"
                                                                TextTrimming="CharacterEllipsis"
-                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                               Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
                                                 </StackPanel>
                                                 <Button Grid.Column="2" Content="打开" Height="26" Padding="8,0"
                                                         Margin="0,0,8,0"
@@ -822,324 +1207,9 @@
                     </Border>
                 </Popup>
                 </Grid>
-
-                <!-- 第二行：导航按钮 + 地址 + 搜索。 -->
-                <DockPanel Grid.Row="2">
-                    <Button x:Name="BackButton" DockPanel.Dock="Left"
-                            Style="{StaticResource FileTabs.CommandButton}"
-                            Click="Back_Click" ToolTip="后退"
-                            AutomationProperties.Name="后退">
-                        <local:LucideIcon Kind="ArrowLeft" Width="14" Height="14"/>
-                    </Button>
-                    <Button x:Name="ForwardButton" DockPanel.Dock="Left"
-                            Style="{StaticResource FileTabs.CommandButton}"
-                            Click="Forward_Click" ToolTip="前进"
-                            AutomationProperties.Name="前进">
-                        <local:LucideIcon Kind="ArrowRight" Width="14" Height="14"/>
-                    </Button>
-                    <Button x:Name="UpButton" DockPanel.Dock="Left"
-                            Style="{StaticResource FileTabs.CommandButton}"
-                            Click="Up_Click" ToolTip="上一级"
-                            AutomationProperties.Name="上一级">
-                        <local:LucideIcon Kind="ArrowUp" Width="14" Height="14"/>
-                    </Button>
-                    <Border DockPanel.Dock="Left" Style="{StaticResource FileTabs.CommandSeparator}"/>
-                    <StackPanel x:Name="SearchPanel" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ui:TextBox x:Name="SearchBox"
-                                Width="228" Height="32"
-                                IconPlacement="Left"
-                                PlaceholderText="在此电脑中搜索"
-                                ClearButtonEnabled="True"
-                                VerticalContentAlignment="Center"
-                                ToolTip="Everything search"
-                                Background="{DynamicResource FileTabs.FieldFillBrush}"
-                                BorderBrush="{DynamicResource FileTabs.DividerBrush}"
-                                BorderThickness="1"
-                                Foreground="{DynamicResource FileTabs.ChromeTextBrush}"
-                                SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
-                                SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
-                                SelectionOpacity="1"
-                                TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown"
-                                LostKeyboardFocus="SearchBox_LostKeyboardFocus">
-                        <!-- Wpf.Ui 4.3.0 的 TextBox 默认模板在内部 DynamicResource
-                             这些键；这里只在本控件范围内放可写 SolidColorBrush，
-                             代码在启动/主题切换时把 FileTabs 蓝灰调色板的 Color
-                             同步进来，不污染全局资源。 -->
-                        <ui:TextBox.Resources>
-                            <SolidColorBrush x:Key="TextControlBackground"/>
-                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver"/>
-                            <SolidColorBrush x:Key="TextControlBackgroundFocused"/>
-                            <SolidColorBrush x:Key="TextControlElevationBorderBrush"/>
-                            <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush"/>
-                            <SolidColorBrush x:Key="TextControlPlaceholderForeground"/>
-                        </ui:TextBox.Resources>
-                        <ui:TextBox.Icon>
-                            <!-- ui:TextBox.Icon 只接受 WPF-UI 的 IconElement，
-                                 PackIconLucide 不是它的类型，故此处保留 SymbolIcon。 -->
-                            <ui:SymbolIcon Symbol="Search20" FontSize="14"
-                                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                        </ui:TextBox.Icon>
-                    </ui:TextBox>
-                    <!-- 窄窗口时藏起搜索框，只留这个搜索图标。 -->
-                </StackPanel>
-                    <Button x:Name="SearchToggleButton" DockPanel.Dock="Right" Width="30" Height="30" Padding="0"
-                            Style="{StaticResource FileTabs.IconButtonBase}"
-                            Click="SearchToggleButton_Click"
-                            ToolTip="搜索 (Ctrl+F)"
-                            AutomationProperties.Name="搜索 (Ctrl+F)">
-                        <local:LucideIcon Kind="Search" Width="11" Height="11"/>
-                    </Button>
-                <Popup x:Name="RecentLocationsPopup" PlacementTarget="{Binding ElementName=RecentLocationsButton}"
-                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
-                    <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                            BorderThickness="1" CornerRadius="8" Width="360" Padding="6">
-                        <StackPanel>
-                            <ListBox x:Name="RecentLocationsList" BorderThickness="0" Background="Transparent"
-                                     PreviewMouseLeftButtonUp="RecentLocationsList_PreviewMouseLeftButtonUp"
-                                     PreviewKeyDown="RecentLocationsList_PreviewKeyDown">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <StackPanel Margin="6,4" ToolTip="{Binding Path}">
-                                            <TextBlock Text="{Binding DisplayTitle}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                                            <TextBlock Text="{Binding VisitedAtText}"
-                                                       FontSize="{x:Static SystemFonts.MessageFontSize}"
-                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                            </ListBox>
-                            <ui:Button Content="打开历史记录" HorizontalAlignment="Stretch" Margin="6,6,0,0"
-                                       Click="RecentLocationsOpenFullPage_Click"/>
-                        </StackPanel>
-                    </Border>
-                </Popup>
-                <Popup x:Name="SearchHintPopup" PlacementTarget="{Binding ElementName=SearchBox}" Placement="Bottom"
-                       StaysOpen="False" AllowsTransparency="True">
-                    <Border Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
-                            BorderBrush="{DynamicResource SystemFillColorCautionBrush}"
-                            BorderThickness="1" CornerRadius="8" Padding="6,3">
-                        <TextBlock x:Name="SearchHintText"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                    </Border>
-                </Popup>
-                <Popup x:Name="AddressSuggestPopup" PlacementTarget="{Binding ElementName=AddressBox}"
-                       Placement="Bottom" StaysOpen="True" AllowsTransparency="True">
-                    <Border x:Name="AddressSuggestContent"
-                            Width="{Binding ActualWidth, ElementName=AddressBox}"
-                            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                            BorderThickness="1" CornerRadius="8" Padding="4">
-                        <ListBox x:Name="AddressSuggestList" BorderThickness="0" Background="Transparent"
-                                 MaxHeight="360"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 PreviewMouseLeftButtonUp="AddressSuggestList_PreviewMouseLeftButtonUp">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Margin="6,3" ToolTip="{Binding Path}">
-                                        <TextBlock Text="{Binding Name}"
-                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Path}"
-                                                   FontSize="{x:Static SystemFonts.MessageFontSize}"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                    </Border>
-                </Popup>
-
-                <!-- Breadcrumb path editor: inline path segments when not editing;
-                     swap in the plain TextBox on focus / Escape. -->
-                <Grid x:Name="AddressArea" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="120">
-                    <Border x:Name="AddressFrame" Height="32"
-                            Background="{DynamicResource FileTabs.FieldFillBrush}"
-                            BorderBrush="{DynamicResource FileTabs.DividerBrush}"
-                            BorderThickness="1" CornerRadius="4">
-                    <Grid>
-                    <TextBox x:Name="AddressBox" Style="{StaticResource FileTabs.AddressBox}"
-                             Visibility="Collapsed"
-                             Padding="8,0,72,0"
-                             TextChanged="AddressBox_TextChanged"
-                             LostKeyboardFocus="AddressBox_LostKeyboardFocus"
-                             PreviewKeyDown="AddressBox_PreviewKeyDown"
-                             KeyDown="AddressBox_KeyDown"
-                             MouseDoubleClick="AddressBox_MouseDoubleClick"/>
-                    <!-- 右侧留出 70px 给放大后的 AddressTail，避免长路径压到按钮下面。 -->
-                    <Border x:Name="BreadcrumbBar" Background="Transparent" Padding="8,0,70,0"
-                            MouseLeftButtonDown="BreadcrumbBar_MouseLeftButtonDown">
-                        <Border.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="复制路径" Click="CopyAddress_Click"/>
-                                <MenuItem Header="编辑地址" Click="EditAddress_Click"/>
-                            </ContextMenu>
-                        </Border.ContextMenu>
-                        <ItemsControl x:Name="BreadcrumbItems" VerticalAlignment="Center">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Orientation="Horizontal"/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.Resources>
-                                <!-- 普通路径段：段间 › 现在可点（任务3），弹出该层
-                                     同级文件夹菜单；盘符段的 › 没有父层，保持装饰性。 -->
-                                <DataTemplate DataType="{x:Type local:BreadcrumbSegment}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="›"
-                                                   Style="{StaticResource FileTabs.BreadcrumbSeparator}"
-                                                   Foreground="{DynamicResource FileTabs.BreadcrumbSeparatorBrush}"
-                                                   Margin="6,0,6,0"
-                                                   MouseLeftButtonDown="BreadcrumbChevron_Click"
-                                                   ToolTip="查看同级文件夹"
-                                                   FontSize="13"/>
-                                        <Border Style="{StaticResource FileTabs.BreadcrumbSegment}"
-                                                MouseLeftButtonDown="BreadcrumbPart_Click">
-                                            <TextBlock Text="{Binding Label}"
-                                                       Foreground="{DynamicResource FileTabs.ChromeTextBrush}"
-                                                       VerticalAlignment="Center"
-                                                       Cursor="Hand"/>
-                                        </Border>
-                                    </StackPanel>
-                                </DataTemplate>
-                                <!-- 折叠省略段（任务2）：左键/右键弹出被隐藏层级的菜单，
-                                     点菜单项直接跳到该层。 -->
-                                <DataTemplate DataType="{x:Type local:BreadcrumbEllipsis}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="›"
-                                                   Style="{StaticResource FileTabs.BreadcrumbSeparator}"
-                                                   Foreground="{DynamicResource FileTabs.BreadcrumbSeparatorBrush}"
-                                                   Margin="6,0,6,0"
-                                                   MouseLeftButtonDown="BreadcrumbChevron_Click"
-                                                   FontSize="13"/>
-                                        <Border Style="{StaticResource FileTabs.BreadcrumbSegment}"
-                                                MouseLeftButtonDown="BreadcrumbEllipsis_Click"
-                                                ToolTip="显示被折叠的层级">
-                                            <Border.ContextMenu>
-                                                <ContextMenu ItemsSource="{Binding HiddenSegments}"
-                                                             DisplayMemberPath="Label"
-                                                             Placement="Bottom"
-                                                             MenuItem.Click="HiddenBreadcrumb_Click">
-                                                    <ContextMenu.ItemContainerStyle>
-                                                        <Style TargetType="MenuItem">
-                                                            <Setter Property="ToolTip" Value="{Binding Path}"/>
-                                                        </Style>
-                                                    </ContextMenu.ItemContainerStyle>
-                                                </ContextMenu>
-                                            </Border.ContextMenu>
-                                            <TextBlock Text="…"
-                                                       Foreground="{DynamicResource FileTabs.ChromeTextBrush}"
-                                                       VerticalAlignment="Center"
-                                                       Cursor="Hand"/>
-                                        </Border>
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ItemsControl.Resources>
-                        </ItemsControl>
-                    </Border>
-                    <!-- 地址栏末尾的刷新与复制路径：必须位于 AddressBox / BreadcrumbBar 之上
-                         （XAML 末尾 + 显式 ZIndex），否则 Transparent 的 BreadcrumbBar 会拦截
-                         点击并误触发地址栏编辑与下拉建议。 -->
-                    <Border x:Name="AddressTail" HorizontalAlignment="Right"
-                            Panel.ZIndex="2"
-                            Margin="0,0,2,0" Padding="4,0,2,0"
-                            VerticalAlignment="Stretch"
-                            Background="{DynamicResource FileTabs.FieldFillBrush}">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="CopyPathButton" Width="30" Height="30" Padding="1" Margin="0,0,2,0"
-                                    Style="{StaticResource FileTabs.IconButtonBase}"
-                                    Click="CopyAddress_Click" ToolTip="复制当前路径"
-                                    AutomationProperties.Name="复制当前路径">
-                                <local:LucideIcon Kind="Copy" Width="12" Height="12"/>
-                            </Button>
-                            <Button x:Name="RefreshButton" Width="32" Height="32" Padding="0"
-                                    Style="{StaticResource FileTabs.IconButtonBase}"
-                                    Click="Refresh_Click" ToolTip="刷新 (F5)"
-                                    AutomationProperties.Name="刷新 (F5)">
-                                <local:LucideIcon Kind="RefreshCw" Width="14" Height="14"/>
-                            </Button>
-                        </StackPanel>
-                    </Border>
-                    </Grid>
-                    </Border>
-                </Grid>
-            </DockPanel>
-            </Grid>
         </Border>
-
-        <!-- 书签栏：底色与上方命令区共用同一个画刷（浅色为 #F3F3F3），
-             黄色星形收藏标记，书签用文件夹图形和细竖线分隔。 -->
-        <Border x:Name="BookmarkBar" DockPanel.Dock="Top"
-                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                BorderBrush="{DynamicResource FileTabs.DividerBrush}"
-                BorderThickness="0,0,0,1"
-                AllowDrop="True" DragOver="BookmarkBar_DragOver" Drop="BookmarkBar_Drop"
-                PreviewMouseMove="BookmarkStrip_PreviewMouseMove"
-                MouseLeftButtonUp="BookmarkStrip_MouseLeftButtonUp">
-            <DockPanel Height="32" Margin="8,0">
-                <!-- 书签内容只占滚动区 32px 中的上面 28px，居中会低 2px；
-                     这里按内容行中心（14px）定位，星形也比文件夹图标略小。 -->
-                <Path DockPanel.Dock="Left" Width="12" Height="12" Margin="7,8,7,0"
-                      VerticalAlignment="Top" Stretch="Uniform"
-                      Fill="#F6B93B" Stroke="#E3A21C" StrokeThickness="0.6"
-                      Data="M 8,1 L 10,5.7 L 15,6.3 L 11.4,9.6 L 12.4,14.6 L 8,12.1 L 3.6,14.6 L 4.6,9.6 L 1,6.3 L 6,5.7 Z"
-                      ToolTip="收藏"/>
-                <TextBlock DockPanel.Dock="Right" x:Name="BookmarkEmptyHint"
-                           Text="可拖动文档、软件、文件夹到此，点击快速打开"
-                           FontSize="11"
-                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
-                           VerticalAlignment="Center" Margin="4,0"/>
-                <ScrollViewer x:Name="BookmarkScroll" Style="{StaticResource FileTabs.BookmarkScroll}">
-                    <ItemsControl x:Name="BookmarkStrip">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal"/>
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Orientation="Horizontal">
-                                    <Border Style="{StaticResource FileTabs.BookmarkItem}"
-                                            MouseDown="Bookmark_MouseDown" ToolTip="{Binding Path}">
-                                        <Border.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="打开" Click="BookmarkOpen_Click"/>
-                                                <MenuItem Header="在新标签页打开" Click="BookmarkOpenNewTab_Click"/>
-                                                <MenuItem Header="打开所在位置" Click="BookmarkOpenContaining_Click"/>
-                                                <Separator/>
-                                                <MenuItem Header="重命名" Click="BookmarkRename_Click"/>
-                                                <MenuItem Header="删除书签" Click="BookmarkDelete_Click"/>
-                                            </ContextMenu>
-                                        </Border.ContextMenu>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path x:Name="BookmarkIcon" Style="{StaticResource FileTabs.BookmarkIcon}"/>
-                                            <TextBlock Text="{Binding Name}" FontSize="12"
-                                                       MaxWidth="160" VerticalAlignment="Center"
-                                                       MinWidth="0"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border Width="1" Height="14" Margin="4,0" VerticalAlignment="Center"
-                                            Background="{DynamicResource FileTabs.DividerBrush}"/>
-                                </StackPanel>
-                                <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding IsFolder}" Value="False">
-                                        <!-- 文件类书签用主题色描边图标，写死字面量在浅色书签栏上看不见。 -->
-                                        <Setter TargetName="BookmarkIcon" Property="Fill" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                                        <Setter TargetName="BookmarkIcon" Property="Stroke" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                                        <Setter TargetName="BookmarkIcon" Property="StrokeThickness" Value="1"/>
-                                    </DataTrigger>
-                                </DataTemplate.Triggers>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </DockPanel>
+        </StackPanel>
+        </Grid>
         </Border>
 
         <!-- Selection summary: the shell already draws its own bottom bar for
@@ -1148,28 +1218,46 @@
              never jumps when the selection changes; only the content fades
              (Opacity + IsHitTestVisible), which does not trigger relayout. -->
         <Border x:Name="StatusBar" DockPanel.Dock="Bottom" Height="26"
-                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                BorderThickness="0,1,0,0">
-            <!-- 联动提示与选中摘要共用一个固定 26px 占位：摘要按原有
-                 Opacity 淡入淡出，联动提示单独显示在右侧，不需要时为
-                 Collapsed，不会改变高度。 -->
-            <Grid>
-                <Grid x:Name="StatusBarContent" Opacity="0" IsHitTestVisible="False">
-                    <DockPanel Margin="12,0" LastChildFill="True">
-                        <TextBlock x:Name="StatusHintText" DockPanel.Dock="Right"
-                                   Margin="12,0,0,0"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock x:Name="StatusText" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                    </DockPanel>
-                </Grid>
-                <TextBlock x:Name="SyncHintText" Margin="12,0"
-                           HorizontalAlignment="Right" VerticalAlignment="Center"
+                Background="{DynamicResource FileTabs.ChromeFillBrush}"
+                TextElement.FontSize="{StaticResource FileTabs.FontSizeCaption}">
+            <!-- 左侧是选中摘要，右侧平时是命令面板入口，有提示时让位给提示。 -->
+            <Grid Margin="12,0,6,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <DockPanel x:Name="StatusBarContent" Opacity="0" IsHitTestVisible="False" Margin="0,0,12,0">
+                    <TextBlock x:Name="StatusHintText" DockPanel.Dock="Right" Margin="12,0,0,0"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                </DockPanel>
+                <TextBlock x:Name="SyncHintText" Grid.Column="1" Margin="0,0,6,0" MaxWidth="420"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                            Visibility="Collapsed"
-                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                           Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                <Button x:Name="StatusPaletteButton" Grid.Column="1" Width="Auto" Height="22"
+                        Padding="6,0" Focusable="False" Click="CommandPalette_Click"
+                        AutomationProperties.Name="命令面板">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource FileTabs.InsetButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Visibility, ElementName=SyncHintText}" Value="Visible">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="命令面板" VerticalAlignment="Center"/>
+                        <Border x:Name="StatusPaletteHint" Margin="6,0,0,0"
+                                Style="{StaticResource FileTabs.KeyHint}">
+                            <TextBlock x:Name="StatusPaletteShortcut" VerticalAlignment="Center"/>
+                        </Border>
+                    </StackPanel>
+                </Button>
             </Grid>
         </Border>
 
@@ -1209,26 +1297,40 @@
                  navigated. The host stays hidden meanwhile: a visible
                  WindowsFormsHost HWND would draw over this WPF layer. -->
             <Border x:Name="TabLoadingOverlay" Grid.Column="0"
-                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    Background="{DynamicResource FileTabs.SurfaceBrush}"
                     Visibility="Collapsed">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
-                            MaxWidth="420" Margin="24">
-                    <TextBlock x:Name="TabLoadingTitle"
-                               FontSize="16" FontWeight="SemiBold"
-                               TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                    <TextBlock x:Name="TabLoadingHint" Margin="0,8,0,0"
-                               FontSize="12" TextWrapping="Wrap"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                </StackPanel>
+                <Grid>
+                    <!-- 加载中：静态的列表占位，一个元素画完所有行。 -->
+                    <DockPanel x:Name="TabLoadingSkeleton" Margin="16,12,16,12">
+                        <TextBlock x:Name="TabLoadingStatus" DockPanel.Dock="Top" Margin="0,0,0,12"
+                                   FontSize="{StaticResource FileTabs.FontSizeCaption}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                        <local:ListPlaceholder Fill="{DynamicResource FileTabs.FieldFillBrush}"/>
+                    </DockPanel>
+                    <StackPanel x:Name="TabErrorPanel" Visibility="Collapsed"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                MaxWidth="420" Margin="24">
+                        <local:LucideIcon Kind="TriangleAlert" Width="32" Height="32" Margin="0,0,0,12"
+                                          Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                        <TextBlock x:Name="TabLoadingTitle"
+                                   FontSize="{StaticResource FileTabs.FontSizeSubtitle}" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                        <TextBlock x:Name="TabLoadingHint" Margin="0,8,0,0"
+                                   FontSize="{StaticResource FileTabs.FontSizeCaption}"
+                                   TextWrapping="Wrap" TextAlignment="Center"
+                                   Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                    </StackPanel>
+                </Grid>
             </Border>
 
             <!-- Access history drawer: takes the bottom 20% of the body,
                  leaving the active file view visible above it. -->
             <!-- 历史抽屉内容在首次打开时创建，见 MainWindow.EnsureHistoryPanel。 -->
             <Border x:Name="HistoryPanel" Grid.Row="1" Grid.Column="0"
-                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                    Background="{DynamicResource FileTabs.SurfaceBrush}"
+                    BorderBrush="{DynamicResource FileTabs.DividerBrush}"
                     BorderThickness="0,1,0,0"
                     Visibility="Collapsed"/>
 
@@ -1244,7 +1346,7 @@
                     Grid.RowSpan="2"
                     MinWidth="220"
                     Background="{DynamicResource SolidBackgroundFillColorQuarternaryBrush}"
-                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    BorderBrush="{DynamicResource FileTabs.DividerBrush}"
                     BorderThickness="1,0,0,0" Visibility="Collapsed"/>
         </Grid>
 

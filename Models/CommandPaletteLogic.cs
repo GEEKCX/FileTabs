@@ -8,6 +8,7 @@ public enum CommandPaletteKind
     Workspace,
     Tab,
     Recent,
+    Bookmark,
 }
 
 /// <summary>
@@ -27,6 +28,7 @@ public sealed record CommandPaletteItem(
         CommandPaletteKind.Workspace => "工作区",
         CommandPaletteKind.Tab => "标签",
         CommandPaletteKind.Recent => "最近",
+        CommandPaletteKind.Bookmark => "书签",
         _ => "其他",
     };
 }
@@ -54,7 +56,7 @@ public static class CommandPaletteLogic
     public const int MaxResults = 60;
 
     public static IReadOnlyList<CommandPaletteItem> Filter(
-        IEnumerable<CommandPaletteItem> items, string? query)
+        IEnumerable<CommandPaletteItem> items, string? query, bool keepOrder = false)
     {
         var normalized = Normalize(query);
         var tokens = normalized.Length == 0
@@ -67,6 +69,9 @@ public static class CommandPaletteLogic
             if (!MatchesAllTokens(item, tokens)) continue;
             matches.Add(item);
         }
+
+        // 标签搜索、书签搜索沿用标签栏和书签栏里的顺序。
+        if (keepOrder) return matches;
 
         matches.Sort((left, right) =>
         {

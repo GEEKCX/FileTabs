@@ -121,6 +121,7 @@ internal sealed class DualPaneController
             ? Visibility.Visible
             : Visibility.Collapsed;
         _window.SyncPaneButton.IsChecked = _secondPaneVisible && AppSettings.Current.SyncSecondPane;
+        _window.ExtensionToolbarCoordinator.UpdateExtensionToolbarLayout();
     }
 
     internal void SyncPaneButton_Click(object sender, RoutedEventArgs e)
@@ -296,7 +297,8 @@ internal sealed class DualPaneController
         // 副窗格不再重复一棵原生导航树：窗口不宽时主窗格那棵已经够用，
         // 两栏里各来一棵会把内容区挤成四栏。导航树只留主窗格那一棵。
         tab.SuppressNativeNavigationPane = true;
-        tab.SetShortcutResolver(_window.ShortcutRouter.IsShellWindowShortcut);
+        // 副窗格里的快捷键与主窗格共用同一入口，按焦点窗格分发。
+        tab.ShellShortcutHandler = _window.ShortcutRouter.HandleShellKey;
         _secondary = tab;
         tab.NavigationStateChanged += (_, _) => SyncSecondaryNavigationBar();
         tab.NavigationCompleted += (_, _) =>
@@ -313,11 +315,6 @@ internal sealed class DualPaneController
         // 副窗格的空白双击同样弹收藏夹菜单，触发窗格就是副窗格自己。
         tab.BlankAreaDoubleClicked += (_, _) => _window.FavoritesMenuController.ShowFor(tab);
         tab.ShellPointerPressed += (_, _) => _window.FavoritesMenuController.CloseIfOpen();
-        // Alt/Ctrl + 方向键作用于副窗格自己的历史或焦点窗格，由统一映射分发；
-        // 绝不能走 CycleTabBy——副窗格不在标签体系里。
-        tab.ShortcutRequested += _window.ShortcutRouter.HandleShellDirectionShortcut;
-        // Ctrl+T/W/F/L… 是窗口级动作，与主窗格共用同一入口。
-        tab.ShellShortcutRequested += _window.ShortcutRouter.HandleShellShortcut;
         _window.FileCommandCoordinator.AttachQuickLookKeys(tab);
         // 副窗格的选中变化同样要刷状态栏与文件按钮（焦点在副窗格时）。
         tab.SelectionStateChanged += (_, _) =>
@@ -481,6 +478,10 @@ internal sealed class DualPaneController
     /// </summary>
     private void ApplySplitColumns()
     {
+        // 只剩一栏时，左栏标题和主地址栏重复，收起来。
+        _window.EnsureSplitPane().PrimaryNavBar.Visibility =
+            _collapsedForWidth ? Visibility.Collapsed : Visibility.Visible;
+        SyncPrimaryHeader();
         if (_collapsedForWidth)
         {
             _window.SplitSplitterColumn.Width = new GridLength(0);
@@ -536,8 +537,7 @@ internal sealed class DualPaneController
         _secondary?.ApplyPreviewPaneVisibility(target.Preview);
         _active?.ApplyDetailsPaneVisibility(target.Details);
         _secondary?.ApplyDetailsPaneVisibility(target.Details);
-        _window.BookmarkBar.Visibility =
-            target.Bookmark ? Visibility.Visible : Visibility.Collapsed;
+        _window.ChromeLayout.SetBookmarkBarVisible(target.Bookmark);
     }
 
     /// <summary>
@@ -614,12 +614,9 @@ internal sealed class DualPaneController
         _window.FileCommandCoordinator.SyncSelectionButtonsAndStatusBar();
     }
 
-    /// <summary>非活动窗格导航条的透明度：降一档对比，仍能读清路径。</summary>
-    private const double InactivePaneChromeOpacity = 0.7;
-
     /// <summary>
-    /// 把焦点状态接到视觉上：活动窗格顶部 2px 强调线，另一侧回落到分割线色；
-    /// 副窗格导航条在非活动时压一档透明度。两个样式只有画刷与边宽相同，
+    /// 把焦点状态接到视觉上：活动窗格顶部 2px 强调线，另一侧的标题降为次要色。
+    /// 两个样式边宽相同，
     /// 切换焦点不改布局，shell 视图不会因此重建或重排。
     /// </summary>
     private void UpdatePaneFocusVisuals()
@@ -631,15 +628,32 @@ internal sealed class DualPaneController
         }
         _window.SplitLeftFrame.Style = _secondaryHasFocus ? inactive : active;
         _window.SplitRightFrame.Style = _secondaryHasFocus ? active : inactive;
-        _window.SecondaryNavBar.Opacity = _secondaryHasFocus ? 1 : InactivePaneChromeOpacity;
+        _window.EnsureSplitPane().SetFocusedPane(_secondaryHasFocus);
+        _window.SyncViewModeIcon();
+    }
+
+    private static (string Name, string Parent, string Full) DescribeForHeader(BrowserTab tab)
+    {
+        var path = tab.CurrentPath ?? string.Empty;
+        var full = AddressOmniboxController.ShellDisplayName(path, tab.CurrentLocation?.Name ?? tab.Title);
+        var (name, parent) = BreadcrumbCollapse.SplitForHeader(path, full);
+        return (name, parent, full);
+    }
+
+    /// <summary>左栏标题跟随当前激活标签；双栏没开时什么都不做。</summary>
+    internal void SyncPrimaryHeader()
+    {
+        if (!_secondPaneVisible || _active is not { } tab) return;
+        var (name, parent, full) = DescribeForHeader(tab);
+        _window.EnsureSplitPane().SetPrimaryPath(name, parent, full);
     }
 
     private void SyncSecondaryNavigationBar()
     {
         if (_secondary is not { } tab) return;
         var log = tab.Browser?.NavigationLog;
-        _window.SecondaryPathText.Text = AddressOmniboxController.ShellDisplayName(
-            tab.CurrentPath, tab.CurrentLocation?.Name ?? tab.Title);
+        var (name, parent, full) = DescribeForHeader(tab);
+        _window.EnsureSplitPane().SetSecondaryPath(name, parent, full);
         _window.SecondaryBackButton.IsEnabled =
             tab.Browser is not null && (log?.CanNavigateBackward ?? false);
         _window.SecondaryForwardButton.IsEnabled =
@@ -683,11 +697,41 @@ internal sealed class DualPaneController
     }
 
     // 窄栏不做面包屑：整条路径栏单击进入编辑，Enter 提交 / Escape 取消，
-    // 不弹自动补全（主地址栏的能力，副窗格不接 Ctrl+L）。
+    // 不弹自动补全（主地址栏的能力）。焦点在副窗格时 Ctrl+L 也编辑这里。
     internal void SecondaryPathText_Click(object sender, MouseButtonEventArgs e)
         => BeginSecondaryPathEdit();
 
-    private void BeginSecondaryPathEdit()
+    internal bool IsSecondaryFocused => _secondaryHasFocus && IsSecondPaneDisplayed;
+
+    /// <summary>按键来自哪个窗格，就把焦点标记对齐到哪个窗格。</summary>
+    internal void NoteShellKeySource(BrowserTab tab)
+    {
+        if (ReferenceEquals(tab, _secondary)) OnSecondaryShellFocusEntered();
+        else OnPrimaryShellFocusEntered();
+    }
+
+    internal void FocusPane(bool secondary)
+    {
+        if (secondary && IsSecondPaneDisplayed && _secondary is { } tab)
+        {
+            OnSecondaryShellFocusEntered();
+            tab.FocusShellView();
+            return;
+        }
+        OnPrimaryShellFocusEntered();
+        _active?.FocusShellView();
+    }
+
+    internal void ToggleSync()
+    {
+        if (!_secondPaneVisible) return;
+        _window.SyncPaneButton.IsChecked = !AppSettings.Current.SyncSecondPane;
+        SyncPaneButton_Click(_window.SyncPaneButton, new RoutedEventArgs());
+    }
+
+    internal void NavigateSecondaryTo(string path) => NavigateSecondary(path);
+
+    internal void BeginSecondaryPathEdit()
     {
         if (_secondary is null) return;
         // 编辑框里放原始 parsing name（含 shell GUID），提交时原样导航。
@@ -710,11 +754,13 @@ internal sealed class DualPaneController
         {
             NavigateSecondary(_window.SecondaryPathBox.Text.Trim());
             EndSecondaryPathEdit();
+            _secondary?.FocusShellView();
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
         {
             EndSecondaryPathEdit();
+            _secondary?.FocusShellView();
             e.Handled = true;
         }
     }

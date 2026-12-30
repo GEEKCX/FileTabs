@@ -121,7 +121,10 @@ public sealed class ExtensionSettingsLogicTests
     {
         var fixedToolbarIcons = new HashSet<LucideIconKind>
         {
-            LucideIconKind.PanelRight,
+            LucideIconKind.List,
+            LucideIconKind.LayoutGrid,
+            LucideIconKind.ArrowLeftRight,
+            LucideIconKind.ChevronsRight,
             LucideIconKind.FolderPlus,
             LucideIconKind.Scissors,
             LucideIconKind.Copy,

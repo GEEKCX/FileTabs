@@ -240,8 +240,16 @@ internal sealed class NavigationHistory
         _window.HistorySearchBox.Focus();
     }
 
+    /// <summary>Ctrl+H 再按一次收起历史记录。</summary>
+    internal void ToggleHistoryPage()
+    {
+        if (_window.HistoryPanel.Visibility == Visibility.Visible) CloseHistoryPage();
+        else ShowHistoryPage();
+    }
+
     private void CloseHistoryPage()
     {
+        var hadFocus = _window.HistoryPanel.IsKeyboardFocusWithin;
         _window.BodyRow.Height = new GridLength(1, GridUnitType.Star);
         _window.HistoryRow.Height = new GridLength(0);
         _window.HistoryPanel.Visibility = Visibility.Collapsed;
@@ -251,6 +259,7 @@ internal sealed class NavigationHistory
             _window.HistoryItems.ItemsSource = null;
         }
         if (_active is null && _tabs.Count > 0) _window.TabStripController.ActivateTab(_tabs[0]);
+        if (hadFocus) _window.FileCommandCoordinator.FocusFocusedShellView();
     }
 
     internal void HistoryPageClose_Click(object sender, RoutedEventArgs e) => CloseHistoryPage();

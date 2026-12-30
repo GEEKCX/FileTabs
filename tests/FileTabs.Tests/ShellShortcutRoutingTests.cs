@@ -70,22 +70,28 @@ public class ShellShortcutRoutingTests
     }
 
     [Fact]
-    public void IsRoutableToWindow_AcceptsCtrlAndCtrlShift()
+    public void Resolve_LeavesTextNavigationAndEnterToTextBoxes()
     {
-        Assert.True(ShellShortcutRouting.IsRoutableToWindow((int)ModifierKeys.Control));
-        Assert.True(ShellShortcutRouting.IsRoutableToWindow(
-            (int)(ModifierKeys.Control | ModifierKeys.Shift)));
+        var bindings = ShortcutDescriber.Normalize(null);
+        Assert.Null(ShellShortcutRouting.Resolve(bindings, ModifierKeys.Control, Key.Right, textEditing: true));
+        Assert.Null(ShellShortcutRouting.Resolve(bindings, ModifierKeys.Control, Key.Enter, textEditing: true));
+        Assert.Equal(ShortcutAction.NextTab,
+            ShellShortcutRouting.Resolve(bindings, ModifierKeys.Control, Key.Tab, textEditing: true));
+        Assert.Equal(ShortcutAction.OpenInNewTab,
+            ShellShortcutRouting.Resolve(bindings, ModifierKeys.Control, Key.Enter, textEditing: false));
     }
 
     [Theory]
-    [InlineData((int)ModifierKeys.Shift)]
-    [InlineData((int)ModifierKeys.Alt)]
-    [InlineData((int)(ModifierKeys.Control | ModifierKeys.Alt))]
-    [InlineData((int)(ModifierKeys.Control | ModifierKeys.Windows))]
-    public void IsRoutableToWindow_RejectsOtherModifiers(int modifiers)
-    {
-        Assert.False(ShellShortcutRouting.IsRoutableToWindow(modifiers));
-    }
+    [InlineData(0x09, Key.Tab)]
+    [InlineData(0x21, Key.PageUp)]
+    [InlineData(0x22, Key.PageDown)]
+    [InlineData(0x31, Key.D1)]
+    [InlineData(0xBB, Key.OemPlus)]
+    [InlineData(0xBD, Key.OemMinus)]
+    [InlineData(0xBC, Key.OemComma)]
+    [InlineData(0x0D, Key.Enter)]
+    public void KeyFromVirtualKey_CoversNewKeys(int vk, Key expected)
+        => Assert.Equal(expected, ShellShortcutRouting.KeyFromVirtualKey(vk));
 
     [Fact]
     public void TextEditingClaimsArrow_KeepsCtrlAndAltArrowsInsideTextBoxes()
@@ -118,7 +124,15 @@ public class ShellShortcutRoutingTests
     [InlineData(ModifierKeys.Control, Key.Z, false)]
     [InlineData(ModifierKeys.Control | ModifierKeys.Shift, Key.C, true)]
     [InlineData(ModifierKeys.Shift, Key.T, false)]     // 只有 Shift 不会触发
-    [InlineData(ModifierKeys.Alt, Key.T, false)]       // Alt+字母两条路径都不分发
+    [InlineData(ModifierKeys.Alt, Key.T, true)]
+    [InlineData(ModifierKeys.Control, Key.Tab, true)]
+    [InlineData(ModifierKeys.Control | ModifierKeys.Shift, Key.PageUp, true)]
+    [InlineData(ModifierKeys.None, Key.F7, true)]
+    [InlineData(ModifierKeys.None, Key.F2, false)]     // 重命名
+    [InlineData(ModifierKeys.None, Key.T, false)]
+    [InlineData(ModifierKeys.Alt, Key.F4, false)]
+    [InlineData(ModifierKeys.Alt, Key.Tab, false)]
+    [InlineData(ModifierKeys.Alt, Key.Enter, false)]
     [InlineData(ModifierKeys.Control | ModifierKeys.Alt, Key.T, false)]
     public void IsSupportedShortcutBinding_MatchesWhatRoutingCanDispatch(
         ModifierKeys modifiers, Key key, bool expected)
@@ -133,9 +147,5 @@ public class ShellShortcutRoutingTests
             ModifierKeys.Control | ModifierKeys.Alt, Key.Left));
         Assert.False(ShellShortcutRouting.IsSupportedShortcutBinding(
             ModifierKeys.Control | ModifierKeys.Windows, Key.T));
-        Assert.False(ShellShortcutRouting.IsSupportedShortcutBinding(
-            ModifierKeys.Alt, Key.F5));
-        Assert.False(ShellShortcutRouting.IsSupportedShortcutBinding(
-            ModifierKeys.Control, Key.Tab));
     }
 }

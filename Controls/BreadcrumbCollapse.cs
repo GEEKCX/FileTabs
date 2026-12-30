@@ -7,10 +7,20 @@ public sealed record BreadcrumbSegment(
     string Path,
     string Label,
     int TextStart,
-    int TextLength);
+    int TextLength)
+{
+    /// <summary>整条路径的首段：前面不画分隔箭头。</summary>
+    public bool IsFirst { get; init; }
+
+    /// <summary>当前所在的文件夹，显示时加重。</summary>
+    public bool IsLast { get; init; }
+}
 
 /// <summary>折叠省略段：点击弹出被隐藏层级的菜单。</summary>
-public sealed record BreadcrumbEllipsis(IReadOnlyList<BreadcrumbSegment> HiddenSegments);
+public sealed record BreadcrumbEllipsis(IReadOnlyList<BreadcrumbSegment> HiddenSegments)
+{
+    public bool IsFirst => HiddenSegments.Count > 0 && HiddenSegments[0].IsFirst;
+}
 
 /// <summary>
 /// 折叠计算结果。<see cref="HiddenStart"/> &lt; 0 表示全部可见；
@@ -215,6 +225,20 @@ public static class BreadcrumbCollapse
         }
         folders.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         return new SiblingFolderListing(folders, Failed: false);
+    }
+
+    /// <summary>
+    /// 窗格标题：文件夹名在前，上级路径在后。盘符根目录与虚拟位置只有名字。
+    /// </summary>
+    public static (string Name, string Parent) SplitForHeader(string? path, string displayText)
+    {
+        if (string.IsNullOrEmpty(path) || !IsFileSystemPath(path)) return (displayText, string.Empty);
+        var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var cut = trimmed.LastIndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+        if (cut <= 1 || cut == trimmed.Length - 1) return (path, string.Empty);
+        var parent = trimmed[..cut];
+        if (parent.Length == 2 && parent[1] == ':') parent += Path.DirectorySeparatorChar;
+        return (trimmed[(cut + 1)..], parent);
     }
 
     /// <summary>菜单项与当前段是不是同一路径（忽略结尾分隔符与大小写）。</summary>

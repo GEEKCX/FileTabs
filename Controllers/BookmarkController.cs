@@ -48,8 +48,30 @@ internal sealed class BookmarkController
     {
         _window = window;
         _bookmarks.CollectionChanged += (_, _) =>
+        {
             _window.BookmarkEmptyHint.Visibility =
                 _bookmarks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RefreshCurrent();
+        };
+    }
+
+    private string _currentPath = string.Empty;
+
+    /// <summary>标出指向当前目录的书签。</summary>
+    internal void MarkCurrent(string path)
+    {
+        if (string.Equals(_currentPath, path, StringComparison.OrdinalIgnoreCase)) return;
+        _currentPath = path;
+        RefreshCurrent();
+    }
+
+    private void RefreshCurrent()
+    {
+        foreach (var bookmark in _bookmarks)
+        {
+            bookmark.IsCurrent = _currentPath.Length > 0
+                && BreadcrumbCollapse.IsSameFolder(bookmark.Path ?? string.Empty, _currentPath);
+        }
     }
 
     /// <summary>书签运行时集合；窗口与其它领域只读它，增删一律走这里。</summary>
@@ -110,6 +132,26 @@ internal sealed class BookmarkController
         var index = _bookmarks.IndexOf(bookmark);
         if (index >= 0) _bookmarks[index] = bookmark;
         SaveBookmarks();
+    }
+
+    /// <summary>把标签当前所在的文件夹加入书签，返回新增数量。已存在的跳过。</summary>
+    internal int AddBookmarksFor(IEnumerable<BrowserTab> tabs)
+    {
+        var added = 0;
+        foreach (var tab in tabs)
+        {
+            var path = tab.CurrentPath;
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            if (_bookmarks.Any(b => BreadcrumbCollapse.IsSameFolder(b.Path ?? string.Empty, path))) continue;
+            var name = AddressOmniboxController.ShellFallbackNames.TryGetValue(path, out var known)
+                ? known
+                : tab.Title;
+            if (string.IsNullOrWhiteSpace(name)) name = path;
+            _bookmarks.Add(new Bookmark { Name = name, Path = path, IsFolder = true });
+            added++;
+        }
+        if (added > 0) SaveBookmarks();
+        return added;
     }
 
     internal void BookmarkBar_DragOver(object sender, DragEventArgs e)
@@ -305,13 +347,13 @@ internal sealed class BookmarkController
 
     /// <summary>把"显示书签栏"设置套到控件上；启动套用外观时调用。</summary>
     internal void ApplyBookmarkBarVisibility(bool visible)
-        => _window.BookmarkBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        => _window.ChromeLayout.SetBookmarkBarVisible(visible);
 
     internal void ShowBookmarkBar_Changed(object sender, RoutedEventArgs e)
     {
         if (!_window.IsLoaded || _window.IsApplyingAppearanceSettings) return;
         var visible = _window.ShowBookmarkBarMenuItem.IsChecked;
-        _window.BookmarkBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        _window.ChromeLayout.SetBookmarkBarVisible(visible);
         AppSettings.Current.ShowBookmarkBar = visible;
         AppStorage.SaveSettings(AppSettings.Current);
         // 双栏两栏都在显示时书签栏被临时隐藏；菜单勾选照常记录用户选择，

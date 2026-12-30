@@ -84,24 +84,41 @@ Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常�
 
 ## 常用快捷键
 
+标签、地址栏和书签沿用 Chrome 的按键，文件与视图操作沿用资源管理器的按键。
+
 | 快捷键 | 功能 |
 |---|---|
 | `Ctrl+T` / `Ctrl+W` | 新建 / 关闭当前标签 |
 | `Ctrl+Shift+T` | 重开最近关闭的标签 |
-| `Ctrl+Left` / `Ctrl+Right` | 切换到左侧 / 右侧标签 |
-| `Alt+Left` / `Alt+Right` | 当前标签后退 / 前进 |
-| `Ctrl+L` | 聚焦统一地址栏（路径 / `>` 命令 / 搜索） |
-| `Ctrl+F` | 全局搜索 |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 切换到右侧 / 左侧标签（也可用 `Ctrl+PgDn` / `Ctrl+PgUp`、`Ctrl+→` / `Ctrl+←`） |
+| `Ctrl+1…8` / `Ctrl+9` | 切换到第 1–8 个 / 最后一个标签 |
+| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | 向左 / 向右移动当前标签 |
+| `Ctrl+Shift+A` | 搜索已打开的标签 |
+| `Ctrl+Shift+K` | 复制当前标签 |
+| `Ctrl+Enter` | 在新标签打开选中的文件夹 |
+| `Alt+←` / `Alt+→` / `Alt+↑` | 后退 / 前进 / 上一级 |
+| `Alt+Home` | 回到主页（新标签默认位置） |
+| `Ctrl+L` / `Alt+D` / `F4` | 聚焦统一地址栏（路径 / `>` 命令 / 搜索），`Alt+Enter` 在新标签打开 |
+| `Ctrl+F` / `F3` / `Ctrl+E` | 全局搜索 |
+| `F6` | 在地址栏、搜索框和文件列表间切换焦点 |
+| `Ctrl+D` / `Ctrl+Shift+D` | 将当前文件夹 / 所有标签加入书签 |
+| `Ctrl+Shift+B` / `Ctrl+Shift+O` | 显示或隐藏书签栏 / 搜索书签 |
 | `Ctrl+Shift+P` | 打开命令面板 |
 | `Ctrl+S` / `Ctrl+O` | 保存 / 切换命名工作区 |
-| `Ctrl+H` | 浏览历史 |
+| `Ctrl+H` | 打开 / 关闭浏览历史 |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | 放大 / 缩小图标 / 恢复详细信息视图 |
+| `Ctrl+Shift+1…8` | 切换视图模式（同资源管理器） |
+| `Alt+P` / `Alt+Shift+P` / `Ctrl+B` | 显示或隐藏预览窗格 / 详细信息窗格 / 侧边栏 |
+| `Ctrl+Shift+S` | 开启 / 关闭双栏视图 |
 | `Ctrl+Shift+C` / `Ctrl+Shift+M` | 复制 / 移动选中项到另一窗格（双栏） |
+| `Alt+Shift+C` | 复制当前路径 |
 | `Ctrl+Q` | QuickLook 快速预览（开启扩展后） |
 | `Space` | 用本机 QuickLook 预览（开启扩展且 QuickLook 运行中） |
 | `Shift+CapsLock` | 唤起 DropPoint 拖放中转（开启扩展后） |
 | `Ctrl+R` / `F5` | 原生刷新当前焦点窗格 |
+| `Alt+F` / `Ctrl+,` / `F1` | 打开更多操作菜单 / 设置 / 快捷键列表 |
 
-全部窗口级快捷键均可在 **设置 → 快捷键** 中重新绑定并即时生效。
+窗口级快捷键可在 **设置 → 快捷键** 中重新绑定并即时生效，完整列表见[详细说明](docs/README-detailed.md#快捷键)。
 
 ## 安装与下载
 

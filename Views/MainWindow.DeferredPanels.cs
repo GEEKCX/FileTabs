@@ -54,14 +54,11 @@ public partial class MainWindow
     internal Grid SplitLeftPane => EnsureSplitPane().SplitLeftPane;
     internal GridSplitter SplitPaneSplitter => EnsureSplitPane().SplitPaneSplitter;
     internal Border SplitRightFrame => EnsureSplitPane().SplitRightFrame;
-    internal Border SecondaryNavBar => EnsureSplitPane().SecondaryNavBar;
     internal Button SecondaryBackButton => EnsureSplitPane().SecondaryBackButton;
     internal Button SecondaryForwardButton => EnsureSplitPane().SecondaryForwardButton;
     internal Button SecondaryUpButton => EnsureSplitPane().SecondaryUpButton;
-    internal Button SecondaryRefreshButton => EnsureSplitPane().SecondaryRefreshButton;
     internal Border SecondaryPathArea => EnsureSplitPane().SecondaryPathArea;
-    internal TextBlock SecondaryPathText => EnsureSplitPane().SecondaryPathText;
-    internal Wpf.Ui.Controls.TextBox SecondaryPathBox => EnsureSplitPane().SecondaryPathBox;
+    internal System.Windows.Controls.TextBox SecondaryPathBox => EnsureSplitPane().SecondaryPathBox;
     internal Grid SplitRightPane => EnsureSplitPane().SplitRightPane;
 
     internal Wpf.Ui.Controls.TextBox HistorySearchBox => EnsureHistoryPanel().HistorySearchBox;

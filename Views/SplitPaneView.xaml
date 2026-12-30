@@ -1,8 +1,20 @@
 <UserControl x:Class="FileTabs.SplitPaneView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:local="clr-namespace:FileTabs">
+    <UserControl.Resources>
+        <Style x:Key="PaneHeader" TargetType="Border">
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Padding" Value="6,0"/>
+            <Setter Property="Background" Value="{DynamicResource FileTabs.SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.DividerBrush}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        </Style>
+        <Style x:Key="PaneButton" TargetType="Button" BasedOn="{StaticResource FileTabs.CommandButton}">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+        </Style>
+    </UserControl.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="SplitLeftColumn" Width="*" MinWidth="240"/>
@@ -12,7 +24,15 @@
 
         <Border x:Name="SplitLeftFrame" Grid.Column="0"
                 Style="{DynamicResource InactivePaneFrameStyle}">
-            <Grid x:Name="SplitLeftPane"/>
+            <DockPanel LastChildFill="True">
+                <!-- 与右栏导航条同高，两边列表顶端对齐。导航仍用主地址栏。 -->
+                <Border x:Name="PrimaryNavBar" DockPanel.Dock="Top" Style="{StaticResource PaneHeader}">
+                    <TextBlock x:Name="PrimaryPathText" VerticalAlignment="Center" Margin="8,0"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"><Run x:Name="PrimaryNameRun" FontWeight="SemiBold"/><Run Text=" " FontSize="16"/><Run x:Name="PrimaryParentRun" FontSize="12" Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/></TextBlock>
+                </Border>
+                <Grid x:Name="SplitLeftPane"/>
+            </DockPanel>
         </Border>
 
         <GridSplitter x:Name="SplitPaneSplitter" Grid.Column="1"
@@ -26,56 +46,59 @@
         <Border x:Name="SplitRightFrame" Grid.Column="2"
                 Style="{DynamicResource InactivePaneFrameStyle}">
             <DockPanel LastChildFill="True">
-                <Border x:Name="SecondaryNavBar" DockPanel.Dock="Top" Height="38" Padding="4,0"
-                        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                        BorderThickness="0,0,0,1">
+                <Border x:Name="SecondaryNavBar" DockPanel.Dock="Top" Style="{StaticResource PaneHeader}">
                     <DockPanel LastChildFill="True">
                         <Button x:Name="SecondaryBackButton" DockPanel.Dock="Left"
-                                Style="{StaticResource FileTabs.CommandButton}"
+                                Style="{StaticResource PaneButton}"
                                 Click="SecondaryBack_Click" ToolTip="后退"
                                 AutomationProperties.Name="后退">
-                            <local:LucideIcon Kind="ArrowLeft" Width="12" Height="12"/>
+                            <local:LucideIcon Kind="ArrowLeft" Width="16" Height="16"/>
                         </Button>
                         <Button x:Name="SecondaryForwardButton" DockPanel.Dock="Left"
-                                Style="{StaticResource FileTabs.CommandButton}"
+                                Style="{StaticResource PaneButton}"
                                 Click="SecondaryForward_Click" ToolTip="前进"
                                 AutomationProperties.Name="前进">
-                            <local:LucideIcon Kind="ArrowRight" Width="12" Height="12"/>
+                            <local:LucideIcon Kind="ArrowRight" Width="16" Height="16"/>
                         </Button>
                         <Button x:Name="SecondaryUpButton" DockPanel.Dock="Left"
-                                Style="{StaticResource FileTabs.CommandButton}"
+                                Style="{StaticResource PaneButton}"
                                 Click="SecondaryUp_Click" ToolTip="上一级"
                                 AutomationProperties.Name="上一级">
-                            <local:LucideIcon Kind="ArrowUp" Width="12" Height="12"/>
+                            <local:LucideIcon Kind="ArrowUp" Width="16" Height="16"/>
                         </Button>
-                        <Button x:Name="SecondaryRefreshButton" DockPanel.Dock="Right"
-                                Style="{StaticResource FileTabs.CommandButton}"
+                        <Button x:Name="SecondaryRefreshButton" DockPanel.Dock="Right" Margin="0"
+                                Style="{StaticResource PaneButton}"
                                 Click="SecondaryRefresh_Click" ToolTip="刷新"
                                 AutomationProperties.Name="刷新">
-                            <local:LucideIcon Kind="RefreshCw" Width="12" Height="12"/>
+                            <local:LucideIcon Kind="RefreshCw" Width="16" Height="16"/>
                         </Button>
-                        <Grid Margin="4,2,0,2">
+                        <Grid Margin="2,3,4,3">
                             <Border x:Name="SecondaryPathArea"
-                                    Background="Transparent"
                                     Cursor="IBeam"
                                     MouseLeftButtonUp="SecondaryPathText_Click"
                                     ToolTip="点击编辑路径">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Setter Property="CornerRadius" Value="{StaticResource FileTabs.RadiusSmall}"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource FileTabs.SurfaceHoverBrush}"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                                 <TextBlock x:Name="SecondaryPathText"
-                                           VerticalAlignment="Center" Margin="8,0"
+                                           VerticalAlignment="Center" Margin="6,0"
                                            TextTrimming="CharacterEllipsis"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"><Run x:Name="SecondaryNameRun" FontWeight="SemiBold"/><Run Text=" " FontSize="16"/><Run x:Name="SecondaryParentRun" FontSize="12" Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/></TextBlock>
                             </Border>
-                            <ui:TextBox x:Name="SecondaryPathBox"
-                                        VerticalAlignment="Stretch"
-                                        Padding="6,0"
-                                        VerticalContentAlignment="Center"
-                                        Visibility="Collapsed"
-                                        SelectionBrush="{DynamicResource AccentFillColorDefaultBrush}"
-                                        SelectionTextBrush="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
-                                        SelectionOpacity="1"
-                                        KeyDown="SecondaryPathBox_KeyDown"
-                                        LostFocus="SecondaryPathBox_LostFocus"/>
+                            <TextBox x:Name="SecondaryPathBox"
+                                     VerticalAlignment="Stretch"
+                                     Padding="6,0"
+                                     Visibility="Collapsed"
+                                     KeyDown="SecondaryPathBox_KeyDown"
+                                     LostFocus="SecondaryPathBox_LostFocus"/>
                         </Grid>
                     </DockPanel>
                 </Border>

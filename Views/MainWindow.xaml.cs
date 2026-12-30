@@ -115,14 +115,11 @@ public partial class MainWindow : FluentWindow
         Activated += (_, _) => FileCommandCoordinator.UpdatePasteButton();
 
         Loaded += (_, _) => Startup();
-        ThemeManager.ThemeApplied += RefreshSearchBoxThemeBrushes;
-        Closed += (_, _) => ThemeManager.ThemeApplied -= RefreshSearchBoxThemeBrushes;
         ToolbarMenu.Opened += (_, _) => SyncToolbarMenuState();
         SizeChanged += (_, _) => OmniboxSearchCoordinator.UpdateSearchLayout();
         // 双栏随窗口宽度折叠/展开：只有阈值比较，没跨过滞回阈值时立即返回。
         SizeChanged += (_, _) => DualPaneController.OnWindowWidthChanged(ActualWidth);
-        // 扩展图标只在开关变化时重建，窗口缩放这里只算可见数量。
-        SizeChanged += (_, _) => ExtensionToolbarCoordinator.UpdateExtensionToolbarLayout();
+        InitializeChrome();
         ExtensionToolbarCoordinator.InitializeExtensionUi();
         // 用 TitleBar 自己的 SizeChanged：窗口的 SizeChanged 里 ActualWidth
         // 还是上一次布局的值，拖窗口时会一直落后一步，右边按钮会被挤出去。
@@ -140,6 +137,7 @@ public partial class MainWindow : FluentWindow
         // 副窗格的 shell 子类化和 COM 对象不依赖窗口关闭流程，统一在这里释放。
         Closed += (_, _) => DualPaneController.DisposeSecondary();
         PreviewKeyDown += OnPreviewKeyDown;
+        ShortcutRouter.AttachHints();
         PreviewMouseDown += MainWindow_PreviewMouseDown;
         Deactivated += (_, _) => AddressOmniboxController.CancelBreadcrumbInteraction();
         SourceInitialized += (_, _) => ((HwndSource?)PresentationSource.FromVisual(this))?.AddHook(WndProcHook);
@@ -455,30 +453,19 @@ public partial class MainWindow : FluentWindow
             return IntPtr.Zero;
         }
 
-        if (msg != WM_KEYDOWN) return IntPtr.Zero;
-
-        // 按住不放的重复键（lParam bit 30）不重复触发快捷键。
-        if (((long)lParam & (1L << 30)) != 0) return IntPtr.Zero;
+        const int WM_SYSKEYDOWN = 0x0104;
+        if (msg is not (WM_KEYDOWN or WM_SYSKEYDOWN)) return IntPtr.Zero;
 
         // GetKeyState, not Keyboard.Modifiers: this runs before WPF's input
         // system has processed the key, so the WPF state can still be stale.
-        var control = (GetKeyState(VkControlKey) & 0x8000) != 0;
-        var alt = (GetKeyState(VkAltKey) & 0x8000) != 0;
-        if (!control && !alt) return IntPtr.Zero;
-        var shift = (GetKeyState(VkShiftKey) & 0x8000) != 0;
         var modifiers = ModifierKeys.None;
-        if (control) modifiers |= ModifierKeys.Control;
-        if (alt) modifiers |= ModifierKeys.Alt;
-        if (shift) modifiers |= ModifierKeys.Shift;
-        var key = ShortcutRouter.ToKey((int)wParam);
-        var textEditingFocus = Keyboard.FocusedElement
-            is System.Windows.Controls.Primitives.TextBoxBase
-            or System.Windows.Controls.PasswordBox;
-        if (ShellShortcutRouting.TextEditingClaimsArrow(textEditingFocus, key, modifiers))
-        {
-            return IntPtr.Zero;
-        }
-        if (ShortcutRouter.DispatchShortcut(modifiers, key, shift)) handled = true;
+        if ((GetKeyState(VkControlKey) & 0x8000) != 0) modifiers |= ModifierKeys.Control;
+        if ((GetKeyState(VkAltKey) & 0x8000) != 0) modifiers |= ModifierKeys.Alt;
+        if ((GetKeyState(VkShiftKey) & 0x8000) != 0) modifiers |= ModifierKeys.Shift;
+        if ((GetKeyState(0x5B) & 0x8000) != 0 || (GetKeyState(0x5C) & 0x8000) != 0) return IntPtr.Zero;
+        // lParam bit 30 表示按住不放产生的重复键。
+        if (ShortcutRouter.HandleWindowKey((int)wParam, modifiers, ((long)lParam & (1L << 30)) != 0))
+            handled = true;
         return IntPtr.Zero;
     }
 
@@ -648,7 +635,6 @@ public partial class MainWindow : FluentWindow
         }
         StartupTiming.Mark("theme-apply-begin");
         ThemeManager.Apply(parsedTheme);
-        RefreshSearchBoxThemeBrushes();
         StartupTiming.Mark("theme-apply-end");
         foreach (var tab in AllTabs())
         {
@@ -679,35 +665,6 @@ public partial class MainWindow : FluentWindow
         finally
         {
             IsApplyingAppearanceSettings = false;
-        }
-    }
-
-    /// <summary>
-    /// Wpf.Ui 4.3.0 的 TextBox 模板在内部用 DynamicResource 读取
-    /// TextControl* 画刷；主题切换时把 FileTabs 蓝灰调色板的颜色写进
-    /// SearchBox 的局部资源，使搜索栏与地址栏保持同一色系。
-    /// </summary>
-    private void RefreshSearchBoxThemeBrushes()
-    {
-        var res = SearchBox.Resources;
-        var appResources = System.Windows.Application.Current.Resources;
-        var field = (SolidColorBrush)appResources["FileTabs.FieldFillBrush"];
-        var hover = (SolidColorBrush)appResources["FileTabs.FieldHoverBrush"];
-        var divider = (SolidColorBrush)appResources["FileTabs.DividerBrush"];
-        var muted = (SolidColorBrush)appResources["FileTabs.ChromeMutedTextBrush"];
-        SetLocalBrush(res, "TextControlBackground", field.Color);
-        SetLocalBrush(res, "TextControlBackgroundPointerOver", hover.Color);
-        SetLocalBrush(res, "TextControlBackgroundFocused", field.Color);
-        SetLocalBrush(res, "TextControlElevationBorderBrush", divider.Color);
-        SetLocalBrush(res, "ControlStrokeColorDefaultBrush", divider.Color);
-        SetLocalBrush(res, "TextControlPlaceholderForeground", muted.Color);
-    }
-
-    private static void SetLocalBrush(ResourceDictionary resources, string key, System.Windows.Media.Color color)
-    {
-        if (resources[key] is SolidColorBrush brush && !brush.IsFrozen)
-        {
-            brush.Color = color;
         }
     }
 
@@ -831,7 +788,7 @@ public partial class MainWindow : FluentWindow
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
 
     /// <summary>打开设置窗口（工具栏菜单与收藏夹菜单「选项」共用）。</summary>
-    internal void OpenSettings()
+    internal void OpenSettings(bool showShortcuts = false)
     {
         var wasDark = ThemeManager.IsDarkActive();
         var nativeCommandBar = AppSettings.Current.ShowNativeCommandBar;
@@ -844,6 +801,7 @@ public partial class MainWindow : FluentWindow
             feature => AppSettings.Current.IsExtensionEnabled(feature.Id));
         var performanceBefore = CapturePerformanceSnapshot();
         var window = new SettingsWindow { Owner = this };
+        if (showShortcuts) window.ShowShortcutsPage();
         window.ShowDialog();
         if (window.DialogResult == true)
         {
@@ -921,6 +879,7 @@ public partial class MainWindow : FluentWindow
     }
     internal void SyncToolbarMenuState()
     {
+        SyncOverflowMenuState();
         ReopenClosedTabMenuItem.IsEnabled = SessionCoordinator.RecentlyClosed.Count > 0;
         OpenTerminalMenuItem.IsEnabled = TabStripController.Active?.CurrentLocation is not null;
         QuickLookMenuItem.Visibility = AppSettings.Current.IsExtensionEnabled("quick-look")
@@ -1076,6 +1035,7 @@ public partial class MainWindow : FluentWindow
                 // The shell can be between views while navigating.
             }
         }
+        SetViewModeIcon(current);
         var isThumbnailView = current is ExplorerBrowserViewMode.Thumbnail
             or ExplorerBrowserViewMode.ThumbStrip;
         var disableThumbnails = AppSettings.Current.DisableThumbnailViews;
@@ -1108,6 +1068,7 @@ public partial class MainWindow : FluentWindow
 
     internal void RememberFolderView(BrowserTab tab, ExplorerBrowserViewMode mode, int? thumbnailSize)
     {
+        if (ReferenceEquals(tab, DualPaneController.FocusedTab)) SetViewModeIcon(mode);
         if (_applyingFolderView) return;
         var path = tab.CurrentPath;
         if (string.IsNullOrWhiteSpace(path) || path.StartsWith("::", StringComparison.Ordinal)) return;
@@ -1167,6 +1128,7 @@ public partial class MainWindow : FluentWindow
         finally
         {
             _applyingFolderView = false;
+            if (ReferenceEquals(tab, DualPaneController.FocusedTab)) SyncViewModeIcon();
         }
     }
 
@@ -1361,7 +1323,6 @@ public partial class MainWindow : FluentWindow
     private void HiddenBreadcrumb_Click(object sender, RoutedEventArgs e) => AddressOmniboxController.HiddenBreadcrumb_Click(sender, e);
 
     // NavigationHistory：最近访问与历史记录抽屉
-    private void RecentLocationsButton_Click(object sender, RoutedEventArgs e) => NavigationHistory.RecentLocationsButton_Click(sender, e);
     private void RecentLocationsList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => NavigationHistory.RecentLocationsList_PreviewMouseLeftButtonUp(sender, e);
     private void RecentLocationsList_PreviewKeyDown(object sender, KeyEventArgs e) => NavigationHistory.RecentLocationsList_PreviewKeyDown(sender, e);
     private void RecentLocationsOpenFullPage_Click(object sender, RoutedEventArgs e) => NavigationHistory.RecentLocationsOpenFullPage_Click(sender, e);
@@ -1411,7 +1372,6 @@ public partial class MainWindow : FluentWindow
     private void OpenWorkspace_Click(object sender, RoutedEventArgs e) => SessionCoordinator.OpenWorkspace_Click(sender, e);
 
     // ExtensionToolbarCoordinator
-    private void ExtensionsButton_Click(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionsButton_Click(sender, e);
     private void ExtensionToggle_Changed(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionToggle_Changed(sender, e);
     private void ExtensionOpenButton_Click(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionOpenButton_Click(sender, e);
     private void ExtensionOverflowButton_Click(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionOverflowButton_Click(sender, e);

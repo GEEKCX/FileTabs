@@ -98,6 +98,9 @@ internal sealed class AddressOmniboxController
         _addressDisplayText = _window.AddressBox.Text;
         _window.AddressBox.Tag = parsing;
         UpdateBreadcrumbs(parsing, location?.Name ?? tab?.Title);
+        _window.BookmarkController.MarkCurrent(parsing);
+        _window.DualPaneController.SyncPrimaryHeader();
+        _window.SyncViewModeIcon();
         _window.BackButton.IsEnabled =
             tab?.Browser is not null &&
             (log?.CanNavigateBackward ?? false);
@@ -114,6 +117,20 @@ internal sealed class AddressOmniboxController
         var displayText = ShellDisplayName(parsingPath, shellName);
         // 路径变化即重置折叠状态：新路径一律按当前可用宽度重算显示项。
         _breadcrumbSegments = BuildBreadcrumbs(parsingPath, displayText, shellName);
+        var last = _breadcrumbSegments.Count - 1;
+        if (last >= 0)
+        {
+            _breadcrumbSegments[0] = _breadcrumbSegments[0] with { IsFirst = true };
+            _breadcrumbSegments[last] = _breadcrumbSegments[last] with { IsLast = true };
+        }
+        _breadcrumbWidths = null;
+        _window.BreadcrumbRootIcon.Kind = _active?.TabKind switch
+        {
+            "Network" => LucideIconKind.Globe,
+            "RecycleBin" => LucideIconKind.Trash2,
+            "Library" => LucideIconKind.Library,
+            _ => LucideIconKind.Monitor,
+        };
         _lastBreadcrumbPlan = null;
         ApplyBreadcrumbDisplay();
         ShowBreadcrumb(shouldEdit: false);
@@ -210,11 +227,9 @@ internal sealed class AddressOmniboxController
             int textLength;
             if (accumulated.Length == 2)
             {
-                // Root like "C:" -> show as "C:\"
-                label = segment + Path.DirectorySeparatorChar;
+                // 盘符显示成 "C:"，后面紧跟分隔箭头；选中范围仍含结尾的反斜杠。
                 textStart = 0;
-                // "C:" (no trailing separator) is shorter than the "C:\" label.
-                textLength = Math.Min(label.Length, displayText.Length);
+                textLength = Math.Min(segment.Length + 1, displayText.Length);
                 searchStart = textStart + textLength;
             }
             else
@@ -242,10 +257,10 @@ internal sealed class AddressOmniboxController
             _lastBreadcrumbPlan = null;
             return;
         }
-        // BreadcrumbBar 的 Padding 已给 AddressTail 预留 70px（AddressBox 的
-        // Padding.Right=72 与其总宽一致），再留 4px 余量。
+        // BreadcrumbBar 的 Padding 已给复制路径按钮留位，这里再扣掉开头的图标。
         var available = _window.BreadcrumbBar.ActualWidth
-                        - _window.BreadcrumbBar.Padding.Left - _window.BreadcrumbBar.Padding.Right - 4;
+                        - _window.BreadcrumbBar.Padding.Left - _window.BreadcrumbBar.Padding.Right
+                        - BreadcrumbRootWidth - 4;
         if (available <= 0 || segments.Count < 3)
         {
             _window.BreadcrumbItems.ItemsSource = BreadcrumbCollapse.BuildDisplayItems(
@@ -254,14 +269,20 @@ internal sealed class AddressOmniboxController
             return;
         }
 
-        // 每项渲染宽度 = 段间 › + Margin(6,0,6,0) + 标签 + 段 Border 左右 Padding。
-        var chevronWidth = MeasureBreadcrumbTextWidth("›", 13) + 12;
-        var widths = new double[segments.Count];
-        for (var i = 0; i < segments.Count; i++)
+        // 每项渲染宽度 = 段间箭头 + 标签 + 段 Border 左右 Padding。
+        // 同一条路径只量一次，拖动窗口宽度时直接复用。
+        if (_breadcrumbWidths is null)
         {
-            widths[i] = MeasureBreadcrumbTextWidth(segments[i].Label) + chevronWidth + 6;
+            _breadcrumbWidths = new double[segments.Count];
+            for (var i = 0; i < segments.Count; i++)
+            {
+                _breadcrumbWidths[i] = Math.Ceiling(
+                        MeasureBreadcrumbTextWidth(segments[i].Label, segments[i].IsLast))
+                    + (i == 0 ? 0 : BreadcrumbChevronWidth) + BreadcrumbSegmentPadding;
+            }
         }
-        var ellipsisWidth = MeasureBreadcrumbTextWidth("…") + chevronWidth + 6;
+        var widths = _breadcrumbWidths;
+        const double ellipsisWidth = 16 + BreadcrumbChevronWidth + BreadcrumbSegmentPadding;
         var plan = BreadcrumbCollapse.Plan(widths, available, ellipsisWidth);
         if (_lastBreadcrumbPlan is not null && plan == _lastBreadcrumbPlan)
         {
@@ -271,23 +292,29 @@ internal sealed class AddressOmniboxController
         _window.BreadcrumbItems.ItemsSource = BreadcrumbCollapse.BuildDisplayItems(segments, plan);
     }
 
-    private double MeasureBreadcrumbTextWidth(string text, double? fontSize = null)
+    // 与 MainWindow.xaml 和 App.xaml 里的面包屑尺寸一致。
+    private const double BreadcrumbRootWidth = 28;
+    private const double BreadcrumbChevronWidth = 16;
+    private const double BreadcrumbSegmentPadding = 8;
+    private double[]? _breadcrumbWidths;
+
+    private double MeasureBreadcrumbTextWidth(string text, bool emphasized)
     {
         if (string.IsNullOrEmpty(text)) return 0;
         var typeface = new Typeface(
             _window.BreadcrumbItems.FontFamily,
             FontStyles.Normal,
-            FontWeights.Normal,
+            emphasized ? FontWeights.SemiBold : FontWeights.Normal,
             FontStretches.Normal);
         var formatted = new FormattedText(
             text,
             CultureInfo.CurrentCulture,
             System.Windows.FlowDirection.LeftToRight,
             typeface,
-            fontSize ?? _window.BreadcrumbItems.FontSize,
+            _window.BreadcrumbItems.FontSize,
             System.Windows.Media.Brushes.Black, // 宽度测量与颜色无关，占位画刷即可
             VisualTreeHelper.GetDpi(_window).PixelsPerDip);
-        return formatted.Width;
+        return formatted.WidthIncludingTrailingWhitespace;
     }
 
     internal void ShowBreadcrumb(bool shouldEdit)
@@ -482,7 +509,7 @@ internal sealed class AddressOmniboxController
         {
             PlacementTarget = target,
             Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
-            FontSize = 11, // 子项继承，正常项/加粗项/禁用提示项统一 11px
+            FontSize = 13,
         };
         if (listing.Failed)
         {
@@ -522,6 +549,46 @@ internal sealed class AddressOmniboxController
         menu.IsOpen = true;
     }
 
+    /// <summary>面包屑开头的图标：此电脑加各个驱动器。驱动器在后台读取。</summary>
+    internal async void BreadcrumbRoot_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement target) return;
+        CancelBreadcrumbInteraction();
+        var menu = new ContextMenu
+        {
+            PlacementTarget = target,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            FontSize = 13,
+        };
+        var root = _breadcrumbSegments.Count > 0 ? _breadcrumbSegments[0].Path : string.Empty;
+        AddRootMenuItem(menu, "此电脑", BrowserTab.ThisPc, root);
+        menu.Items.Add(new System.Windows.Controls.Separator());
+        var pending = new MenuItem { Header = "正在读取驱动器…", IsEnabled = false };
+        menu.Items.Add(pending);
+        menu.IsOpen = true;
+
+        var drives = await BackgroundPathProbe.GetReadyDrivesAsync();
+        if (_isClosing || !menu.IsOpen) return;
+        menu.Items.Remove(pending);
+        foreach (var drive in drives)
+        {
+            AddRootMenuItem(menu, FavoriteMenuLogic.FormatDriveTitle(drive.Name, drive.VolumeLabel),
+                drive.RootPath, root);
+        }
+        if (drives.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "（没有可用的驱动器）", IsEnabled = false });
+        }
+    }
+
+    private void AddRootMenuItem(ContextMenu menu, string title, string path, string current)
+    {
+        var item = new MenuItem { Header = title, Tag = path };
+        if (BreadcrumbCollapse.IsSameFolder(path, current)) item.FontWeight = FontWeights.Bold;
+        item.Click += SiblingFolderMenu_Click;
+        menu.Items.Add(item);
+    }
+
     private void SiblingFolderMenu_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem { Tag: string path }) return;
@@ -550,13 +617,16 @@ internal sealed class AddressOmniboxController
         {
             Clipboard.SetText(path);
             _window.CopyPathButton.ToolTip = $"已复制：{path}";
+            _window.CopyPathIcon.Kind = LucideIconKind.Check;
             // Same confirmation pattern as the toolbar: restore after a beat so
             // hovering later does not keep claiming a copy just happened.
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
             timer.Tick += (_, _) =>
             {
                 timer.Stop();
-                _window.CopyPathButton.ToolTip = "复制当前路径";
+                var shortcut = _window.ShortcutRouter.DescribeShortcut(ShortcutAction.CopyPath);
+                _window.CopyPathButton.ToolTip = shortcut.Length > 0 ? $"复制当前路径 ({shortcut})" : "复制当前路径";
+                _window.CopyPathIcon.Kind = LucideIconKind.Link;
             };
             timer.Start();
         }
@@ -640,7 +710,7 @@ internal sealed class AddressOmniboxController
 
     // The box shows friendly names ("此电脑"), so map them back to the shell
     // GUID before navigating; real paths pass through untouched.
-    private async Task NavigateAddressBoxAsync()
+    private async Task NavigateAddressBoxAsync(bool inNewTab = false)
     {
         var typed = _window.AddressBox.Text.Trim();
         if (typed.Length == 0) return;
@@ -652,7 +722,7 @@ internal sealed class AddressOmniboxController
             pair => string.Equals(pair.Value, typed, StringComparison.OrdinalIgnoreCase)).Key;
         if (shellTarget is not null)
         {
-            NavigateActive(shellTarget);
+            OpenAddressTarget(shellTarget, inNewTab);
             return;
         }
 
@@ -690,8 +760,47 @@ internal sealed class AddressOmniboxController
                 _window.OmniboxSearchCoordinator.SearchFromOmnibox(decision.Argument);
                 return;
             default:
-                NavigateActive(decision.Argument);
+                if (inNewTab && !IsShellLocation(decision.Argument)
+                    && !await BackgroundPathProbe.DirectoryExistsAsync(decision.Argument))
+                {
+                    // 文件或打不开的路径沿用回车的处理。
+                    inNewTab = false;
+                }
+                if (_isClosing) return;
+                OpenAddressTarget(decision.Argument, inNewTab);
                 return;
+        }
+    }
+
+    private static bool IsShellLocation(string path)
+        => path.StartsWith("::", StringComparison.Ordinal)
+            || path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
+
+    private void OpenAddressTarget(string path, bool inNewTab)
+    {
+        if (inNewTab) _window.TabStripController.OpenTabsBesideActive([path]);
+        else NavigateActive(path);
+    }
+
+    /// <summary>复制焦点窗格的当前路径，返回是否成功。</summary>
+    internal string? CopyFocusedPath()
+    {
+        var tab = _window.DualPaneController.FocusedTab;
+        if (tab is null || string.IsNullOrEmpty(tab.CurrentPath)) return null;
+        var path = tab.CurrentPath;
+        if (ReferenceEquals(tab, _active))
+        {
+            CopyAddress_Click(_window, new RoutedEventArgs());
+            return path;
+        }
+        try
+        {
+            Clipboard.SetText(path);
+            return path;
+        }
+        catch (ExternalException)
+        {
+            return null;
         }
     }
 
@@ -718,6 +827,15 @@ internal sealed class AddressOmniboxController
 
     internal void AddressBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Alt+Enter：与 Chrome 一样在新标签页打开。
+        if (e.Key == Key.System && e.SystemKey == Key.Enter && Keyboard.Modifiers == ModifierKeys.Alt)
+        {
+            e.Handled = true;
+            if (TryAcceptAddressSuggestion(inNewTab: true)) return;
+            _ = NavigateAddressBoxAsync(inNewTab: true);
+            ShowBreadcrumb(shouldEdit: false);
+            return;
+        }
         // TextBox handles arrow keys before KeyDown reaches instance handlers.
         if (!_window.AddressSuggestPopup.IsOpen) return;
         if (e.Key == Key.Down)
@@ -890,10 +1008,10 @@ internal sealed class AddressOmniboxController
     /// does not exactly match a suggestion, because pressing Enter anywhere in
     /// the list would otherwise silently override hand-typed paths.
     /// </summary>
-    private bool TryAcceptAddressSuggestion()
+    private bool TryAcceptAddressSuggestion(bool inNewTab = false)
     {
         if (!_window.AddressSuggestPopup.IsOpen || !_addressSuggestionChosen) return false;
-        return TryOpenAddressSuggestion(_window.AddressSuggestList.SelectedItem as AddressSuggestion);
+        return TryOpenAddressSuggestion(_window.AddressSuggestList.SelectedItem as AddressSuggestion, inNewTab);
     }
 
     internal void AddressSuggestList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -902,14 +1020,14 @@ internal sealed class AddressOmniboxController
         if (TryOpenAddressSuggestion(_window.AddressSuggestList.SelectedItem as AddressSuggestion)) e.Handled = true;
     }
 
-    private bool TryOpenAddressSuggestion(AddressSuggestion? suggestion)
+    private bool TryOpenAddressSuggestion(AddressSuggestion? suggestion, bool inNewTab = false)
     {
         if (suggestion is null) return false;
         CloseAddressSuggestions();
         ShowBreadcrumb(shouldEdit: false);
         if (suggestion.IsFolder)
         {
-            NavigateActive(suggestion.Path);
+            OpenAddressTarget(suggestion.Path, inNewTab);
         }
         else
         {

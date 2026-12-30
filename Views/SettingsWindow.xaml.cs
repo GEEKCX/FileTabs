@@ -471,47 +471,51 @@ public partial class SettingsWindow : Window
 
     // ---------- 快捷键设置 ----------
 
+    internal void ShowShortcutsPage() => NavShortcuts.IsChecked = true;
+
     private void RefreshShortcutRows()
     {
         _shortcutRows.Clear();
+        var previousGroup = string.Empty;
         foreach (var action in ShortcutDescriber.DisplayOrder)
         {
+            var group = ShortcutDescriber.GroupName(action);
+            var aliases = ShortcutDescriber.ActiveAliases(_shortcuts, action);
             _shortcutRows.Add(new ShortcutRow
             {
                 Action = action,
                 DisplayName = ShortcutDescriber.DisplayName(action),
                 Binding = _shortcuts[action].Clone(),
+                GroupHeader = group == previousGroup ? string.Empty : group,
+                AliasHint = aliases.Count > 0 ? "也可用 " + string.Join("、", aliases) : string.Empty,
             });
+            previousGroup = group;
         }
         ShortcutList.ItemsSource = null;
         ShortcutList.ItemsSource = _shortcutRows;
-    }
-
-    private void RefreshShortcutRow(ShortcutRow row)
-    {
-        var index = _shortcutRows.IndexOf(row);
-        if (index < 0) return;
-        var binding = _shortcuts[row.Action].Clone();
-        _shortcutRows[index] = new ShortcutRow
-        {
-            Action = row.Action,
-            DisplayName = row.DisplayName,
-            Binding = binding,
-        };
-        ShortcutList.ItemsSource = null;
-        ShortcutList.ItemsSource = _shortcutRows;
+        FixedShortcutList.ItemsSource ??= ShortcutDescriber.FixedShortcuts;
     }
 
     private void ShowShortcutHint(string message, bool warning = false)
     {
-        ShortcutHintText.Text = message;
+        // 列表很长，提示显示在正在设置的那一行下面。
+        var target = ShortcutHintText;
+        if (_capturingRow is not null
+            && ShortcutList.ItemContainerGenerator.ContainerFromItem(_capturingRow)
+                is System.Windows.Controls.ContentPresenter presenter
+            && ShortcutList.ItemTemplate.FindName("RowHint", presenter)
+                is System.Windows.Controls.TextBlock rowHint)
+        {
+            target = rowHint;
+        }
+        target.Text = message;
         // 颜色改走主题资源：硬编码的 Brushes.Gray 在浅色卡片(#F7F9FB)上对比度约
         // 3.7:1、深色卡片(#2D3843)上只有约 3:1，12px 小字达不到 4.5:1；OrangeRed
         // 在深色卡片上同样偏暗。这两个 WPF UI 资源键随深浅主题各自取值。
-        ShortcutHintText.SetResourceReference(
+        target.SetResourceReference(
             System.Windows.Controls.TextBlock.ForegroundProperty,
             warning ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-        ShortcutHintText.Visibility = Visibility.Visible;
+        target.Visibility = Visibility.Visible;
     }
 
     private void ShortcutCapture_GotFocus(object sender, RoutedEventArgs e)
@@ -520,8 +524,9 @@ public partial class SettingsWindow : Window
         _capturingRow = _shortcutRows.FirstOrDefault(
             row => row.Action.Equals(button.Tag));
         if (_capturingRow is null) return;
+        ShortcutHintText.Visibility = Visibility.Collapsed;
         button.Content = "请按键…";
-        ShowShortcutHint($"正在为“{_capturingRow.DisplayName}”设置快捷键。Esc 取消，Backspace 清除。");
+        ShowShortcutHint("请按下新组合。Esc 取消，Backspace 清除。");
     }
 
     private void ShortcutCapture_LostFocus(object sender, RoutedEventArgs e)
@@ -537,45 +542,43 @@ public partial class SettingsWindow : Window
         if (_capturingRow is null) return;
 
         var modifiers = e.KeyboardDevice.Modifiers;
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var key = e.Key switch
+        {
+            Key.System => e.SystemKey,
+            Key.ImeProcessed => e.ImeProcessedKey,
+            _ => e.Key,
+        };
+
+        // 单独的 Tab / Shift+Tab 照常移动焦点，键盘用户不会被困在这一行。
+        if (key == Key.Tab && modifiers is ModifierKeys.None or ModifierKeys.Shift) return;
+        e.Handled = true;
+
+        // 只按下修饰键时继续等主键。
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
+            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
 
         if (key == Key.Escape)
         {
-            _capturingRow = null;
-            RefreshShortcutRows();
-            ShortcutHintText.Visibility = Visibility.Collapsed;
-            e.Handled = true;
+            EndShortcutCapture();
             return;
         }
 
-        if (key == Key.Back)
+        if (key == Key.Back && modifiers == ModifierKeys.None)
         {
             _shortcuts[_capturingRow.Action] = new ShortcutBinding(ModifierKeys.None, Key.None);
-            var row = _capturingRow;
-            _capturingRow = null;
-            RefreshShortcutRow(row);
-            ShortcutHintText.Visibility = Visibility.Collapsed;
-            e.Handled = true;
+            EndShortcutCapture();
             return;
         }
 
-        // 单独的方向键需要留给文件列表；只按修饰键不算一次绑定。
-        if (modifiers == ModifierKeys.None || key == Key.None)
-        {
-            ShowShortcutHint("请搭配 Ctrl / Alt / Shift 使用，不能只按一个普通键。", warning: true);
-            e.Handled = true;
-            return;
-        }
-
-        // 只接受真正会被两条按键路径分发的组合：Ctrl(+Shift)+字母/F5，或
-        // Alt/Ctrl(+Shift)+左右方向键；Shift 单独、Ctrl+Alt、Win 组合与裸
-        // Ctrl+C/V/X/A/Z（剪贴板/撤销保留键）都不会触发，不能保存。
+        // 只接受真正会被两条按键路径分发的组合。
         if (!ShellShortcutRouting.IsSupportedShortcutBinding(modifiers, key))
         {
-            ShowShortcutHint(
-                "此组合不可用：请使用 Ctrl(+Shift)+字母/F5，或 Alt/Ctrl(+Shift)+左右方向键（Ctrl+C/V/X/A/Z 保留给文件操作）。",
+            ShowShortcutHint(ShellShortcutRouting.IsReservedForFiles(modifiers, key)
+                ? "Ctrl+C/V/X/A/Z/Y 保留给文件操作，请换一个。"
+                : modifiers is ModifierKeys.None or ModifierKeys.Shift
+                    ? "请搭配 Ctrl 或 Alt 使用，或单按功能键。"
+                    : "此组合不可用，请换一个。",
                 warning: true);
-            e.Handled = true;
             return;
         }
 
@@ -586,16 +589,18 @@ public partial class SettingsWindow : Window
             ShowShortcutHint(
                 $"该组合已被“{ShortcutDescriber.DisplayName(conflict.Value)}”占用，请换一个。",
                 warning: true);
-            e.Handled = true;
             return;
         }
 
         _shortcuts[_capturingRow.Action] = new ShortcutBinding(modifiers, key);
-        var target = _capturingRow;
+        EndShortcutCapture();
+    }
+
+    private void EndShortcutCapture()
+    {
         _capturingRow = null;
-        RefreshShortcutRow(target);
+        RefreshShortcutRows();
         ShortcutHintText.Visibility = Visibility.Collapsed;
-        e.Handled = true;
     }
 
     private void ShortcutReset_Click(object sender, RoutedEventArgs e)
@@ -603,10 +608,28 @@ public partial class SettingsWindow : Window
         if (sender is not System.Windows.Controls.Button button
             || button.Tag is not ShortcutAction action) return;
         RevertFocusedShortcutCapture();
-        _shortcuts[action] = ShortcutDescriber.Defaults[action].Clone();
+        var fallback = ShortcutDescriber.Defaults[action];
+        if (ShortcutDescriber.FindConflict(_shortcuts, action, fallback.Modifiers, fallback.WpfKey)
+            is { } conflict)
+        {
+            ShowShortcutHint(
+                $"默认键 {ShortcutDescriber.Format(fallback)} 已被“{ShortcutDescriber.DisplayName(conflict)}”占用，请先修改那一项。",
+                warning: true);
+            ContentScroll.ScrollToTop();
+            return;
+        }
+        _shortcuts[action] = fallback.Clone();
         RefreshShortcutRows();
         ShowShortcutHint(
             $"“{ShortcutDescriber.DisplayName(action)}”已恢复默认：{ShortcutDescriber.Format(_shortcuts[action])}。");
+    }
+
+    private void ShortcutResetAll_Click(object sender, RoutedEventArgs e)
+    {
+        _capturingRow = null;
+        foreach (var (action, binding) in ShortcutDescriber.Normalize(null)) _shortcuts[action] = binding;
+        RefreshShortcutRows();
+        ShowShortcutHint("已全部恢复默认，点「确定」后生效。");
     }
 
     private void RevertFocusedShortcutCapture()

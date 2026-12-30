@@ -8,8 +8,25 @@ using System.Text.Json;
 
 namespace FileTabs;
 
-public sealed class Bookmark
+public sealed class Bookmark : System.ComponentModel.INotifyPropertyChanged
 {
+    private bool _isCurrent;
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>运行时状态：当前标签正停在这个书签指向的目录。</summary>
+    [JsonIgnore]
+    public bool IsCurrent
+    {
+        get => _isCurrent;
+        set
+        {
+            if (_isCurrent == value) return;
+            _isCurrent = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsCurrent)));
+        }
+    }
+
     public string Name { get; set; } = "";
     public string Path { get; set; } = "";
 
@@ -267,6 +284,14 @@ public sealed class AppSettings
     }
     private ExtensionSettings _extensions = new();
 
+    /// <summary>自由布局：各栏顺序与扩展图标位置。默认全空。</summary>
+    public ChromeLayoutSettings Layout
+    {
+        get => _layout;
+        set => _layout = value ?? new();
+    }
+    private ChromeLayoutSettings _layout = new();
+
     /// <summary>
     /// 旧版 DropPoint 顶层开关，仅为兼容老 settings.json 而保留（读写往返）。
     /// 新版一律以 <see cref="Extensions"/> 为准；升级时不自动迁移为开启。
@@ -437,6 +462,7 @@ public enum TerminalKind
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals)]
 [JsonSerializable(typeof(AppSettings))]
 [JsonSerializable(typeof(ExtensionSettings))]
+[JsonSerializable(typeof(ChromeLayoutSettings))]
 [JsonSerializable(typeof(SessionData))]
 [JsonSerializable(typeof(List<Bookmark>))]
 [JsonSerializable(typeof(IEnumerable<Bookmark>))]

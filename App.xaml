@@ -1,6 +1,10 @@
 <Application x:Class="FileTabs.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sys="clr-namespace:System;assembly=mscorlib"
+             xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="po"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:local="clr-namespace:FileTabs">
     <Application.Resources>
@@ -10,75 +14,101 @@
                 <ui:ControlsDictionary />
             </ResourceDictionary.MergedDictionaries>
 
-        <!-- 360 文件夹式浅蓝灰标题区。用 FluentWindow.ThemeDictionaries 覆盖
-             同一组键实现深色主题，这样 WPF UI 切换主题时也能跟着换。 -->
-        <SolidColorBrush x:Key="FileTabs.ChromeFillBrush" Color="#DFE8F1"/>
-        <SolidColorBrush x:Key="FileTabs.ChromeHoverBrush" Color="#D3DEEA"/>
-        <SolidColorBrush x:Key="FileTabs.ChromePressedBrush" Color="#C2D0DF"/>
-        <!-- 未激活标签与标题区同色：只有激活标签是白的，外圆角才读得出来。 -->
-        <SolidColorBrush x:Key="FileTabs.TabInactiveBrush" Color="#DFE8F1"/>
-        <SolidColorBrush x:Key="FileTabs.TabActiveBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="FileTabs.BookmarkFillBrush" Color="#EAF0F6"/>
-        <SolidColorBrush x:Key="FileTabs.BookmarkHoverBrush" Color="#D9E4EF"/>
-        <SolidColorBrush x:Key="FileTabs.DividerBrush" Color="#C4D2E0"/>
-        <!-- 标签间隙与标题区同色，让标签像从标题栏长出来。 -->
-        <SolidColorBrush x:Key="FileTabs.TitleFillBrush" Color="#DFE8F1"/>
-        <SolidColorBrush x:Key="FileTabs.FieldFillBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="FileTabs.FieldHoverBrush" Color="#F7FAFC"/>
-        <SolidColorBrush x:Key="FileTabs.ChromeTextBrush" Color="#1F2329"/>
-        <SolidColorBrush x:Key="FileTabs.ChromeMutedTextBrush" Color="#5F6670"/>
-        <!-- 面包屑 › 分隔符：比路径文字略淡；运行时由 ThemeManager 按深浅主题覆盖此值。 -->
-        <SolidColorBrush x:Key="FileTabs.BreadcrumbSeparatorBrush" Color="#6E7784"/>
-        <SolidColorBrush x:Key="FileTabs.ScrollThumbBrush" Color="#A9B8C8"/>
-        <SolidColorBrush x:Key="FileTabs.SettingsCardBrush" Color="#F7F9FB"/>
-        <SolidColorBrush x:Key="FileTabs.SettingsCardBorderBrush" Color="#E3E9EF"/>
-        <!-- 设置页左导航底色：比内容区略深，深浅主题由 ThemeManager 覆盖。 -->
-        <SolidColorBrush x:Key="FileTabs.SettingsNavBrush" Color="#ECF1F6"/>
-        <!-- 收藏夹菜单（文件列表空白处双击弹出）的卡片配色，深浅主题由 ThemeManager 覆盖。 -->
-        <SolidColorBrush x:Key="FileTabs.FavoritesMenuSurfaceBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="FileTabs.FavoritesMenuBorderBrush" Color="#DCE3EB"/>
-        <SolidColorBrush x:Key="FileTabs.FavoritesMenuHoverBrush" Color="#F2F6FA"/>
-        <SolidColorBrush x:Key="FileTabs.FavoritesMenuSeparatorBrush" Color="#E6ECF2"/>
-        <SolidColorBrush x:Key="FileTabs.FavoritesMenuTextBrush" Color="#1F2329"/>
-        <SolidColorBrush x:Key="FileTabs.FavoritesMenuMutedBrush" Color="#7A8490"/>
-        <SolidColorBrush x:Key="FileTabs.FavoritesMenuIconBrush" Color="#4B5663"/>
+        <!-- 浅色调色板。深色值在 ThemeManager.Apply 里按同一组键覆盖，
+             两边的键由 SourceGuardTests 保证一一对应。 -->
+        <!-- 外框：标题栏与状态栏。 -->
+        <SolidColorBrush x:Key="FileTabs.ChromeFillBrush" Color="#E9ECF0" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.ChromeHoverBrush" Color="#DCDFE4" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.ChromePressedBrush" Color="#CFD3D9" po:Freeze="True"/>
+        <!-- 主表面：与原生文件列表底色一致，激活标签、工具区和列表连成一块。 -->
+        <SolidColorBrush x:Key="FileTabs.SurfaceBrush" Color="#FFFFFF" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.SurfaceHoverBrush" Color="#F1F3F5" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.SurfacePressedBrush" Color="#E5E8EC" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.DividerBrush" Color="#E6E8EB" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.StrongDividerBrush" Color="#D5D9DF" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FieldFillBrush" Color="#F1F3F5" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FieldHoverBrush" Color="#E9ECEF" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FieldItemHoverBrush" Color="#DCDFE4" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.ChromeTextBrush" Color="#1B1F24" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.ChromeMutedTextBrush" Color="#5C6570" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.DisabledTextBrush" Color="#B4BAC2" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.BreadcrumbSeparatorBrush" Color="#8A929C" po:Freeze="True"/>
+        <!-- 强调色只用于新建、选中和焦点。 -->
+        <SolidColorBrush x:Key="FileTabs.AccentBrush" Color="#0B62C9" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.AccentSoftBrush" Color="#E6F0FB" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.AccentSoftHoverBrush" Color="#D6E6F8" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.OnAccentBrush" Color="#FFFFFF" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.ScrollThumbBrush" Color="#C3C8CF" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.SettingsCardBrush" Color="#F8F9FA" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.SettingsCardBorderBrush" Color="#E6E8EB" po:Freeze="True"/>
+        <!-- 设置页左导航底色：比内容区略深。 -->
+        <SolidColorBrush x:Key="FileTabs.SettingsNavBrush" Color="#EDEFF2" po:Freeze="True"/>
+        <!-- 弹窗与收藏夹菜单共用的卡片配色。 -->
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuSurfaceBrush" Color="#FFFFFF" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuBorderBrush" Color="#D5D9DF" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuHoverBrush" Color="#F1F3F5" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuSeparatorBrush" Color="#E6E8EB" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuTextBrush" Color="#1B1F24" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuMutedBrush" Color="#5C6570" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.FavoritesMenuIconBrush" Color="#5C6570" po:Freeze="True"/>
 
-        <!-- 局部资源字典无法 StaticResource 引用更早的 Fluent.IconButton，
-             所以这里重新声明同一套幽灵按钮外观，仅在悬停时出现底色。 -->
+        <!-- 字体、字号与圆角。 -->
+        <FontFamily x:Key="FileTabs.FontFamily">Segoe UI, Microsoft YaHei UI</FontFamily>
+        <sys:Double x:Key="FileTabs.FontSizeCaption">12</sys:Double>
+        <sys:Double x:Key="FileTabs.FontSizeBody">13</sys:Double>
+        <sys:Double x:Key="FileTabs.FontSizeSubtitle">14</sys:Double>
+        <sys:Double x:Key="FileTabs.FontSizeTitle">20</sys:Double>
+        <CornerRadius x:Key="FileTabs.RadiusSmall">6</CornerRadius>
+        <CornerRadius x:Key="FileTabs.RadiusMedium">8</CornerRadius>
+        <CornerRadius x:Key="FileTabs.RadiusLarge">12</CornerRadius>
+
+        <!-- 键盘焦点框：只在用键盘移动焦点时出现，鼠标点过的按钮不留边框。 -->
+        <Style x:Key="FileTabs.FocusVisual">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Rectangle Stroke="{DynamicResource FileTabs.AccentBrush}"
+                                   StrokeThickness="1.5" RadiusX="6" RadiusY="6"
+                                   SnapsToDevicePixels="True"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 幽灵按钮：平时只有图标，悬停时出现底色。 -->
         <Style x:Key="FileTabs.IconButtonBase" TargetType="Button">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Padding" Value="0"/>
-            <!-- 键盘可达：图标按钮原本 Focusable=False，整条 Tab 序列里到不了
-                 后退/刷新/复制路径这些关键按钮，键盘用户完全无法使用工具栏。 -->
+            <!-- 键盘可达：Tab 序列要能走到后退/刷新/复制路径这些关键按钮。 -->
             <Setter Property="Focusable" Value="True"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FileTabs.FocusVisual}"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bg" Background="Transparent" CornerRadius="4"
-                                BorderThickness="1" BorderBrush="Transparent">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        <Border x:Name="bg" Background="{TemplateBinding Background}"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                                        Value="{DynamicResource FileTabs.SurfaceHoverBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
-                            </Trigger>
-                            <!-- 焦点视觉：原模板没有任何焦点反馈，只放开 Tab 用户也看不出
-                                 自己停在哪。用边框而不是底色，和 hover 不互相覆盖。 -->
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="bg" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.SurfacePressedBrush}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.DisabledTextBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -91,51 +121,42 @@
             <Setter Property="Width" Value="30"/>
             <Setter Property="Height" Value="30"/>
             <Setter Property="Margin" Value="0,0,2,0"/>
-            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
         </Style>
 
-        <!-- 扩展工具栏按钮：外观与 FileTabs.CommandButton 一致，当对应独立窗口打开时
-             通过 ExtensionButtonProperties.IsActive 呈现柔和底色 + 底部主题色指示条。 -->
-        <Style x:Key="FileTabs.ExtensionCommandButton" TargetType="Button"
-               BasedOn="{StaticResource FileTabs.CommandButton}">
+        <!-- 带文字的命令按钮。 -->
+        <Style x:Key="FileTabs.LabeledCommandButton" TargetType="Button"
+               BasedOn="{StaticResource FileTabs.IconButtonBase}">
+            <Setter Property="MinWidth" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Margin" Value="0,0,2,0"/>
+            <Setter Property="Padding" Value="7,0"/>
+        </Style>
+
+        <!-- 新建文件夹：工具栏上唯一常驻强调色的按钮。 -->
+        <Style x:Key="FileTabs.AccentCommandButton" TargetType="Button"
+               BasedOn="{StaticResource FileTabs.LabeledCommandButton}">
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.AccentBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bg" Background="Transparent" CornerRadius="4"
-                                BorderThickness="1" BorderBrush="Transparent">
-                            <Grid>
-                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-                                <Border x:Name="activeIndicator"
-                                        Width="12" Height="2" CornerRadius="1"
-                                        VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                                        Margin="0,0,0,1"
-                                        Background="{DynamicResource AccentFillColorDefaultBrush}"
-                                        Visibility="Collapsed"/>
-                            </Grid>
+                        <Border x:Name="bg" Background="Transparent"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="local:ExtensionButtonProperties.IsActive" Value="True">
-                                <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
-                                <Setter TargetName="activeIndicator" Property="Visibility" Value="Visible"/>
-                                <Setter Property="Foreground"
-                                        Value="{DynamicResource TextFillColorPrimaryBrush}"/>
-                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentSoftBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="bg" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentSoftHoverBrush}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.DisabledTextBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -143,41 +164,111 @@
             </Setter>
         </Style>
 
-        <!-- 双栏开关等可切换工具按钮：IsChecked 时底色跟主题的强调色走，
-             让"当前处于双栏模式"一眼可见，而不是靠正文布局去猜。 -->
-        <Style x:Key="FileTabs.CommandToggle" TargetType="ToggleButton"
-               BasedOn="{StaticResource {x:Type ToggleButton}}">
+        <!-- 实心强调色按钮，用于完成编辑这类主操作。 -->
+        <Style x:Key="FileTabs.PrimaryButton" TargetType="Button"
+               BasedOn="{StaticResource FileTabs.LabeledCommandButton}">
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.OnAccentBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bg" Background="{DynamicResource FileTabs.AccentBrush}"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 放在外框或输入框底色上的小按钮，悬停色要更深一档。 -->
+        <Style x:Key="FileTabs.InsetButton" TargetType="Button"
+               BasedOn="{StaticResource FileTabs.IconButtonBase}">
+            <Setter Property="Width" Value="26"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bg" Background="{TemplateBinding Background}"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.FieldItemHoverBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.ChromePressedBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.DisabledTextBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 外框上常带底色的小按钮（标签页列表）。 -->
+        <Style x:Key="FileTabs.ChromePillButton" TargetType="Button"
+               BasedOn="{StaticResource FileTabs.IconButtonBase}">
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bg" Background="{DynamicResource FileTabs.ChromeHoverBrush}"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.ChromePressedBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 外框上的开关按钮（左上角菜单）。 -->
+        <Style x:Key="FileTabs.ChromeToggle" TargetType="ToggleButton">
             <Setter Property="Width" Value="30"/>
             <Setter Property="Height" Value="30"/>
-            <Setter Property="Margin" Value="0,0,2,0"/>
             <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Focusable" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="bg" Background="Transparent" CornerRadius="4"
-                                BorderThickness="1" BorderBrush="Transparent">
+                        <Border x:Name="bg" Background="Transparent"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bg" Property="Background"
                                         Value="{DynamicResource FileTabs.ChromeHoverBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource FileTabs.ChromePressedBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="bg" Property="Background"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.ChromePressedBrush}"/>
                                 <Setter Property="Foreground"
-                                        Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="bg" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -185,47 +276,169 @@
             </Setter>
         </Style>
 
-        <!-- 工具栏分组线：宽度和间距固定，避免不同按钮组看起来像随机换行。 -->
+        <!-- 扩展工具栏按钮：对应窗口打开时与开启状态的开关同一外观。 -->
+        <Style x:Key="FileTabs.ExtensionCommandButton" TargetType="Button"
+               BasedOn="{StaticResource FileTabs.CommandButton}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bg" Background="Transparent"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.SurfaceHoverBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.SurfacePressedBrush}"/>
+                            </Trigger>
+                            <Trigger Property="local:ExtensionButtonProperties.IsActive" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.AccentSoftBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="local:ExtensionButtonProperties.IsActive" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.AccentSoftHoverBrush}"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.DisabledTextBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 双栏等开关：开启时浅强调底色配强调色图标。 -->
+        <Style x:Key="FileTabs.CommandToggle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Margin" Value="0,0,2,0"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="True"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FileTabs.FocusVisual}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="bg" Background="Transparent"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.SurfaceHoverBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.SurfacePressedBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.AccentSoftBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource FileTabs.AccentSoftHoverBrush}"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource FileTabs.DisabledTextBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 工具栏分组线：总占位 11px。 -->
         <Style x:Key="FileTabs.CommandSeparator" TargetType="Border">
             <Setter Property="Width" Value="1"/>
             <Setter Property="Height" Value="16"/>
-            <Setter Property="Margin" Value="4,0"/>
+            <Setter Property="Margin" Value="4,0,6,0"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Background" Value="{DynamicResource FileTabs.DividerBrush}"/>
         </Style>
 
         <!-- 书签项：整块可点，由 MainWindow 的鼠标处理负责拖动排序。 -->
         <Style x:Key="FileTabs.BookmarkItem" TargetType="Border">
-            <Setter Property="Padding" Value="6,4"/>
-            <Setter Property="Margin" Value="0"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="Margin" Value="0,0,2,0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="CornerRadius" Value="3"/>
+            <Setter Property="CornerRadius" Value="{StaticResource FileTabs.RadiusSmall}"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource FileTabs.BookmarkHoverBrush}"/>
+                    <Setter Property="Background" Value="{DynamicResource FileTabs.SurfaceHoverBrush}"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource FileTabs.FieldFillBrush}"/>
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsCurrent}" Value="True"/>
+                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="{DynamicResource FileTabs.SurfacePressedBrush}"/>
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 地址栏、搜索框共用的输入框外框：平时只有底色，编辑时出现强调色边框。
+             边框宽度恒定，切换状态不改变内容位置。 -->
+        <Style x:Key="FileTabs.FieldFrame" TargetType="Border">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="CornerRadius" Value="{StaticResource FileTabs.RadiusMedium}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Background" Value="{DynamicResource FileTabs.FieldFillBrush}"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource FileTabs.FieldHoverBrush}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
 
-        <!-- 地址栏：普通输入框去掉 Fluent 的粗焦点描边，与 360 的细框一致。 -->
+        <!-- 嵌在输入框底色里的无边框文本框。 -->
         <Style x:Key="FileTabs.AddressBox" TargetType="TextBox">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
             <Setter Property="CaretBrush" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
-            <Setter Property="SelectionBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
-            <Setter Property="SelectionTextBrush" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
+            <Setter Property="SelectionBrush" Value="{DynamicResource FileTabs.AccentBrush}"/>
+            <Setter Property="SelectionTextBrush" Value="{DynamicResource FileTabs.OnAccentBrush}"/>
             <Setter Property="SelectionOpacity" Value="1"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Padding" Value="8,0"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
-                        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
-                                      VerticalAlignment="Center"/>
+                        <Border Background="Transparent">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="Center"/>
+                        </Border>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -234,61 +447,76 @@
         <!-- 面包屑路径段：悬停底色提示可点击，250ms 延迟导航期间不会显得卡住。 -->
         <Style x:Key="FileTabs.BreadcrumbSegment" TargetType="Border">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="CornerRadius" Value="3"/>
-            <Setter Property="Padding" Value="3,1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource FileTabs.RadiusSmall}"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Padding" Value="4,0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                    <Setter Property="Background" Value="{DynamicResource FileTabs.FieldItemHoverBrush}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
 
-        <!-- 面包屑 › 分隔符：可点击弹出同级菜单，悬停底色与路径段保持一致，
-             否则用户会把它当成纯装饰。 -->
-        <Style x:Key="FileTabs.BreadcrumbSeparator" TargetType="TextBlock">
-            <Setter Property="Cursor" Value="Hand"/>
+        <!-- 段间箭头：可点击弹出同级菜单。宽度固定，折叠计算按 16px 计。 -->
+        <Style x:Key="FileTabs.BreadcrumbSeparator" TargetType="Border"
+               BasedOn="{StaticResource FileTabs.BreadcrumbSegment}">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+
+        <!-- 快捷键提示。 -->
+        <Style x:Key="FileTabs.KeyHint" TargetType="Border">
+            <Setter Property="Height" Value="20"/>
+            <Setter Property="Padding" Value="6,0"/>
+            <Setter Property="CornerRadius" Value="{StaticResource FileTabs.RadiusSmall}"/>
+            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
-                </Trigger>
-            </Style.Triggers>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="Background" Value="{DynamicResource FileTabs.SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.StrongDividerBrush}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+            <Setter Property="TextElement.FontSize" Value="{StaticResource FileTabs.FontSizeCaption}"/>
         </Style>
 
-        <!-- 书签栏横向滚动：隐藏两侧原生箭头，换成 360 式的细滚动条。 -->
+        <!-- 弹窗卡片。 -->
+        <Style x:Key="FileTabs.PopupCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource FileTabs.FavoritesMenuSurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.FavoritesMenuBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource FileTabs.RadiusMedium}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+        </Style>
+
+        <!-- 书签栏横向滚动：细滚动条叠在底部留白里，出现与否都不改变高度。 -->
         <Style x:Key="FileTabs.BookmarkScroll" TargetType="ScrollViewer">
-            <Setter Property="Height" Value="32"/>
+            <Setter Property="Height" Value="30"/>
             <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
             <Setter Property="VerticalScrollBarVisibility" Value="Disabled"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ScrollViewer">
                         <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="28"/>
-                                <RowDefinition Height="4"/>
-                            </Grid.RowDefinitions>
                             <ScrollContentPresenter Margin="{TemplateBinding Padding}"
                                                     Content="{TemplateBinding Content}"
                                                     ContentTemplate="{TemplateBinding ContentTemplate}"
                                                     VerticalAlignment="Center"/>
                             <ScrollBar x:Name="PART_HorizontalScrollBar"
-                                       Grid.Row="1" Orientation="Horizontal"
+                                       VerticalAlignment="Bottom" Orientation="Horizontal"
                                        Minimum="0" Maximum="{TemplateBinding ScrollableWidth}"
                                        ViewportSize="{TemplateBinding ViewportWidth}"
                                        Value="{TemplateBinding HorizontalOffset}"
                                        Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}"
-                                       Height="4" Margin="2,0">
+                                       Height="3" Margin="2,0">
                                 <ScrollBar.Template>
                                     <ControlTemplate TargetType="ScrollBar">
                                         <Track x:Name="PART_Track" Orientation="Horizontal">
                                             <Track.Thumb>
-                                                <Thumb Height="4">
+                                                <Thumb Height="3">
                                                     <Thumb.Template>
                                                         <ControlTemplate TargetType="Thumb">
-                                                            <Border CornerRadius="2"
+                                                            <Border CornerRadius="1.5"
                                                                     Background="{DynamicResource FileTabs.ScrollThumbBrush}"/>
                                                         </ControlTemplate>
                                                     </Thumb.Template>
@@ -299,47 +527,15 @@
                                 </ScrollBar.Template>
                             </ScrollBar>
                         </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="ComputedHorizontalScrollBarVisibility" Value="Collapsed">
-                                <Setter TargetName="PART_HorizontalScrollBar" Property="Height" Value="0"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
 
-        <Style x:Key="FileTabs.TabFolderIcon" TargetType="Path">
-            <Setter Property="Data" Value="M 1,4 L 6,4 L 7.5,5.5 L 15,5.5 L 15,13 L 1,13 Z"/>
-            <Setter Property="Width" Value="16"/>
-            <Setter Property="Height" Value="14"/>
-            <Setter Property="Stretch" Value="Fill"/>
-            <Setter Property="StrokeThickness" Value="0"/>
-            <Setter Property="Fill" Value="#F4BE45"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-
-        <Style x:Key="FileTabs.BookmarkIcon" TargetType="Path">
-            <Setter Property="Data" Value="M 1,4 L 6,4 L 7.5,5.5 L 15,5.5 L 15,13 L 1,13 Z"/>
-            <Setter Property="Width" Value="15"/>
-            <Setter Property="Height" Value="13"/>
-            <Setter Property="Stretch" Value="Fill"/>
-            <Setter Property="StrokeThickness" Value="0"/>
-            <Setter Property="Fill" Value="#F5C243"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
-        </Style>
-
-        <!-- Stock WPF controls kept in dialogs and popups get a flat Fluent
-             look. All colors reference WPF UI theme keys, so switching the
-             light/dark theme repaints them without a second palette living
-             here. Windows shell controls (the ExplorerBrowser content itself)
-             keep following the system theme, so only the WPF chrome around it
-             is themed. -->
         <!-- 列表行里的复选框。WPF UI 自带的勾选动画依赖 Tag 驱动裁剪，
              ListView 回收行容器时动画会停在半路，勾号只画出一部分
              （扩展中心 → 目录清理 / 批量重命名可以看到）。这里用静态勾号，
-             不依赖动画时钟，视觉与默认样式保持一致。 -->
+             不依赖动画时钟。 -->
         <Style x:Key="FileTabs.RowCheckBox" TargetType="CheckBox">
             <Setter Property="Width" Value="20"/>
             <Setter Property="Height" Value="20"/>
@@ -349,7 +545,8 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Border x:Name="box" Width="20" Height="20" CornerRadius="4"
+                        <Border x:Name="box" Width="20" Height="20"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}"
                                 Background="{DynamicResource ControlFillColorDefaultBrush}"
                                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                                 BorderThickness="1">
@@ -357,7 +554,7 @@
                                   HorizontalAlignment="Center" VerticalAlignment="Center"
                                   Data="M 0,4 L 3.5,7.5 L 11,0"
                                   Stretch="Fill"
-                                  Stroke="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                                  Stroke="{DynamicResource FileTabs.OnAccentBrush}"
                                   StrokeThickness="1.8"
                                   StrokeStartLineCap="Round"
                                   StrokeEndLineCap="Round"
@@ -367,9 +564,9 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="box" Property="Background"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
                                 <Setter TargetName="box" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
                                 <Setter TargetName="check" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <MultiTrigger>
@@ -389,8 +586,9 @@
             </Setter>
         </Style>
 
+        <!-- 对话框和弹窗里的普通 WPF 控件。 -->
         <Style TargetType="Button">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Padding" Value="10,0"/>
             <Setter Property="Focusable" Value="False"/>
@@ -399,7 +597,7 @@
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="bg" Background="{DynamicResource ControlFillColorDefaultBrush}"
                                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                                BorderThickness="1" CornerRadius="4">
+                                BorderThickness="1" CornerRadius="{StaticResource FileTabs.RadiusSmall}">
                             <ContentPresenter Margin="{TemplateBinding Padding}"
                                               HorizontalAlignment="Center" VerticalAlignment="Center"
                                               RecognizesAccessKey="True"/>
@@ -409,13 +607,13 @@
                                 <Setter TargetName="bg" Property="Background"
                                         Value="{DynamicResource ControlFillColorSecondaryBrush}"/>
                                 <Setter TargetName="bg" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="bg" Property="Background"
                                         Value="{DynamicResource ControlFillColorTertiaryBrush}"/>
                                 <Setter TargetName="bg" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorTertiaryBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
@@ -436,7 +634,8 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bg" Background="Transparent" CornerRadius="4">
+                        <Border x:Name="bg" Background="Transparent"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -463,7 +662,8 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="bg" Background="Transparent" CornerRadius="4">
+                        <Border x:Name="bg" Background="Transparent"
+                                CornerRadius="{StaticResource FileTabs.RadiusSmall}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -485,31 +685,36 @@
         </Style>
 
         <Style TargetType="TextBox">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
-            <Setter Property="CaretBrush" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Padding" Value="8,0"/>
-            <Setter Property="SelectionBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
-            <Setter Property="SelectionTextBrush" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
+            <Setter Property="SelectionBrush" Value="{DynamicResource FileTabs.AccentBrush}"/>
+            <Setter Property="SelectionTextBrush" Value="{DynamicResource FileTabs.OnAccentBrush}"/>
             <Setter Property="SelectionOpacity" Value="1"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
                         <Border x:Name="bg" Background="{DynamicResource ControlFillColorDefaultBrush}"
                                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                                BorderThickness="1" CornerRadius="4">
-                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
-                                          VerticalAlignment="Center"/>
+                                BorderThickness="1" CornerRadius="{StaticResource FileTabs.RadiusSmall}">
+                            <Grid>
+                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
+                                              VerticalAlignment="Center"/>
+                                <!-- 焦点框叠在内容外圈，不占布局，获焦时文字不会挪动。 -->
+                                <Border x:Name="focusRing" Margin="-1" BorderThickness="2"
+                                        CornerRadius="{StaticResource FileTabs.RadiusSmall}"
+                                        BorderBrush="{DynamicResource FileTabs.AccentBrush}"
+                                        IsHitTestVisible="False" Visibility="Collapsed"/>
+                            </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bg" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                        Value="{DynamicResource FileTabs.AccentBrush}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="bg" Property="BorderBrush"
-                                        Value="{DynamicResource AccentFillColorDefaultBrush}"/>
-                                <Setter TargetName="bg" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="focusRing" Property="Visibility" Value="Visible"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

@@ -84,24 +84,41 @@ Open the **Extensions** menu in the top-right toolbar to toggle 7 built-in produ
 
 ## Keyboard Shortcuts
 
+Tab, address bar, and bookmark shortcuts follow Chrome; file and view shortcuts follow File Explorer.
+
 | Shortcut | Action |
 |---|---|
 | `Ctrl+T` / `Ctrl+W` | New / close current tab |
 | `Ctrl+Shift+T` | Reopen recently closed tab |
-| `Ctrl+Left` / `Ctrl+Right` | Switch to previous / next tab |
-| `Alt+Left` / `Alt+Right` | Back / forward in current tab |
-| `Ctrl+L` | Focus unified omnibox (path / `>` command / search) |
-| `Ctrl+F` | Global search |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab (also `Ctrl+PgDn` / `Ctrl+PgUp` and `Ctrl+→` / `Ctrl+←`) |
+| `Ctrl+1…8` / `Ctrl+9` | Go to tab 1–8 / the last tab |
+| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | Move current tab left / right |
+| `Ctrl+Shift+A` | Search open tabs |
+| `Ctrl+Shift+K` | Duplicate current tab |
+| `Ctrl+Enter` | Open selected folders in new tabs |
+| `Alt+←` / `Alt+→` / `Alt+↑` | Back / forward / up one level |
+| `Alt+Home` | Go home (the default new-tab location) |
+| `Ctrl+L` / `Alt+D` / `F4` | Focus unified omnibox (path / `>` command / search); `Alt+Enter` opens in a new tab |
+| `Ctrl+F` / `F3` / `Ctrl+E` | Global search |
+| `F6` | Cycle focus between omnibox, search, and file list |
+| `Ctrl+D` / `Ctrl+Shift+D` | Bookmark current folder / all tabs |
+| `Ctrl+Shift+B` / `Ctrl+Shift+O` | Toggle bookmarks bar / search bookmarks |
 | `Ctrl+Shift+P` | Open command palette |
 | `Ctrl+S` / `Ctrl+O` | Save / switch named workspace |
-| `Ctrl+H` | Navigation history |
+| `Ctrl+H` | Toggle navigation history |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Larger / smaller icons / back to Details view |
+| `Ctrl+Shift+1…8` | Switch view mode (same as File Explorer) |
+| `Alt+P` / `Alt+Shift+P` / `Ctrl+B` | Toggle preview pane / details pane / sidebar |
+| `Ctrl+Shift+S` | Toggle dual panes |
 | `Ctrl+Shift+C` / `Ctrl+Shift+M` | Copy / move selection to the other pane (dual pane) |
+| `Alt+Shift+C` | Copy current path |
 | `Ctrl+Q` | QuickLook preview (when enabled) |
 | `Space` | Preview with the local QuickLook app (when enabled and QuickLook is running) |
 | `Shift+CapsLock` | Summon DropPoint shelf (when enabled) |
 | `Ctrl+R` / `F5` | Native refresh on the focused pane |
+| `Alt+F` / `Ctrl+,` / `F1` | Open the More menu / Settings / shortcut list |
 
-Every window shortcut can be rebound under **Settings → Shortcuts** and takes effect immediately.
+Window shortcuts can be rebound under **Settings → Shortcuts** and take effect immediately.
 
 ## Download & Install
 

@@ -53,13 +53,15 @@ internal sealed class ExtensionToolbarCoordinator
     private readonly Dictionary<string, ExtensionHostWindow> _extensionWindows =
         new(StringComparer.Ordinal);
     private readonly List<Button> _extensionToolbarButtons = new();
-    private int _visibleExtensionCount;
+    // 按实际所在的放置区排列；放不下的收进溢出菜单。
+    private readonly List<(Button Button, string Zone)> _placedButtons = new();
+    private readonly List<ExtensionFeature> _overflowFeatures = new();
     private bool _isSyncingExtensionRows;
 
     internal void InitializeExtensionUi()
     {
+        // 开关列表等首次打开弹窗时再建，各个打开入口都会先调用 RefreshExtensionSwitchRows。
         RebuildExtensionToolbar();
-        RefreshExtensionSwitchRows();
         _window.SyncToolbarMenuState();
         // 开关中心用 StaysOpen=False，点击外部（含 Win32 文件列表）由 WPF 自动收起。
         _window.Loaded += (_, _) =>
@@ -168,7 +170,7 @@ internal sealed class ExtensionToolbarCoordinator
         }
         if (!changed) return;
         RebuildExtensionToolbar();
-        RefreshExtensionSwitchRows();
+        if (_window.ExtensionSwitchList.ItemsSource is not null) RefreshExtensionSwitchRows();
         _window.SyncToolbarMenuState();
     }
 
@@ -177,8 +179,11 @@ internal sealed class ExtensionToolbarCoordinator
     {
         var features = ExtensionSettingsLogic.VisibleFeatures(
             ExtensionsRegistry.Snapshot(), AppSettings.Current.Extensions);
+        foreach (var button in _extensionToolbarButtons)
+        {
+            (button.Parent as System.Windows.Controls.Panel)?.Children.Remove(button);
+        }
         _extensionToolbarButtons.Clear();
-        _window.ExtensionToolbarPanel.Children.Clear();
 
         var style = (Style)_window.FindResource("FileTabs.ExtensionCommandButton");
         foreach (var feature in features)
@@ -188,7 +193,7 @@ internal sealed class ExtensionToolbarCoordinator
                 Style = style,
                 ToolTip = feature.Title,
                 Tag = feature,
-                Content = new LucideIcon { Kind = feature.Icon, Width = 14, Height = 14 },
+                Content = new LucideIcon { Kind = feature.Icon, Width = 16, Height = 16 },
                 ContextMenu = BuildExtensionButtonContextMenu(feature),
             };
             System.Windows.Automation.AutomationProperties.SetName(button, feature.Title);
@@ -196,12 +201,42 @@ internal sealed class ExtensionToolbarCoordinator
             System.Windows.Automation.AutomationProperties.SetAutomationId(
                 button, "Extension_" + feature.Id);
             button.Click += ExtensionToolbarButton_Click;
-            _window.ExtensionToolbarPanel.Children.Add(button);
             _extensionToolbarButtons.Add(button);
         }
 
         SyncExtensionButtonActiveStates();
+        PlaceExtensionButtons();
+    }
+
+    internal IReadOnlyList<string> EnabledExtensionIds
+        => _extensionToolbarButtons.Select(button => ((ExtensionFeature)button.Tag).Id).ToList();
+
+    internal IReadOnlyList<(Button Button, string Zone)> PlacedButtons => _placedButtons;
+
+    /// <summary>按自由布局把扩展图标放进各放置区。书签栏隐藏时，那里的图标临时回到默认区。</summary>
+    internal void PlaceExtensionButtons()
+    {
+        var zones = ChromeLayoutLogic.Resolve(AppSettings.Current.Layout, EnabledExtensionIds);
+        if (_window.BookmarkBar.Visibility != Visibility.Visible)
+        {
+            zones[ChromeLayoutLogic.DefaultZone].AddRange(zones[ChromeLayoutLogic.Bookmarks]);
+            zones[ChromeLayoutLogic.Bookmarks].Clear();
+        }
+
+        var byId = _extensionToolbarButtons.ToDictionary(
+            button => ((ExtensionFeature)button.Tag).Id, StringComparer.Ordinal);
+        _placedButtons.Clear();
+        foreach (var zone in ChromeLayoutLogic.AllZones)
+        {
+            foreach (var id in zones[zone])
+            {
+                var button = byId[id];
+                _window.ChromeLayout.Place(button, zone);
+                _placedButtons.Add((button, zone));
+            }
+        }
         UpdateExtensionToolbarLayout();
+        _window.ChromeLayout.RefreshEditor();
     }
 
     private ContextMenu BuildExtensionButtonContextMenu(ExtensionFeature feature)
@@ -211,12 +246,16 @@ internal sealed class ExtensionToolbarCoordinator
         var openItem = new MenuItem
         {
             Header = $"打开 {feature.Title}",
-            Icon = new LucideIcon { Kind = feature.Icon, Width = 14, Height = 14 },
+            Icon = new LucideIcon { Kind = feature.Icon, Width = 16, Height = 16 },
         };
         openItem.Click += (_, _) => LaunchExtension(feature);
         menu.Items.Add(openItem);
 
         menu.Items.Add(new System.Windows.Controls.Separator());
+
+        var layoutItem = new MenuItem { Header = "自由布局" };
+        layoutItem.Click += (_, _) => _window.ChromeLayout.EnterEditMode();
+        menu.Items.Add(layoutItem);
 
         var removeItem = new MenuItem { Header = "关闭并从工具栏移除" };
         removeItem.Click += (_, _) => SetExtensionEnabled(feature, enabled: false);
@@ -248,45 +287,59 @@ internal sealed class ExtensionToolbarCoordinator
 
     internal void UpdateExtensionToolbarLayout()
     {
-        var enabledCount = _extensionToolbarButtons.Count;
-        if (enabledCount == 0)
+        _overflowFeatures.Clear();
+        if (_placedButtons.Count == 0)
         {
-            _visibleExtensionCount = 0;
+            _window.ApplyCommandBarLayout(0);
             _window.ExtensionToolbarSeparator.Visibility = Visibility.Collapsed;
             _window.ExtensionOverflowButton.Visibility = Visibility.Collapsed;
+            _window.AddressRightExtensions.Margin = default;
             return;
         }
 
-        // 右侧固定按钮优先占用宽度；扩展区只能吃剩下的部分。
-        double fixedRight = 0;
-        foreach (var child in _window.RightCommandPanel.Children)
+        var width = _window.CommandBarGrid.ActualWidth;
+        var addressRoom = ChromeLayoutLogic.AddressCapacity(width);
+        var bookmarkRoom = ChromeLayoutLogic.BookmarkCapacity(width);
+        var toolbarCount = 0;
+        var addressShown = 0;
+        var bookmarkShown = 0;
+        foreach (var (_, zone) in _placedButtons)
         {
-            if (ReferenceEquals(child, _window.ExtensionToolbarPanel)
-                || ReferenceEquals(child, _window.ExtensionOverflowButton)
-                || ReferenceEquals(child, _window.ExtensionToolbarSeparator))
+            switch (ChromeLayoutLogic.BarOf(zone))
             {
-                continue;
+                case ChromeLayoutLogic.AddressBar: addressShown++; break;
+                case ChromeLayoutLogic.BookmarkBar: bookmarkShown++; break;
+                default: toolbarCount++; break;
             }
-            if (child is FrameworkElement element) fixedRight += element.ActualWidth;
         }
+        var outsideOverflow = Math.Max(0, addressShown - addressRoom)
+            + Math.Max(0, bookmarkShown - bookmarkRoom);
 
-        var available = _window.CommandBarGrid.ActualWidth
-                        - _window.LeftCommandPanel.ActualWidth
-                        - fixedRight
-                        - 24;
-        var visible = ExtensionToolbarLayout.ComputeVisibleCount(available, enabledCount);
-        _visibleExtensionCount = visible;
+        // 其他栏放不下的图标也进工具栏的溢出菜单。
+        var toolbarRoom = _window.ApplyCommandBarLayout(toolbarCount, outsideOverflow > 0).VisibleExtensions;
 
-        for (var index = 0; index < _extensionToolbarButtons.Count; index++)
+        var rightAddressShown = false;
+        foreach (var (button, zone) in _placedButtons)
         {
-            _extensionToolbarButtons[index].Visibility =
-                index < visible ? Visibility.Visible : Visibility.Collapsed;
+            var show = ChromeLayoutLogic.BarOf(zone) switch
+            {
+                ChromeLayoutLogic.AddressBar => addressRoom-- > 0,
+                ChromeLayoutLogic.BookmarkBar => bookmarkRoom-- > 0,
+                _ => toolbarRoom-- > 0,
+            };
+            button.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) _overflowFeatures.Add((ExtensionFeature)button.Tag);
+            else if (zone == ChromeLayoutLogic.AddressRight) rightAddressShown = true;
         }
-        _window.ExtensionOverflowButton.Visibility =
-            ExtensionToolbarLayout.NeedsOverflow(visible, enabledCount)
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        _window.ExtensionToolbarSeparator.Visibility = Visibility.Visible;
+        _window.AddressRightExtensions.Margin = new Thickness(0, 0, rightAddressShown ? 6 : 0, 0);
+
+        var overflow = _overflowFeatures.Count > 0;
+        _window.ExtensionOverflowButton.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
+        var defaultZoneUsed = overflow
+            || _window.ExtensionToolbarPanel.Children.Cast<UIElement>()
+                .Any(child => child.Visibility == Visibility.Visible);
+        _window.ExtensionToolbarSeparator.Visibility =
+            defaultZoneUsed ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ExtensionToolbarButton_Click(object sender, RoutedEventArgs e)
@@ -299,22 +352,19 @@ internal sealed class ExtensionToolbarCoordinator
 
     internal void ExtensionOverflowButton_Click(object sender, RoutedEventArgs e)
     {
-        var features = ExtensionSettingsLogic.VisibleFeatures(
-            ExtensionsRegistry.Snapshot(), AppSettings.Current.Extensions);
         var menu = new ContextMenu
         {
             PlacementTarget = _window.ExtensionOverflowButton,
             Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
         };
-        for (var index = _visibleExtensionCount; index < features.Count; index++)
+        foreach (var feature in _overflowFeatures)
         {
-            var feature = features[index];
             // 溢出菜单项带上与工具栏一致的矢量图标，窄窗口下也能一眼认出功能。
             var item = new MenuItem
             {
                 Header = feature.Title,
                 Tag = feature,
-                Icon = new LucideIcon { Kind = feature.Icon, Width = 14, Height = 14 },
+                Icon = new LucideIcon { Kind = feature.Icon, Width = 16, Height = 16 },
             };
             item.Click += (_, _) =>
             {

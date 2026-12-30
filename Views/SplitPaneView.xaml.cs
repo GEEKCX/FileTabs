@@ -10,6 +10,29 @@ public partial class SplitPaneView : UserControl
 {
     public SplitPaneView() => InitializeComponent();
 
+    internal void SetPrimaryPath(string name, string parent, string fullPath)
+    {
+        PrimaryNameRun.Text = name;
+        PrimaryParentRun.Text = parent.Length > 0 ? parent : string.Empty;
+        PrimaryNavBar.ToolTip = fullPath.Length > 0 ? fullPath : null;
+    }
+
+    internal void SetSecondaryPath(string name, string parent, string fullPath)
+    {
+        SecondaryNameRun.Text = name;
+        SecondaryParentRun.Text = parent.Length > 0 ? parent : string.Empty;
+        SecondaryPathArea.ToolTip = fullPath.Length > 0 ? fullPath + "\n点击编辑路径" : "点击编辑路径";
+    }
+
+    /// <summary>焦点窗格的标题用正文色，另一侧用次要色；只换画刷。</summary>
+    internal void SetFocusedPane(bool secondaryFocused)
+    {
+        PrimaryPathText.SetResourceReference(TextBlock.ForegroundProperty,
+            secondaryFocused ? "FileTabs.ChromeMutedTextBrush" : "FileTabs.ChromeTextBrush");
+        SecondaryPathText.SetResourceReference(TextBlock.ForegroundProperty,
+            secondaryFocused ? "FileTabs.ChromeTextBrush" : "FileTabs.ChromeMutedTextBrush");
+    }
+
     private MainWindow? Owner => Window.GetWindow(this) as MainWindow;
 
     private void SplitPaneSplitter_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e)

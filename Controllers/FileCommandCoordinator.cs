@@ -566,6 +566,27 @@ internal sealed class FileCommandCoordinator
         FocusFocusedShellView();
     }
 
+    private const int MaxTabsPerOpen = 20;
+
+    /// <summary>选中项全是文件夹时返回它们的路径，否则返回空。</summary>
+    internal IReadOnlyList<string> SelectedFoldersForNewTabs(BrowserTab tab)
+    {
+        if (tab.Browser is not { IsHandleCreated: true } browser) return [];
+        try
+        {
+            var count = ShellViewQuery.GetSelectedCount(browser);
+            if (count is 0 or > MaxTabsPerOpen) return [];
+            var snapshot = ShellViewQuery.GetSelectionSnapshot(browser);
+            return snapshot.AllFolders && snapshot.SelectedFolderPaths is { Count: > 0 } folders
+                ? folders
+                : [];
+        }
+        catch (COMException)
+        {
+            return [];
+        }
+    }
+
     internal void QuickLookMenuItem_Click(object sender, RoutedEventArgs e)
         => ShowQuickLookForFocusedSelection();
 

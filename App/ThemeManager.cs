@@ -125,49 +125,39 @@ public static class ThemeManager
         ApplicationThemeManager.Apply(
             dark ? ApplicationTheme.Dark : ApplicationTheme.Light,
             Wpf.Ui.Controls.WindowBackdropType.None);
-        // 浅色主题用 360 的浅蓝灰，但深色主题保留 FileTabs 自己的暗色表面；
-        // 两套主题共用同一组资源键，切换时重绘整个标题区。
-        var chrome = dark
-            ? new ChromePalette("#26313C", "#334252", "#3E4F61", "#26313C", "#34424F",
-                "#222C36", "#303D4A", "#465567", "#1D252E", "#1D252E", "#E8EDF2", "#A9B4BF",
-                "#8A96A3", "#2D3843", "#3B4856", ScrollThumb: "#5A6A7A")
-            : new ChromePalette("#DFE8F1", "#D0DCE9", "#C2D0DF", "#DFE8F1", "#FFFFFF",
-                "#EAF0F6", "#D9E4EF", "#C4D2E0", "#FFFFFF", "#F7FAFC", "#1F2329", "#5F6670",
-                "#6E7784", "#F7F9FB", "#E3E9EF", ScrollThumb: "#A9B8C8");
-        // 360 的标题区是一整块浅蓝灰，标签间隙与背景同色。
-        SetBrush("FileTabs.ChromeFillBrush", chrome.Chrome);
-        SetBrush("FileTabs.TitleFillBrush", chrome.Chrome);
-        SetBrush("FileTabs.ChromeHoverBrush", chrome.Hover);
-        SetBrush("FileTabs.ChromePressedBrush", chrome.Pressed);
-        SetBrush("FileTabs.TabInactiveBrush", chrome.TabInactive);
-        SetBrush("FileTabs.TabActiveBrush", chrome.TabActive);
-        SetBrush("FileTabs.BookmarkFillBrush", chrome.Bookmark);
-        SetBrush("FileTabs.BookmarkHoverBrush", chrome.BookmarkHover);
-        SetBrush("FileTabs.DividerBrush", chrome.Divider);
-        SetBrush("FileTabs.FieldFillBrush", chrome.Field);
-        SetBrush("FileTabs.FieldHoverBrush", chrome.FieldHover);
-        SetBrush("FileTabs.ChromeTextBrush", chrome.Text);
-        SetBrush("FileTabs.ChromeMutedTextBrush", chrome.MutedText);
-        SetBrush("FileTabs.BreadcrumbSeparatorBrush", chrome.BreadcrumbSeparator);
-        SetBrush("FileTabs.SettingsCardBrush", chrome.SettingsCard);
-        SetBrush("FileTabs.SettingsCardBorderBrush", chrome.SettingsCardBorder);
-        SetBrush("FileTabs.SettingsNavBrush", dark ? "#1B222B" : "#ECF1F6");
-        SetBrush("FileTabs.ScrollThumbBrush", chrome.ScrollThumb);
-        SetBrush("FileTabs.FavoritesMenuSurfaceBrush", dark ? "#252E38" : "#FFFFFF");
-        SetBrush("FileTabs.FavoritesMenuBorderBrush", dark ? "#3A4756" : "#DCE3EB");
-        SetBrush("FileTabs.FavoritesMenuHoverBrush", dark ? "#303C49" : "#F2F6FA");
-        SetBrush("FileTabs.FavoritesMenuSeparatorBrush", dark ? "#35414E" : "#E6ECF2");
-        SetBrush("FileTabs.FavoritesMenuTextBrush", dark ? "#E8EDF2" : "#1F2329");
-        SetBrush("FileTabs.FavoritesMenuMutedBrush", dark ? "#9AA6B2" : "#7A8490");
-        SetBrush("FileTabs.FavoritesMenuIconBrush", dark ? "#B9C5D1" : "#4B5663");
+        // 深色值；浅色值与 App.xaml 保持一致。
+        SetBrush("FileTabs.ChromeFillBrush", dark ? "#0F1012" : "#E9ECF0");
+        SetBrush("FileTabs.ChromeHoverBrush", dark ? "#1F2124" : "#DCDFE4");
+        SetBrush("FileTabs.ChromePressedBrush", dark ? "#2A2D31" : "#CFD3D9");
+        SetBrush("FileTabs.SurfaceBrush", dark ? "#191919" : "#FFFFFF");
+        SetBrush("FileTabs.SurfaceHoverBrush", dark ? "#26282B" : "#F1F3F5");
+        SetBrush("FileTabs.SurfacePressedBrush", dark ? "#303337" : "#E5E8EC");
+        SetBrush("FileTabs.DividerBrush", dark ? "#2C2E31" : "#E6E8EB");
+        SetBrush("FileTabs.StrongDividerBrush", dark ? "#3A3D42" : "#D5D9DF");
+        SetBrush("FileTabs.FieldFillBrush", dark ? "#26282B" : "#F1F3F5");
+        SetBrush("FileTabs.FieldHoverBrush", dark ? "#2C2E32" : "#E9ECEF");
+        SetBrush("FileTabs.FieldItemHoverBrush", dark ? "#3A3D42" : "#DCDFE4");
+        SetBrush("FileTabs.ChromeTextBrush", dark ? "#ECEEF1" : "#1B1F24");
+        SetBrush("FileTabs.ChromeMutedTextBrush", dark ? "#A3AAB3" : "#5C6570");
+        SetBrush("FileTabs.DisabledTextBrush", dark ? "#555A61" : "#B4BAC2");
+        SetBrush("FileTabs.BreadcrumbSeparatorBrush", dark ? "#7C838C" : "#8A929C");
+        SetBrush("FileTabs.AccentBrush", dark ? "#6CB6FF" : "#0B62C9");
+        SetBrush("FileTabs.AccentSoftBrush", dark ? "#1C2E42" : "#E6F0FB");
+        SetBrush("FileTabs.AccentSoftHoverBrush", dark ? "#243B55" : "#D6E6F8");
+        SetBrush("FileTabs.OnAccentBrush", dark ? "#0B1A2B" : "#FFFFFF");
+        SetBrush("FileTabs.ScrollThumbBrush", dark ? "#4A4E55" : "#C3C8CF");
+        SetBrush("FileTabs.SettingsCardBrush", dark ? "#202124" : "#F8F9FA");
+        SetBrush("FileTabs.SettingsCardBorderBrush", dark ? "#2C2E31" : "#E6E8EB");
+        SetBrush("FileTabs.SettingsNavBrush", dark ? "#141517" : "#EDEFF2");
+        SetBrush("FileTabs.FavoritesMenuSurfaceBrush", dark ? "#242629" : "#FFFFFF");
+        SetBrush("FileTabs.FavoritesMenuBorderBrush", dark ? "#3A3D42" : "#D5D9DF");
+        SetBrush("FileTabs.FavoritesMenuHoverBrush", dark ? "#303337" : "#F1F3F5");
+        SetBrush("FileTabs.FavoritesMenuSeparatorBrush", dark ? "#34373C" : "#E6E8EB");
+        SetBrush("FileTabs.FavoritesMenuTextBrush", dark ? "#ECEEF1" : "#1B1F24");
+        SetBrush("FileTabs.FavoritesMenuMutedBrush", dark ? "#A3AAB3" : "#5C6570");
+        SetBrush("FileTabs.FavoritesMenuIconBrush", dark ? "#A3AAB3" : "#5C6570");
         ThemeApplied?.Invoke();
     }
-
-    private sealed record ChromePalette(
-        string Chrome, string Hover, string Pressed, string TabInactive, string TabActive,
-        string Bookmark, string BookmarkHover, string Divider, string Field, string FieldHover,
-        string Text, string MutedText, string BreadcrumbSeparator, string SettingsCard, string SettingsCardBorder,
-        string ScrollThumb);
 
     private static void SetBrush(string key, string color)
     {
