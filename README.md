@@ -5,7 +5,7 @@
     <img alt="FileTabs — Native Multi-Tab File Manager for Windows" src="./icon/FileTabs-banner-light.svg" width="520" />
   </picture>
 
-  <p><strong>把 Chrome 的多标签工作流装进真正的 Windows 原生资源管理器</strong></p>
+  <p><strong>像用浏览器一样管理文件，用的还是 Windows 原生资源管理器</strong></p>
 
   <p>
     <a href="https://github.com/GEEKCX/FileTabs/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/GEEKCX/FileTabs?style=flat-square&color=0078D4" /></a>
@@ -16,134 +16,247 @@
   </p>
 
   <p>
-    <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">下载安装包（v1.7.8）</a> · <a href="./CHANGELOG.md">更新日志</a>
+    <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">下载（v1.8.0）</a> · <a href="#快速上手">快速上手</a> · <a href="#常见问题">常见问题</a> · <a href="./CHANGELOG.md">更新日志</a>
   </p>
 </div>
 
----
+FileTabs 是一款 Windows 10/11 多标签文件管理器。文件列表直接使用 Windows 自带的资源管理器视图（`IExplorerBrowser`），右键菜单、缩略图、预览窗格、拖放和 OneDrive 状态都和系统里一样。在它外面，FileTabs 加上了浏览器式的标签、书签、历史记录和快捷键，以及双栏、工作区、命令面板和一组可选的效率工具。
 
-FileTabs 是面向 Windows 10/11 的原生多标签文件管理器。它不重新绘制文件列表，而是直接承载 Windows 原生的 `IExplorerBrowser` Shell 视图，再在其上补齐**多标签、书签栏、双栏、统一地址栏（Omnibox）、命名工作区、命令面板、全盘搜索与会话恢复**。
+![FileTabs 功能演示：多标签、批量重命名、书签面板、历史记录、双栏和自由布局](./docs/screenshots/demo.gif)
 
-文件列表、系统与第三方右键菜单（Git / 7-Zip / 网盘等）、缩略图、预览窗格、拖放语义与 OneDrive 按需文件状态全部来自 Windows 本身——你在浏览器里习惯的标签、书签与键盘操作，现在直接作用于原生本地文件。
-
-![FileTabs 功能演示：多标签、顶部书签栏、双栏并排与原生文件列表](./docs/screenshots/demo.gif)
-
-*演示与截图中的目录和文件均为模拟数据，不含任何真实用户信息。*
+*演示和截图中的文件均为示例数据。*
 
 <details>
-<summary>查看高清静态截图（主界面 / 双栏并排）</summary>
+<summary>查看静态截图</summary>
 
-#### 主界面：多标签、顶部书签栏与原生 Shell 视图
-![FileTabs 主界面：多标签、书签栏与原生文件列表](./docs/screenshots/01-main.png)
+![FileTabs 主界面：标签、书签栏和原生文件列表](./docs/screenshots/01-main.png)
 
-#### 双栏并排浏览与扩展工具栏
-![FileTabs 双栏视图：左右并排对照目录、书签栏与扩展工具栏](./docs/screenshots/02-dual-pane.png)
+![FileTabs 深色主题下的双栏视图：左右并排浏览两个文件夹](./docs/screenshots/02-dual-pane.png)
 
 </details>
 
-## 为什么选择 FileTabs
+## 为什么用 FileTabs
 
-Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常驻书签栏、会话恢复、双栏并排、命名工作区、命令面板和高速检索**；而多数第三方文件管理器为了补齐这些功能重写了文件列表，代价往往是右键菜单变慢、Shell 扩展缺失或缩略图不一致。FileTabs 选择兼得两者的路线——底层 100% 保留原生 Explorer 视图，外层补齐浏览器级的完整效率工作流：
+- **文件列表原汁原味。** Git、7-Zip、网盘等软件加进右键菜单的功能照常可用，文件操作的习惯也不用改。
+- **操作方式和 Chrome 一致。** `Ctrl+T` 新建标签，`Ctrl+Shift+T` 找回关掉的标签，`Ctrl+D` 加书签，`Ctrl+H` 看历史，`Ctrl+1…9` 直达标签。
+- **常用的地方一步就到。** 书签栏、双击空白处弹出的书签面板、可搜索的历史记录和命令面板，都能少点几层目录。
+- **关掉再开，一切还在。** 退出或意外崩溃后，标签会自动恢复。一组常用标签还能存成工作区，随时切换。
+- **默认简洁，需要再加。** 批量重命名、目录清理、快速传输等 8 个扩展默认关闭，开启后才会出现。
+- **免费开源，免管理员权限。** 不需要账号，数据只存在本机，卸载时自动还原系统的文件夹打开方式。
 
-| 维度 | 原生 Explorer | 自绘文件管理器 | FileTabs |
+<details>
+<summary>和资源管理器、自绘文件管理器的对比</summary>
+
+| | Windows 资源管理器 | 自绘文件管理器 | FileTabs |
 |---|---|---|---|
-| **文件列表与右键菜单** | 100% 原生 | 自绘模拟，扩展常打折或延迟 | **直接承载原生 Shell 视图，零损失** |
-| **顶部书签栏与双栏** | 无顶部书签栏（仅侧栏快速访问）、无双栏 | 侧栏收藏为主，少见浏览器式书签栏 | **拖入即用的顶部书签栏（支持文件与文件夹）+ 双栏并排联动** |
-| **标签增强与会话恢复** | Win11 自带基础标签，但关窗即失、无固定与重开 | 多数支持 | **标签固定 / 拖拽排序 / `Ctrl+Shift+T` 重开 / 退出与崩溃自动恢复** |
-| **工作区与键盘流** | 无 | 视产品而定 | **命名工作区 + 统一地址栏 + `Ctrl+Shift+P` 命令面板 + 全快捷键可重绑** |
-| **搜索与过滤** | 索引慢、语法弱 | 各异 | **Everything 毫秒检索 + 无 Everything 本地回退** |
-| **安装与权限** | 系统自带 | 部分需管理员权限 | **免 UAC 用户级安装 / 单文件便携版，卸载自动还原系统关联** |
+| 文件列表与右键菜单 | 原生 | 自行实现，兼容程度不一 | 原生 |
+| 标签 | Windows 11 提供基础标签 | 多数支持 | 固定、重开、搜索、会话恢复 |
+| 书签栏 | 无 | 少见 | 支持文件和文件夹 |
+| 双栏 | 无 | 部分支持 | 支持，可联动浏览 |
+| 工作区与命令面板 | 无 | 部分支持 | 支持 |
+| 搜索 | 系统索引 | 各不相同 | Everything，未安装时本地搜索 |
+| 安装权限 | 系统自带 | 部分需要管理员权限 | 用户级安装或免安装 |
 
-## 核心功能
+</details>
 
-### 浏览器式多标签与双栏
-- **完整标签体验**：支持固定标签、拖拽排序、复制标签、关闭其他 / 右侧标签，以及 `Ctrl+Shift+T` 重开误关标签；每个标签独立保存视图模式、滚动位置与访问历史。
-- **双栏并排与联动**：一键开启双栏视图，支持可选的同步导航，按 `Ctrl+Shift+C` / `Ctrl+Shift+M` 直接将选中项复制或移动到另一窗格。
-- **按文件夹记忆视图**：每个目录独立记住详细信息、列表、图标等视图设置，未记录目录交回系统默认模板。
-- **书签栏与会话恢复**：直接拖入文件或文件夹即可收藏；退出时原样保留所有标签，异常崩溃前同步落盘并提供恢复入口。
+## 下载与安装
 
-### 统一地址栏（Omnibox）与双引擎搜索
-- **一个输入框三种意图（`Ctrl+L`）**：输入路径（支持盘符、UNC、环境变量与 `shell:` 命名空间）直接跳转；输入 `>` 开头直接筛选并执行命令；输入普通关键词直接触发搜索。
-- **Everything 深度集成 + 离线回退（`Ctrl+F`）**：安装了 [Everything](https://www.voidtools.com/) 时走毫秒级全盘索引（带 2 秒超时保护，支持按文档 / 图片 / 视频 / 音频 / 压缩包 / 程序 / 文件夹与范围筛选）；**未安装 Everything 时自动回退至异步本地目录搜索**，零外部依赖即可正常使用。
+从 [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases/latest) 下载最新版本（v1.8.0），支持 Windows 10 / 11 x64。
 
-### 扩展开关中心（默认全关，按需开启）
-工具栏右上角「扩展」面板收录 8 个内置效率工具，默认全部关闭以保持界面克制；开启后可从菜单、工具栏或自定义快捷键打开，图钉单独控制是否固定到工具栏。工具类扩展以非模态单实例窗口运行，不加载任何第三方 DLL：
+| 版本 | 下载 | 说明 |
+|---|---|---|
+| **安装版（推荐）** | [`FileTabs-1.8.0-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-setup.exe) | 安装到当前用户目录，不弹 UAC，启动更快。卸载时自动还原文件夹打开方式 |
+| 便携版 | [`FileTabs-1.8.0-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-win-x64.exe) | 单个 exe，自带运行时，下载后直接运行 |
+| 校验文件 | [`FileTabs-1.8.0-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-checksums.sha256) | 用于核对下载文件的 SHA-256 |
 
-- **目录模板**：使用 `{名称}` / `{序号}` / `{日期}` / `{月份}` 变量批量生成标准化目录树。
-- **批量重命名**：查找替换（含正则）、前后缀或按格式改名，逐项预览并拦截冲突，支持撤销；多选后点工具栏「重命名」即可打开。
-- **目录清单**：后台扫描当前目录并导出为 CSV、Markdown 或 JSON。
-- **目录清理**：找出大文件、长期未修改文件与空文件夹，可预览、定位并跨分类勾选；删除前重新核对，统一进回收站。
-- **NekoDrop 互传**：点击即启动本机 [NekoDrop](https://github.com/zheznanohana/nekodrop)；当前有选中的文件或文件夹时通过 `nekodrop.exe --send` 交给它发送，没有选中项时直接打开 NekoDrop 主界面，传输通过 AirDrop、Quick Share、小米 / OPPO / 华为互传或 LocalSend 完成；需先安装 NekoDrop，未安装时提供下载页入口。
-- **QuickLook（`Ctrl+Q`）**：优先调用本机运行中的 QuickLook（也可用空格触发），未运行时用内置浮层预览图片与文本；自动识别 OneDrive 云端占位文件，不会误触发按需下载。
-- **DropPoint（`Shift+CapsLock`）**：在光标所在屏幕唤起临时拖放中转点，方便跨窗口拖拽到微信、浏览器上传框等目标。
-- **快速传输**：在固态硬盘上并行复制大量文件、加快同盘批量移动，状态栏显示进度，支持 `Ctrl+Z` 撤销；遇到重名等情况自动交回系统处理。
+首次运行时如果出现「Windows 已保护你的电脑」，点**「更多信息」→「仍要运行」**。这是因为项目暂未购买代码签名证书。之后可以在 **设置 → 关于** 里检查更新，更新包会先校验 SHA-256 再安装。
 
-### 性能、视觉与系统细节
-- **原生深浅色主题**：支持浅色 / 深色 / 跟随系统，进程级深色模式在 Shell 句柄创建前生效，文件列表与外壳配色保持统一。
-- **大目录与低开销优化**：热路径直接通过 `IFolderView` O(1) 查询，避免大目录全选卡顿；后台扫描自动降 IO 优先级，隐藏到托盘 60 秒后自动释放闲置缓存与工作集；批量删除优先走快速回收站路径。
-- **自动更新与校验**：应用内检查 GitHub Releases 更新，下载与启动前双重校验 SHA-256 哈希。
+## 快速上手
+
+1. **打开几个标签。** 选中文件夹按 `Ctrl+Enter`，或按 `Ctrl+T` 新建。
+2. **收藏常用文件夹。** 按 `Ctrl+D`，或者把文件夹拖到书签栏。之后在文件列表空白处双击，就能从书签面板跳过去。
+3. **找不到功能就搜。** 按 `Ctrl+Shift+P` 打开命令面板，按 `F1` 查看全部快捷键。
+4. **让它接管日常打开文件夹。** 在 **设置 → 系统集成** 中开启「双击文件夹 / 驱动器时用 FileTabs 打开」。
+5. **按需开启扩展。** 点工具栏右侧的「扩展」按钮。
+
+下面这些软件都是可选的：
+
+| 软件 | 带来的能力 | 没有安装时 |
+|---|---|---|
+| [Everything](https://www.voidtools.com/) | 毫秒级全盘搜索 | 在本地文件夹内搜索 |
+| [QuickLook](https://github.com/QL-Win/QuickLook) | 按空格预览更多格式的文件 | 用内置预览查看图片和文本 |
+| [NekoDrop](https://github.com/zheznanohana/nekodrop) | 把文件发送到手机等设备 | 「NekoDrop 互传」扩展会给出下载入口 |
+
+## 功能
+
+### 标签与工作区
+
+- 拖动排序、固定、复制标签，中键关闭，`Ctrl+Shift+T` 重新打开。标签多了可以按 `Ctrl+Shift+A` 搜索。
+- 把文件拖到标签上，会移动到那个文件夹；按住 `Ctrl` 则是复制。
+- 每个文件夹会记住自己的视图方式。
+- 退出后重新打开，标签原样恢复。暂时打不开的位置也会保留，下次启动再试。
+- `Ctrl+S` 把当前这组标签存为工作区，`Ctrl+O` 切换工作区。
+
+### 书签
+
+- **书签栏**：拖入文件或文件夹即可添加。中键或 `Ctrl`+单击在新标签打开，右键可以重命名或删除。`Ctrl+Shift+D` 一次收藏所有标签。
+- **书签面板**：在文件列表空白处双击，或按 `Alt+B`。面板里有书签、最近访问和常用位置，点星标就能收藏当前文件夹，按 `1…9` 直接打开对应书签。
+- 双击空白处的动作可以在 **设置 → 标签页与浏览** 中改为返回上一级，或者关闭。
+
+### 历史记录
+
+`Ctrl+H` 打开历史记录，再按 `Enter` 就回到上一个文件夹。
+
+- 记录按今天、昨天、本周、更早分组，顶部列出最近关闭的标签。
+- 输入关键词筛选，多个关键词用空格隔开。
+- `Enter` 在当前窗格打开，已打开的文件夹会切到对应标签；`Ctrl+Enter` 或中键在新标签打开。
+- 可以直接加书签、在另一窗格打开或复制路径。
+- 可以删除单条，或清除最近一小时、今天、全部记录，删错了能撤销。已经不存在的本地文件夹会被标出，可一键清理。
+
+### 地址栏、搜索与命令面板
+
+- **地址栏**（`Ctrl+L`）：输入路径跳转，支持 UNC 路径、环境变量和 `shell:` 位置，`Alt+Enter` 在新标签打开；以 `>` 开头执行命令；输入普通关键词直接搜索。补全列表会把常去的文件夹排在前面。
+- **搜索**（`Ctrl+F`）：Everything 运行时搜索全盘，否则在后台搜索本地文件夹。结果可以按文件类型和范围筛选。
+- **命令面板**（`Ctrl+Shift+P`）：在一个框里查找命令、扩展、工作区、标签、书签和最近访问。
+
+### 双栏
+
+`Ctrl+Shift+S` 打开双栏，左右对照两个文件夹。`Ctrl+Shift+C` / `Ctrl+Shift+M` 把选中项复制或移动到另一侧，也可以开启联动，让两侧同步切换文件夹。
+
+### 外观与自由布局
+
+- 支持浅色、深色和跟随系统，文件列表会一起切换。
+- 右键点击地址栏、书签栏或工具栏，选择**自由布局**，就能上下拖动调整这三栏的顺序，也能把扩展图标拖到地址栏两侧、书签栏右端或工具栏的任意位置。点「完成」或按 `Esc` 退出，「恢复默认」可以还原。
+
+### 与系统配合
+
+以下选项在 **设置 → 系统集成** 和 **设置 → 启动** 中，默认关闭：
+
+- 双击文件夹、驱动器或按 `Win+E` 时用 FileTabs 打开。
+- 把其他程序打开的资源管理器窗口收进 FileTabs，按住 `Ctrl+Shift` 可临时跳过。
+- 登录 Windows 时自动启动，关闭窗口时留在系统托盘。
+
+## 扩展
+
+8 个内置扩展默认全部关闭。在工具栏的「扩展」菜单或 **设置 → 扩展** 中开启。
+
+- 在扩展菜单里点一行即可打开，点图钉决定是否固定到工具栏。
+- 每个扩展都能绑定快捷键，也能从命令面板打开。
+- 工具窗口可以和主窗口同时使用。主窗口换了文件夹或选中项后，可以一键切换过去。`Ctrl+Enter` 执行，`Esc` 关闭。
+
+| 扩展 | 用途 |
+|---|---|
+| **批量重命名** | 查找替换（支持正则）、加前后缀或按格式命名。改动实时预览，冲突项可以跳过，执行后可以撤销。多选文件后点工具栏的「重命名」也能打开 |
+| **快速传输** | 在固态硬盘上并行复制 50 项以上的文件，加快同盘批量移动。进度显示在状态栏，可以暂停、取消和撤销 |
+| **QuickLook 快速预览** | `Ctrl+Q` 预览选中的文件。本机 QuickLook 运行时交给它处理，也可以按空格；否则使用内置预览。不会触发云端文件下载 |
+| **目录清理** | 找出大文件、长期未修改的文件和空文件夹。可以预览、定位和跨分类勾选，删除前再次核对，统一移入回收站 |
+| **目录模板** | 把常用的目录结构存成模板，用 `{名称}`、`{序号}`、`{日期}`、`{月份}` 批量生成 |
+| **目录清单** | 把文件夹内容导出为 CSV、Markdown 或 JSON |
+| **DropPoint 拖放中转** | 在任何程序里按 `Shift+CapsLock` 唤出临时中转点，先把文件放进去，再拖到聊天窗口或网页上传框 |
+| **NekoDrop 互传** | 把选中的文件交给本机 NekoDrop，通过 AirDrop、Quick Share、手机互传或 LocalSend 发送 |
+
+<details>
+<summary>快速传输什么时候生效</summary>
+
+快速传输只接手能安全完成的操作，其余情况整批交给 Windows 处理，并且从不覆盖已有文件。
+
+- **生效的操作**：`Ctrl+V`、工具栏粘贴、双栏之间复制或移动、把文件拖到标签上。文件列表内的拖放和右键菜单里的粘贴仍由系统处理。
+- **生效的条件**：本机 NTFS 固态硬盘，一次复制至少 50 项（文件夹里的内容也计入），或在同一磁盘内移动至少 50 项。移动时一个文件夹只算 1 项。
+- **交给系统的情况**：有重名、在原文件夹粘贴、跨盘移动、空间不足，包含链接、云同步文件、加密文件或系统目录，以及涉及机械硬盘、U 盘、网络位置。
+- **撤销**：完成后按 `Ctrl+Z` 撤销，`Ctrl+Y` 重做。撤销复制会把副本移入回收站，撤销移动会把文件放回原处。
+
+</details>
+
+## 性能
+
+- 最近使用的标签保持就绪，切回时不用重新加载；闲置较久的标签会释放占用的资源。
+- 本地搜索和文件夹大小统计并行进行，短时间内重复搜索会复用结果。
+- 批量删除在条件允许时走更快的回收站通道。
+- 隐藏到托盘 60 秒后释放闲置内存。
+- 配置较低的电脑可以在 **设置 → 性能** 中开启「性能优先模式」。
 
 ## 常用快捷键
 
-标签、地址栏和书签沿用 Chrome 的按键，文件与视图操作沿用资源管理器的按键。
+标签、地址栏和书签沿用 Chrome 的按键，文件和视图操作沿用资源管理器的按键。
 
 | 快捷键 | 功能 |
 |---|---|
-| `Ctrl+T` / `Ctrl+W` | 新建 / 关闭当前标签 |
-| `Ctrl+Shift+T` | 重开最近关闭的标签 |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 切换到右侧 / 左侧标签（也可用 `Ctrl+PgDn` / `Ctrl+PgUp`、`Ctrl+→` / `Ctrl+←`） |
-| `Ctrl+1…8` / `Ctrl+9` | 切换到第 1–8 个 / 最后一个标签 |
-| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | 向左 / 向右移动当前标签 |
-| `Ctrl+Shift+A` | 搜索已打开的标签 |
-| `Ctrl+Shift+K` | 复制当前标签 |
+| `Ctrl+T` / `Ctrl+W` | 新建 / 关闭标签 |
+| `Ctrl+Shift+T` | 重新打开关闭的标签 |
+| `Ctrl+Tab` / `Ctrl+1…9` | 切换标签 / 跳到指定标签 |
 | `Ctrl+Enter` | 在新标签打开选中的文件夹 |
-| `Alt+←` / `Alt+→` / `Alt+↑` | 后退 / 前进 / 上一级 |
-| `Alt+Home` | 回到主页（新标签默认位置） |
-| `Ctrl+L` / `Alt+D` / `F4` | 聚焦统一地址栏（路径 / `>` 命令 / 搜索），`Alt+Enter` 在新标签打开 |
-| `Ctrl+F` / `F3` / `Ctrl+E` | 全局搜索 |
-| `F6` | 在地址栏、搜索框和文件列表间切换焦点 |
-| `Ctrl+D` / `Ctrl+Shift+D` | 将当前文件夹 / 所有标签加入书签 |
-| `Ctrl+Shift+B` / `Ctrl+Shift+O` | 显示或隐藏书签栏 / 搜索书签 |
-| `Alt+B` | 打开 / 关闭书签面板（也可在文件列表空白处双击） |
+| `Ctrl+L` | 编辑地址栏 |
+| `Ctrl+F` | 搜索 |
+| `Ctrl+D` | 把当前文件夹加入书签 |
+| `Alt+B` | 打开书签面板 |
+| `Ctrl+H` | 打开历史记录 |
 | `Ctrl+Shift+P` | 打开命令面板 |
-| `Ctrl+S` / `Ctrl+O` | 保存 / 切换命名工作区 |
-| `Ctrl+H` | 打开 / 关闭浏览历史（`Enter` 打开，`Ctrl+Enter` 新标签，`Shift+Delete` 移除） |
-| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | 放大 / 缩小图标 / 恢复详细信息视图 |
-| `Ctrl+Shift+1…8` | 切换视图模式（同资源管理器） |
-| `Alt+P` / `Alt+Shift+P` / `Ctrl+B` | 显示或隐藏预览窗格 / 详细信息窗格 / 侧边栏 |
-| `Ctrl+Shift+S` | 开启 / 关闭双栏视图 |
-| `Ctrl+Shift+C` / `Ctrl+Shift+M` | 复制 / 移动选中项到另一窗格（双栏） |
-| `Alt+Shift+C` | 复制当前路径 |
-| `Ctrl+Q` | QuickLook 快速预览（开启扩展后） |
-| `Space` | 用本机 QuickLook 预览（开启扩展且 QuickLook 运行中） |
-| `Shift+CapsLock` | 唤起 DropPoint 拖放中转（开启扩展后） |
-| `Ctrl+R` / `F5` | 原生刷新当前焦点窗格 |
-| `Alt+F` / `Ctrl+,` / `F1` | 打开更多操作菜单 / 设置 / 快捷键列表 |
-
-窗口级快捷键可在 **设置 → 快捷键** 中重新绑定或单独删除，确认后即时生效，完整列表见[详细说明](docs/README-detailed.md#快捷键)。
-
-## 安装与下载
-
-从 [GitHub Releases（最新 v1.7.8）](https://github.com/GEEKCX/FileTabs/releases/latest) 获取最新版本（支持 Windows 10 / 11 x64）：
-
-- **安装版（推荐）**：[`FileTabs-1.7.8-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.8/FileTabs-1.7.8-setup.exe)
-  中英双语向导，用户级安装到 `%LOCALAPPDATA%\Programs\FileTabs`（无 UAC 弹窗），目录式 ReadyToRun 发布冷启动更快，卸载时自动恢复原生 Explorer 的文件夹打开关联。
-- **便携版**：[`FileTabs-1.7.8-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.8/FileTabs-1.7.8-win-x64.exe)
-  单文件免安装、自带 .NET 运行时，下载即用。
-- **校验文件**：[`FileTabs-1.7.8-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.7.8/FileTabs-1.7.8-checksums.sha256)
-
-> **可选依赖**：如需毫秒级全盘检索，建议同时运行 [Everything](https://www.voidtools.com/)；不安装也能使用本地目录搜索及全部其余功能。
->
-> **关于 Windows SmartScreen 提示**：本项目为个人开源软件，暂未购买商业代码签名证书。首次运行安装包或便携版时，Windows Defender SmartScreen 可能弹出「Windows 已保护你的电脑」提示——点击**「更多信息」→「仍要运行」**即可继续。每个 Release 均附带 `checksums.sha256` 校验文件，也欢迎直接拉取源码自行编译。
+| `Ctrl+Shift+S` | 开关双栏 |
+| `Ctrl+S` / `Ctrl+O` | 保存 / 切换工作区 |
+| `Ctrl+,` / `F1` | 打开设置 / 查看快捷键 |
 
 <details>
-<summary>常见问题与排障（杀软误删、第三方启动器）</summary>
+<summary>更多快捷键</summary>
 
-#### 杀毒软件误删 `FileTabs.exe`，双击文件夹打不开怎么办？
+| 快捷键 | 功能 |
+|---|---|
+| `Ctrl+Shift+Tab` | 切换到左侧标签 |
+| `Ctrl+PgUp` / `Ctrl+PgDn` | 切换到左侧 / 右侧标签（也可用 `Ctrl+←` / `Ctrl+→`） |
+| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | 向左 / 向右移动标签 |
+| `Ctrl+Shift+A` | 搜索已打开的标签 |
+| `Ctrl+Shift+K` | 复制当前标签 |
+| `Alt+←` / `Alt+→` / `Alt+↑` | 后退 / 前进 / 上一级 |
+| `Alt+Home` | 回到主页（新标签的默认位置） |
+| `Alt+D` / `F4` | 编辑地址栏 |
+| `F3` / `Ctrl+E` / `Ctrl+K` | 搜索 |
+| `Ctrl+R` / `F5` | 刷新 |
+| `F6` | 在地址栏、搜索框和文件列表间切换焦点 |
+| `Ctrl+Shift+D` | 把所有标签加入书签 |
+| `Ctrl+Shift+B` / `Ctrl+Shift+O` | 显示或隐藏书签栏 / 搜索书签 |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | 放大 / 缩小图标 / 恢复详细信息视图 |
+| `Ctrl+Shift+1…8` | 切换视图方式 |
+| `Alt+P` / `Alt+Shift+P` / `Ctrl+B` | 显示或隐藏预览窗格 / 详细信息窗格 / 侧边栏 |
+| `Ctrl+Shift+C` / `Ctrl+Shift+M` | 复制 / 移动到另一窗格 |
+| `Alt+Shift+C` | 复制当前路径 |
+| `` Ctrl+` `` | 在终端打开当前文件夹 |
+| `Alt+F` | 打开「更多操作」菜单 |
+| `Ctrl+Shift+W` | 关闭窗口 |
+| `Ctrl+Q` / `Space` | 快速预览（需开启扩展，`Space` 还需 QuickLook 正在运行） |
+| `Shift+CapsLock` | 唤出拖放中转（需开启扩展） |
+
+</details>
+
+在 **设置 → 快捷键** 中可以修改或单独删除某个快捷键，也能给固定标签、双栏联动和各个扩展指定按键。`Ctrl+D` 用于添加书签，删除文件请按 `Delete`。完整列表见[快捷键说明](./docs/README-detailed.md#快捷键)。
+
+## 常见问题
+
+<details>
+<summary>为什么开启快速传输后，还是弹出系统的复制窗口？</summary>
+
+通常是文件不到 50 项、目标位置有重名、跨盘移动，或者用的是文件列表内拖放和右键菜单粘贴。这些情况会交给 Windows 处理，详见上面的「快速传输什么时候生效」。
+
+</details>
+
+<details>
+<summary>按空格为什么没有预览？</summary>
+
+先开启「QuickLook 快速预览」扩展，并确认本机 [QuickLook](https://github.com/QL-Win/QuickLook) 正在运行。没有 QuickLook 时，按 `Ctrl+Q` 使用内置预览。
+
+</details>
+
+<details>
+<summary>界面布局调乱了怎么恢复？</summary>
+
+右键点击工具栏空白处，选择「自由布局」，再点「恢复默认」。
+
+</details>
+
+<details>
+<summary>杀毒软件误删 `FileTabs.exe`，双击文件夹打不开怎么办？</summary>
 
 如果开启了「双击文件夹 / 驱动器时用 FileTabs 打开」，当前用户的注册表重定向会指向 `FileTabs.exe`。一旦杀毒软件把 `FileTabs.exe` 隔离导致文件不存在，双击文件夹就会没有反应。按下面顺序处理：
 
-1. **先恢复 `FileTabs.exe`**：从杀毒软件隔离区还原文件并加入信任，或重新运行安装包 / 重新解压便携版。文件还在时，直接运行下面的命令由 FileTabs 自己还原注册表（会按安装前的备份精确恢复，包括原有值）：
+1. **先恢复 `FileTabs.exe`**：从杀毒软件隔离区还原文件并加入信任，或重新运行安装包 / 重新下载便携版。文件还在时，直接运行下面的命令由 FileTabs 自己还原注册表（会按安装前的备份精确恢复，包括原有值）：
    ```powershell
    & "C:\你的路径\FileTabs.exe" --uninstall-redirect
    ```
@@ -200,7 +313,10 @@ Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常�
    ```
    执行后双击文件夹会恢复由系统默认程序（资源管理器）打开。重新安装 FileTabs 后，可在 **设置 → 系统集成** 里再次开启重定向。
 
-#### Listary / Quicker / ALTRun / Everything 等第三方启动器怎么配合？
+</details>
+
+<details>
+<summary>Listary / Quicker / ALTRun / Everything 等第三方启动器怎么配合？</summary>
 
 | 调用路径 | 典型来源 | 行为 | 对应设置 |
 |---|---|---|---|
@@ -212,60 +328,62 @@ Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常�
 
 </details>
 
-## 外部集成 API（只读 + 导航）
+## 脚本与 AI 集成
 
-FileTabs 提供基于 CLI / 命名管道 / `WM_COPYDATA` 的集成接口，便于 PowerShell、AutoHotkey 或个人工作流脚本查询当前标签与工作区，或跳转到指定目录。协议刻意限定为**只读 + 导航**，不提供删除、移动、重命名等写操作。
+PowerShell、AutoHotkey 等工具可以通过命令行、命名管道或 `WM_COPYDATA` 查询 FileTabs 的状态或打开文件夹。接口只支持**查询和导航**，不能删除、移动或重命名文件。
 
 ```powershell
-# 查询当前窗口标签、工作区与双栏状态
+# 查询当前标签、工作区和双栏状态
 FileTabs.exe --api '{"v":1,"cmd":"state"}'
 
-# 在新标签打开目录（已打开同路径则直接切换）
-FileTabs.exe --api '{"v":1,"cmd":"open","path":"D:\Projects"}'
+# 在新标签打开文件夹（已打开则切换过去）
+FileTabs.exe --api '{"v":1,"cmd":"open","path":"D:\\Projects"}'
 ```
 
-完整协议与字段说明见 [集成 API 文档](./docs/integration.md)。
+FileTabs 还内置了 MCP 服务，默认关闭。在 **设置 → 系统集成 → AI 与 MCP 集成** 中开启并复制配置，Claude Desktop、Claude Code 等客户端就能通过 `FileTabs.exe --mcp-stdio` 使用 `get_state`、`list_commands`、`open_path`、`run_command` 四个工具，权限范围与上面相同。
 
-### MCP（Model Context Protocol，只读 + 导航）
+详见[集成 API 文档](./docs/integration.md)。
 
-FileTabs 同时内置可选的只读 MCP stdio 服务，**默认关闭**。在 **设置 → 系统集成 → AI 与 MCP 集成** 中开启后，让 Claude Desktop、Claude Code 等 MCP 客户端以 `FileTabs.exe --mcp-stdio` 启动即可。服务提供 `get_state`、`list_commands`、`open_path`、`run_command` 四个只读 / 导航工具，不包含任何文件写入、删除、移动、重命名能力；每次工具调用都会重新读取开关。客户端配置示例与工具说明见 [集成 API 文档的 MCP 章节](./docs/integration.md)。
+## 数据与恢复
 
-## 数据安全与恢复
+设置、标签、书签和历史记录都保存在 `%APPDATA%\FileTabs`，不会上传。在 **设置 → 关于 → 数据与更新** 中可以打开这个目录。
 
-所有配置与会话数据均保存在本机 `%APPDATA%\FileTabs`（可在 **设置 → 数据与恢复** 中一键打开），不上传云端、无需账号：
+- 每次保存都会保留上一版 `.bak`。文件损坏时自动用备份恢复，损坏的文件另存为 `.bad`。
+- 发生意外错误时，会先保存当前标签，再提供重启恢复。
+- 文件操作进行中退出，会先询问是否等它完成。
 
-- **原子写与 `.bak` 备份**：每次保存自动保留上一版 `.bak`；读取时若主文件缺失或损坏，自动回退 `.bak` 并将坏文件另存为 `.bad`。
-- **崩溃兜底**：UI 线程异常会先同步保存当前会话，再弹出恢复对话框，支持一键重启恢复。
-
-详见 [数据与恢复说明](./docs/README-detailed.md#数据与恢复)。
+详见[数据与恢复说明](./docs/README-detailed.md#数据与恢复)。
 
 ## 从源码构建
 
-环境要求：Windows 10/11 x64、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
+需要 Windows 10/11 x64 和 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ```powershell
-# 编译 Debug
+# 编译
 dotnet build FileTabs.csproj
 
-# 运行单元测试
+# 运行测试
 dotnet test tests/FileTabs.Tests/FileTabs.Tests.csproj
 
-# 发布 Release（Portable / Installer）
+# 发布便携版；加 -Target Installer 生成安装包所需的文件
 .\publish.ps1
 ```
 
-更多构建选项、Inno Setup 打包与内置性能基准（`FileTabs.exe --bench`）说明，请查阅 [详细文档](./docs/README-detailed.md#构建)。
+安装包制作和内置性能测试（`FileTabs.exe --bench`）见[构建说明](./docs/README-detailed.md#构建)。
 
-## 文档索引
+## 更多文档
 
-- [详细功能、构建与性能基准](./docs/README-detailed.md)
-- [产品定位、竞品对比与路线图](./docs/chrome-style-positioning-and-roadmap.md)
-- [外部工具集成 API 协议](./docs/integration.md)
-- [地址栏专项研究](./docs/arke-addressbar-study.md)
-- [扩展开关中心 PRD](./docs/extensions-switch-center-prd.md)
-- [更新日志（CHANGELOG）](./CHANGELOG.md)
+- [详细功能、快捷键与构建说明](./docs/README-detailed.md)
+- [集成 API 与 MCP](./docs/integration.md)
+- [产品定位与路线图](./docs/chrome-style-positioning-and-roadmap.md)
+- [性能设置说明](./docs/low-end-pc-optimization.md)
+- [地址栏设计研究](./docs/arke-addressbar-study.md)
+- [更新日志](./CHANGELOG.md)
+
+遇到问题或有建议，欢迎[提交 Issue](https://github.com/GEEKCX/FileTabs/issues/new)。
 
 ## 技术栈与许可
 
-- **技术栈**：C# / .NET 10 · WPF + WinForms（宿主 `IExplorerBrowser`）· Windows API Code Pack · [WPF-UI](https://wpfui.lepo.co/) · [Lucide](https://lucide.dev/) · [Everything SDK](https://www.voidtools.com/)
-- **开源许可**：[MIT License](./LICENSE)
+C# / .NET 10 · WPF + WinForms（承载 `IExplorerBrowser`）· [Windows API Code Pack](https://github.com/aybe/Windows-API-Code-Pack-1.1) · [WPF-UI](https://wpfui.lepo.co/) · [Lucide](https://lucide.dev/) · [Everything SDK](https://www.voidtools.com/)
+
+本项目采用 [MIT 许可](./LICENSE)。
