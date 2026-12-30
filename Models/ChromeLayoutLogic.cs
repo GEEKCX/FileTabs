@@ -81,8 +81,16 @@ public static class ChromeLayoutLogic
         return result;
     }
 
+    /// <summary>用户没摆过位置时扩展所在的区：处理选中文件的扩展挨着相关操作。</summary>
+    public static string DefaultZoneFor(string id) => id switch
+    {
+        "batch-rename" => "before-delete",
+        "nekodrop-send" or "droppoint" => "before-rename",
+        _ => DefaultZone,
+    };
+
     /// <summary>
-    /// 把已启用的扩展分到各放置区。区内按保存的顺序，未保存位置的按传入顺序排在默认区末尾。
+    /// 把已启用的扩展分到各放置区。区内按保存的顺序，未保存位置的按传入顺序排在各自默认区末尾。
     /// </summary>
     public static Dictionary<string, List<string>> Resolve(
         ChromeLayoutSettings? layout, IReadOnlyList<string> enabledIds)
@@ -102,7 +110,7 @@ public static class ChromeLayoutLogic
         }
         foreach (var id in enabledIds)
         {
-            if (pending.Remove(id)) zones[DefaultZone].Add(id);
+            if (pending.Remove(id)) zones[DefaultZoneFor(id)].Add(id);
         }
         return zones;
     }

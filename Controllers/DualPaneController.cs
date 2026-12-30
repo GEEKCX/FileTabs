@@ -49,11 +49,6 @@ internal sealed class DualPaneController
     internal DualPaneController(MainWindow window)
     {
         _window = window;
-        _syncHintTimer.Tick += (_, _) =>
-        {
-            _syncHintTimer.Stop();
-            _window.SyncHintText.Visibility = Visibility.Collapsed;
-        };
     }
 
     /// <summary>副窗格标签；双栏关闭时为 null。它绝不进入标签条与会话。</summary>
@@ -91,7 +86,6 @@ internal sealed class DualPaneController
     private string? _expectedSecondarySyncPath;
     // 副窗格从 SecondPanePath 建出来后的第一趟导航是恢复，不是用户切换。
     private bool _secondaryInitialNavigationDone;
-    private readonly DispatcherTimer _syncHintTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
 
     // ---------- 双栏视图 ----------
 
@@ -206,13 +200,7 @@ internal sealed class DualPaneController
     }
 
     /// <summary>状态栏温和提示：不抢焦点、不弹窗，2.5 秒后自动消失。</summary>
-    private void ShowSyncHint(string message)
-    {
-        _window.SyncHintText.Text = message;
-        _window.SyncHintText.Visibility = Visibility.Visible;
-        _syncHintTimer.Stop();
-        _syncHintTimer.Start();
-    }
+    private void ShowSyncHint(string message) => _window.ShowStatusHint(message);
 
     /// <summary>
     /// 双栏开关。两个容器互斥显示，主窗格 host 在 ViewContainer 与

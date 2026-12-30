@@ -28,8 +28,14 @@ public sealed class FolderTemplatePlan
     public IReadOnlyList<FolderTemplatePlanItem> Folders { get; init; } =
         Array.Empty<FolderTemplatePlanItem>();
 
-    public int NewFolderCount => Folders.Count(item => !item.Exists);
-    public int ExistingFolderCount => Folders.Count(item => item.Exists);
+    /// <summary>模板没单独列出、但创建时会一并生成的中间层级目录。</summary>
+    public IReadOnlyList<FolderTemplatePlanItem> ImplicitFolders { get; init; } =
+        Array.Empty<FolderTemplatePlanItem>();
+
+    public IEnumerable<FolderTemplatePlanItem> AllFolders => Folders.Concat(ImplicitFolders);
+
+    public int NewFolderCount => AllFolders.Count(item => !item.Exists);
+    public int ExistingFolderCount => AllFolders.Count(item => item.Exists);
 }
 
 /// <summary>批量创建的一组计划；每行输入对应一棵 Plans 里的树。</summary>
@@ -39,8 +45,13 @@ public sealed class FolderTemplatePlanSet
     public IReadOnlyList<FolderTemplatePlan> Plans { get; init; } =
         Array.Empty<FolderTemplatePlan>();
 
-    public int NewFolderCount => Plans.Sum(plan => plan.NewFolderCount);
-    public int ExistingFolderCount => Plans.Sum(plan => plan.ExistingFolderCount);
+    // 多行输入可能落在同一棵树上，按路径去重。
+    private IEnumerable<FolderTemplatePlanItem> Distinct
+        => Plans.SelectMany(plan => plan.AllFolders)
+            .DistinctBy(item => item.FullPath, StringComparer.OrdinalIgnoreCase);
+
+    public int NewFolderCount => Distinct.Count(item => !item.Exists);
+    public int ExistingFolderCount => Distinct.Count(item => item.Exists);
 }
 
 public sealed class FolderPreviewNode
@@ -373,11 +384,41 @@ public static class FolderTemplateService
             AddPlanItem(planItems, seenPaths, baseFull, segments);
         }
 
+        var implicitItems = new List<FolderTemplatePlanItem>();
+        foreach (var item in planItems)
+        {
+            var current = Path.Combine(baseFull, item.Segments[0]);
+            for (var depth = 2; depth < item.Segments.Count; depth++)
+            {
+                current = Path.Combine(current, item.Segments[depth - 1]);
+                var fullPath = Path.GetFullPath(current);
+                if (!seenPaths.Add(fullPath)) continue;
+                implicitItems.Add(new FolderTemplatePlanItem
+                {
+                    Segments = item.Segments.Take(depth).ToList(),
+                    FullPath = fullPath,
+                    Exists = Directory.Exists(fullPath),
+                });
+            }
+        }
+
         return new FolderTemplatePlan
         {
             BaseFolder = baseFull,
             Folders = planItems,
+            ImplicitFolders = implicitItems,
         };
+    }
+
+    /// <summary>编辑器用的示例预览：直接给出模板自己的根目录，不掺入磁盘上的实际位置。</summary>
+    public static FolderPreviewNode[] BuildSamplePreview(FolderTemplate template, out int folderCount)
+    {
+        var baseFolder = Path.Combine(Path.GetTempPath(), "FileTabs-template-preview-" + Guid.NewGuid().ToString("N"));
+        var plan = BuildSinglePlan(baseFolder, template, "示例", 1, null);
+        folderCount = plan.NewFolderCount;
+        var root = new MutablePreviewNode(baseFolder, isBase: true);
+        AddPlanToPreview(root, plan);
+        return root.ToPreviewNode().Children.ToArray();
     }
 
     public static string GetInputLabel(FolderTemplate template)
@@ -419,7 +460,8 @@ public static class FolderTemplateService
         }
 
         var created = 0;
-        foreach (var item in plan.Folders)
+        // 先建上层，计数才和预览一致。
+        foreach (var item in plan.AllFolders.OrderBy(item => item.Segments.Count))
         {
             if (Directory.Exists(item.FullPath)) continue;
             Directory.CreateDirectory(item.FullPath);

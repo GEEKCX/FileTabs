@@ -35,9 +35,8 @@
 
         <Border Style="{StaticResource PageCard}">
             <StackPanel>
-                <TextBlock Text="目录模板" Style="{StaticResource SectionTitle}"/>
-                <TextBlock Text="用法：先新建或管理模板，选择模板并填写名称/编号，确认预览后点“创建文件夹”；创建完成会自动在主窗口打开结果目录。"
-                           Style="{StaticResource PageHint}"/>
+                <TextBlock Text="选择模板并填写名称，确认预览后创建。建好的目录会在主窗口打开。"
+                           Style="{StaticResource PageHint}" Margin="0"/>
                 <Grid Margin="0,12,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="96"/>
@@ -114,6 +113,11 @@
                           Background="Transparent"
                           BorderThickness="0"
                           Padding="4">
+                    <TreeView.ItemContainerStyle>
+                        <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+                            <Setter Property="IsExpanded" Value="True"/>
+                        </Style>
+                    </TreeView.ItemContainerStyle>
                     <TreeView.ItemTemplate>
                         <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                             <StackPanel Orientation="Horizontal" Margin="0,2">
@@ -133,11 +137,12 @@
         <!-- 页面级操作区：随功能页面走，不再放在窗口底部 -->
         <Grid Grid.Row="3" Margin="0,14,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                <Button x:Name="ManageTemplatesButton" Content="管理模板"
+                <Button x:Name="ManageTemplatesButton" Content="管理模板" Height="32" Focusable="True"
                         Click="ManageTemplates_Click"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="CreateButton" Content="创建文件夹" Width="108"
+                <Button x:Name="CreateButton" Content="创建文件夹" Width="108" Height="32" Focusable="True"
+                        Style="{StaticResource FileTabs.PrimaryButton}"
                         IsDefault="True"
                         IsEnabled="False" Click="CreateFolders_Click"/>
             </StackPanel>

@@ -145,6 +145,10 @@ public static class ThemeManager
         SetBrush("FileTabs.AccentSoftBrush", dark ? "#1C2E42" : "#E6F0FB");
         SetBrush("FileTabs.AccentSoftHoverBrush", dark ? "#243B55" : "#D6E6F8");
         SetBrush("FileTabs.OnAccentBrush", dark ? "#0B1A2B" : "#FFFFFF");
+        SetBrush("FileTabs.DangerBrush", dark ? "#FF8A80" : "#C42B1C");
+        SetBrush("FileTabs.DangerSoftBrush", dark ? "#3D2322" : "#FDECEA");
+        SetBrush("FileTabs.SuccessBrush", dark ? "#6FD39A" : "#1A7F45");
+        SetBrush("FileTabs.SuccessSoftBrush", dark ? "#1B3326" : "#E7F5EC");
         SetBrush("FileTabs.ScrollThumbBrush", dark ? "#4A4E55" : "#C3C8CF");
         SetBrush("FileTabs.SettingsCardBrush", dark ? "#202124" : "#F8F9FA");
         SetBrush("FileTabs.SettingsCardBorderBrush", dark ? "#2C2E31" : "#E6E8EB");

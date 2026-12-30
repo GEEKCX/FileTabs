@@ -98,8 +98,8 @@ internal sealed class FileCommandCoordinator
 
     private void ApplySelectionButtons(ShellSelectionSnapshot snapshot)
     {
-        var hasCompleted = FocusedTab is { HasCompletedNavigation: true };
-        _window.RenameButton.IsEnabled = hasCompleted && snapshot.CanRenameSingleItem;
+        ApplyRenameButton(snapshot);
+        _window.ExtensionToolbarCoordinator.NoteContextChanged();
         var hasSelection = snapshot.HasAnyFileSystemItem;
         _window.CutButton.IsEnabled = hasSelection;
         _window.CopyButton.IsEnabled = hasSelection;
@@ -117,11 +117,27 @@ internal sealed class FileCommandCoordinator
     /// Rename needs exactly one real file-system item selected; synced on
     /// navigation and selection changes.
     /// </summary>
-    private void UpdateRenameButton()
+    private void UpdateRenameButton() => ApplyRenameButton(CaptureFocusedSelectionSnapshot());
+
+    private int _batchRenameCount;
+
+    /// <summary>启用批量重命名后，多选时这个按钮改为打开它。</summary>
+    private void ApplyRenameButton(ShellSelectionSnapshot snapshot)
     {
-        var snapshot = CaptureFocusedSelectionSnapshot();
-        _window.RenameButton.IsEnabled = FocusedTab is { HasCompletedNavigation: true } && snapshot.CanRenameSingleItem;
+        var ready = FocusedTab is { HasCompletedNavigation: true };
+        var batch = ready && snapshot.SelectedCount > 1 && snapshot.HasAnyFileSystemItem
+            && AppSettings.Current.IsExtensionEnabled("batch-rename");
+        _window.RenameButton.IsEnabled = batch || (ready && snapshot.CanRenameSingleItem);
+        var count = batch ? snapshot.SelectedCount : 0;
+        if (count == _batchRenameCount) return;
+        _batchRenameCount = count;
+        SyncRenameToolTip();
     }
+
+    internal void SyncRenameToolTip()
+        => _window.RenameButton.ToolTip = _batchRenameCount > 0
+            ? $"批量重命名 {_batchRenameCount} 项"
+            : "重命名 (F2)";
 
     // ---------- file commands ----------
 
@@ -146,6 +162,14 @@ internal sealed class FileCommandCoordinator
             return null;
         }
         return path;
+    }
+
+    /// <summary>右键菜单用：后台标签可能还没建视图，按记下的路径判断。</summary>
+    internal static string? FolderPathForMenu(BrowserTab tab)
+    {
+        if (tab.HasCompletedNavigation) return FolderPathOf(tab);
+        var path = tab.CurrentPath;
+        return !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) ? path : null;
     }
 
     internal bool CanModifyFocusedFolder() => FocusedFolderPath() is not null;
@@ -418,10 +442,13 @@ internal sealed class FileCommandCoordinator
 
     internal void RenameButton_Click(object sender, RoutedEventArgs e)
     {
-        // Multi-selection rename is ambiguous (pattern rename is a separate
-        // feature); restrict the toolbar entry to exactly one item, matching
-        // what the properties button does.
+        // 多选交给批量重命名扩展；扩展没启用时只处理单项。
         var sources = SelectedShellPaths();
+        if (sources.Count > 1)
+        {
+            _window.ExtensionToolbarCoordinator.OpenBatchRenameForSelection();
+            return;
+        }
         if (sources.Count != 1) return;
         var target = sources[0];
         var originalName = Path.GetFileName(target.TrimEnd(Path.DirectorySeparatorChar));
@@ -663,6 +690,74 @@ internal sealed class FileCommandCoordinator
 
         CloseExternalQuickLook();
         ShowBuiltInQuickLook(path, externalMissing: handoff == QuickLookHandoff.Unavailable);
+    }
+
+    // 从扩展窗口（目录清理）发起的预览，不要求启用快速预览扩展。
+    private Window? _extensionPreviewOwner;
+    private string? _extensionPreviewPath;
+    private bool _extensionPreviewExternal;
+
+    internal async void PreviewForExtension(string path, Window owner)
+    {
+        if (_quickLookHandoffPending) return;
+        if (_quickLookWindow is { IsVisible: true } open)
+        {
+            var same = ReferenceEquals(_extensionPreviewOwner, owner) && _extensionPreviewPath == path;
+            open.Close();
+            if (same) return;
+        }
+
+        CloseExternalQuickLook();
+        _extensionPreviewOwner = owner;
+        _extensionPreviewPath = path;
+        _quickLookHandoffPending = true;
+        QuickLookHandoff handoff;
+        try
+        {
+            handoff = await QuickLookClient.ToggleAsync(path);
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"QuickLook handoff failed, falling back to built-in: {ex.GetType().Name}: {ex.Message}");
+            handoff = QuickLookHandoff.Unavailable;
+        }
+        finally
+        {
+            _quickLookHandoffPending = false;
+        }
+
+        _extensionPreviewExternal = handoff == QuickLookHandoff.Sent;
+        if (_isClosing || !ReferenceEquals(_extensionPreviewOwner, owner))
+        {
+            if (_extensionPreviewExternal) QuickLookClient.ClosePreview();
+            _extensionPreviewExternal = false;
+            return;
+        }
+        if (_extensionPreviewExternal) return;
+
+        var window = new QuickLookWindow(path, handoff == QuickLookHandoff.Unavailable)
+        {
+            Owner = owner,
+            CloseOnSpace = true,
+        };
+        _quickLookWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_quickLookWindow, window)) _quickLookWindow = null;
+            if (!_isClosing) _window.ExtensionToolbarCoordinator.SyncExtensionButtonActiveStates();
+        };
+        window.Show();
+        window.Activate();
+    }
+
+    internal void CloseExtensionPreview(Window owner)
+    {
+        if (!ReferenceEquals(_extensionPreviewOwner, owner)) return;
+        _extensionPreviewOwner = null;
+        _extensionPreviewPath = null;
+        if (_quickLookWindow is { } window && ReferenceEquals(window.Owner, owner)) window.Close();
+        if (_extensionPreviewExternal) QuickLookClient.ClosePreview();
+        _extensionPreviewExternal = false;
     }
 
     internal void CloseQuickLook()

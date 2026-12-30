@@ -38,6 +38,8 @@ public sealed class DropPointManager : IDisposable
         _mainWindow = mainWindow;
         EnsureTray();
         RegisterHotKey();
+        // 托盘常驻，运行中开启时要补上「新建托盘点」。
+        RebuildTrayMenu();
     }
 
     public void ApplySettings()
@@ -156,7 +158,8 @@ public sealed class DropPointManager : IDisposable
         {
             menu.Items.Add("新建托盘点", null, (_, _) => ShowPadAtCursor());
         }
-        menu.Items.Add("设置…", null, (_, _) => OpenSettings());
+        // 设置里改动扩展开关会重建并释放这个菜单，等菜单点击处理完再打开。
+        menu.Items.Add("设置…", null, (_, _) => _mainWindow?.Dispatcher.BeginInvoke(new Action(OpenSettings)));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出 FileTabs", null, (_, _) => ExitApplication());
         return menu;
@@ -176,8 +179,14 @@ public sealed class DropPointManager : IDisposable
     private void OpenSettings()
     {
         if (_mainWindow is not MainWindow main) return;
-        var settings = new SettingsWindow { Owner = main };
-        settings.ShowDialog();
+        // 走主窗口的入口，确定后扩展开关、主题和性能设置才会立即生效。
+        if (main.OwnedWindows.OfType<SettingsWindow>().FirstOrDefault() is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        ShowMainWindow();
+        main.OpenSettings();
     }
 
     private static System.Drawing.Icon LoadTrayIcon()

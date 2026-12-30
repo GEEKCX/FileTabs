@@ -75,6 +75,14 @@ public enum ShortcutAction
     ToggleDualPane,
     TogglePaneSync,
     OpenTerminal,
+
+    // 扩展入口，默认不绑定。快速预览沿用 QuickLook。
+    OpenFolderTemplate,
+    OpenBatchRename,
+    OpenFolderInventory,
+    OpenFolderCleanup,
+    OpenNekoDrop,
+    OpenDropPoint,
 }
 
 /// <summary>可序列化的组合键：修饰键位掩码 + WPF Key 名。无 WPF 依赖的部分由 ShortcutDescriber 处理。</summary>
@@ -138,6 +146,7 @@ public static class ShortcutDescriber
     private const string ViewGroup = "视图";
     private const string PaneGroup = "双栏";
     private const string WindowGroup = "窗口与工具";
+    private const string ExtensionGroup = "扩展";
 
     /// <summary>
     /// 默认方案：标签、地址栏、书签、缩放沿用 Chrome；上一级、预览窗格等
@@ -196,8 +205,46 @@ public static class ShortcutDescriber
         new(ShortcutAction.ShowShortcuts, WindowGroup, "查看快捷键", ModifierKeys.None, Key.F1),
         new(ShortcutAction.CloseWindow, WindowGroup, "关闭窗口", CtrlShift, Key.W),
         new(ShortcutAction.OpenTerminal, WindowGroup, "在终端打开当前文件夹", Ctrl, Key.OemTilde),
-        new(ShortcutAction.QuickLook, WindowGroup, "快速预览选中项", Ctrl, Key.Q),
+
+        new(ShortcutAction.OpenFolderTemplate, ExtensionGroup, "打开目录模板", ModifierKeys.None, Key.None),
+        new(ShortcutAction.OpenBatchRename, ExtensionGroup, "打开批量重命名", ModifierKeys.None, Key.None),
+        new(ShortcutAction.OpenFolderInventory, ExtensionGroup, "打开目录清单", ModifierKeys.None, Key.None),
+        new(ShortcutAction.OpenFolderCleanup, ExtensionGroup, "打开目录清理", ModifierKeys.None, Key.None),
+        new(ShortcutAction.OpenNekoDrop, ExtensionGroup, "用 NekoDrop 互传", ModifierKeys.None, Key.None),
+        new(ShortcutAction.OpenDropPoint, ExtensionGroup, "打开拖放中转", ModifierKeys.None, Key.None),
+        new(ShortcutAction.QuickLook, ExtensionGroup, "快速预览选中项", Ctrl, Key.Q),
     ];
+
+    private static readonly (string Id, ShortcutAction Action)[] ExtensionActions =
+    [
+        ("folder-template", ShortcutAction.OpenFolderTemplate),
+        ("batch-rename", ShortcutAction.OpenBatchRename),
+        ("folder-inventory", ShortcutAction.OpenFolderInventory),
+        ("folder-cleanup", ShortcutAction.OpenFolderCleanup),
+        ("nekodrop-send", ShortcutAction.OpenNekoDrop),
+        ("droppoint", ShortcutAction.OpenDropPoint),
+        ("quick-look", ShortcutAction.QuickLook),
+    ];
+
+    /// <summary>扩展对应的快捷键动作。</summary>
+    public static ShortcutAction? ActionForExtension(string id)
+    {
+        foreach (var pair in ExtensionActions)
+        {
+            if (pair.Id == id) return pair.Action;
+        }
+        return null;
+    }
+
+    /// <summary>快捷键动作对应的扩展 Id；普通动作返回 null。</summary>
+    public static string? ExtensionForAction(ShortcutAction action)
+    {
+        foreach (var pair in ExtensionActions)
+        {
+            if (pair.Action == action) return pair.Id;
+        }
+        return null;
+    }
 
     private static readonly Dictionary<ShortcutAction, Entry> ByAction =
         Catalog.ToDictionary(entry => entry.Action);
@@ -483,6 +530,8 @@ public static class ShortcutDescriber
         new("Ctrl+Z / Y", "撤销 / 重做"),
         new("Ctrl+Enter", "在搜索结果中：打开所在文件夹"),
         new("Esc", "退出地址栏编辑，或关闭搜索、历史记录"),
+        new("Ctrl+Enter", "在扩展窗口中：执行主操作"),
+        new("Esc", "在扩展窗口中：关闭窗口"),
     ];
 }
 

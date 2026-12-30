@@ -1,4 +1,4 @@
-using System.Windows;
+using System.Globalization;
 
 namespace FileTabs;
 
@@ -6,35 +6,63 @@ namespace FileTabs;
 /// 扩展开关的纯逻辑：默认全关、按 Id 查询、排序归一化与旧字段迁移策略。
 /// 不依赖 WPF 或文件系统，便于单测固定 "升级后不自动开启" 的硬约束。
 /// </summary>
-/// <summary>开关中心一行的视图模型（纯数据，绑定用）。</summary>
-public sealed class ExtensionSwitchRow
-{
-    public ExtensionSwitchRow(ExtensionFeature feature, bool isEnabled)
-    {
-        Feature = feature;
-        IsEnabled = isEnabled;
-    }
-
-    public ExtensionFeature Feature { get; }
-
-    public string Title => Feature.Title;
-
-    public string Description => Feature.Description;
-
-    public LucideIconKind Icon => Feature.Icon;
-
-    public bool IsEnabled { get; }
-
-    /// <summary>稳定的 UIA 标识，便于自动化与辅助技术定位单个开关。</summary>
-    public string ToggleAutomationId => "ExtensionToggle_" + Feature.Id;
-
-    public Visibility OpenButtonVisibility
-        => IsEnabled ? Visibility.Visible : Visibility.Collapsed;
-}
-
 public static class ExtensionSettingsLogic
 {
     public const int CurrentVersion = 1;
+
+    /// <summary>是否固定到工具栏。与启用分开，缺省固定。</summary>
+    public static bool IsPinned(ExtensionSettings? settings, string id)
+        => settings is null || !settings.Unpinned.Contains(id);
+
+    public static void SetPinned(ExtensionSettings settings, string id, bool pinned)
+    {
+        settings.Unpinned.RemoveAll(other => other == id);
+        if (!pinned) settings.Unpinned.Add(id);
+    }
+
+    /// <summary>工具栏上的扩展：已启用且已固定。</summary>
+    public static IReadOnlyList<ExtensionFeature> PinnedFeatures(
+        IEnumerable<ExtensionFeature> features, ExtensionSettings? settings)
+        => VisibleFeatures(features, settings).Where(feature => IsPinned(settings, feature.Id)).ToList();
+
+    public static string GetOption(ExtensionSettings settings, string key, string fallback)
+        => settings.Options.TryGetValue(key, out var value) && value is not null ? value : fallback;
+
+    public static bool GetOption(ExtensionSettings settings, string key, bool fallback)
+        => bool.TryParse(GetOption(settings, key, ""), out var value) ? value : fallback;
+
+    public static int GetOption(ExtensionSettings settings, string key, int fallback, int min, int max)
+        => int.TryParse(GetOption(settings, key, ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+           && value >= min && value <= max ? value : fallback;
+
+    public static void SetOption(ExtensionSettings settings, string key, object value)
+        => settings.Options[key] = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+
+    /// <summary>记住的窗口尺寸夹在最小尺寸与工作区之间；没记过或数据损坏时用默认值。</summary>
+    public static (double Width, double Height) ResolveWindowSize(
+        ExtensionSettings settings, ExtensionFeature feature, double workWidth, double workHeight)
+    {
+        var width = feature.DefaultWidth;
+        var height = feature.DefaultHeight;
+        if (settings.WindowSizes.TryGetValue(feature.Id, out var saved) && saved is not null)
+        {
+            if (double.IsFinite(saved.Width) && saved.Width > 0) width = saved.Width;
+            if (double.IsFinite(saved.Height) && saved.Height > 0) height = saved.Height;
+        }
+        return (
+            Math.Max(feature.MinWidth, Math.Min(width, workWidth)),
+            Math.Max(feature.MinHeight, Math.Min(height, workHeight)));
+    }
+
+    /// <summary>记下用户调整后的尺寸。与当前生效值一致时不写，返回是否有变化。</summary>
+    public static bool RememberWindowSize(
+        ExtensionSettings settings, string id, double width, double height, double openedWidth, double openedHeight)
+    {
+        if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0) return false;
+        if (Math.Abs(width - openedWidth) < 1 && Math.Abs(height - openedHeight) < 1) return false;
+        settings.WindowSizes[id] = new ExtensionWindowSize { Width = Math.Round(width), Height = Math.Round(height) };
+        return true;
+    }
 
     /// <summary>
     /// 是否启用。字典里没有的 Id 一律视为 false（默认全关），

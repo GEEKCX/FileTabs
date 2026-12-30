@@ -1,7 +1,6 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using MessageBox = System.Windows.MessageBox;
 // WinForms 与 WPF 都定义 UserControl，显式指定 WPF 版本。
 using UserControl = System.Windows.Controls.UserControl;
 
@@ -12,7 +11,7 @@ namespace FileTabs;
 /// 逻辑保持不变，只是宿主从 Window 变成了 UserControl。
 /// 创建成功后把结果写到 owner.RequestedOpenPath 供 MainWindow 打开新标签。
 /// </summary>
-public partial class FolderTemplatePage : UserControl
+public partial class FolderTemplatePage : UserControl, IExtensionPage
 {
     private readonly IExtensionHost _owner;
     private List<FolderTemplate> _templates = new();
@@ -27,7 +26,7 @@ public partial class FolderTemplatePage : UserControl
             if (_isInitializing)
             {
                 RootPathBox.Text = _owner.InitialFolder ?? "";
-                ReloadTemplates();
+                ReloadTemplates(_owner.GetOption("template", ""));
                 _isInitializing = false;
                 UpdateTemplateDescription();
                 UpdatePreview();
@@ -35,6 +34,18 @@ public partial class FolderTemplatePage : UserControl
                 ItemNumberBox.SelectAll();
             }
         };
+    }
+
+    public void ApplyContext(ExtensionsContext context) => RootPathBox.Text = context.CurrentFolder ?? "";
+
+    public void ExecutePrimary()
+    {
+        if (CreateButton.IsEnabled) CreateFolders_Click(this, new RoutedEventArgs());
+    }
+
+    public void SaveOptions()
+    {
+        if (TemplateCombo.SelectedItem is FolderTemplate template) _owner.SetOption("template", template.Name);
     }
 
     private void ReloadTemplates(string? preferredName = null)
@@ -106,6 +117,7 @@ public partial class FolderTemplatePage : UserControl
 
     private void RootPathBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        _owner.SetTarget(RootPathBox.Text.Trim());
         if (!_isInitializing) UpdatePreview();
     }
 
@@ -118,6 +130,7 @@ public partial class FolderTemplatePage : UserControl
     {
         if (_isInitializing) return;
 
+        _owner.ClearFeedback();
         PreviewTree.ItemsSource = null;
         CreateButton.IsEnabled = false;
         CreateButton.Content = "创建文件夹";
@@ -204,15 +217,19 @@ public partial class FolderTemplatePage : UserControl
             {
                 FolderTemplateService.CreateFolders(plan);
             }
+            if (planSet.NewFolderCount > 0)
+            {
+                _owner.RequestRefresh([planSet.BaseFolder]);
+                _owner.ShowStatus($"已创建 {planSet.NewFolderCount} 个文件夹");
+            }
             _owner.RequestOpenPath(planSet.Plans[0].Folders[0].FullPath);
             _owner.CloseHost();
         }
         catch (Exception ex) when (ex is ArgumentException or IOException
             or UnauthorizedAccessException or NotSupportedException)
         {
-            MessageBox.Show(_owner.OwnerWindow, ex.Message, "创建文件夹失败",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
             UpdatePreview();
+            _owner.ShowFeedback($"创建文件夹失败：{ex.Message}", ExtensionFeedbackKind.Error);
         }
     }
 }

@@ -65,7 +65,7 @@ public partial class MainWindow
         // 按钮被收起后，弹窗改挂在「更多」下面。
         RecentLocationsPopup.PlacementTarget = plan.ShowUtilities ? RecentLocationsButton : ToolbarMenuButton;
         ExtensionSwitchPopup.PlacementTarget = plan.ShowUtilities ? ExtensionsButton : ToolbarMenuButton;
-        ExtensionSwitchPopup.HorizontalOffset = plan.ShowUtilities ? -298 : -330;
+        ExtensionSwitchPopup.HorizontalOffset = plan.ShowUtilities ? -258 : -290;
         return plan;
     }
 

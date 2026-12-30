@@ -38,6 +38,11 @@
         <SolidColorBrush x:Key="FileTabs.AccentSoftBrush" Color="#E6F0FB" po:Freeze="True"/>
         <SolidColorBrush x:Key="FileTabs.AccentSoftHoverBrush" Color="#D6E6F8" po:Freeze="True"/>
         <SolidColorBrush x:Key="FileTabs.OnAccentBrush" Color="#FFFFFF" po:Freeze="True"/>
+        <!-- 扩展窗口里的成功与错误提示。 -->
+        <SolidColorBrush x:Key="FileTabs.DangerBrush" Color="#C42B1C" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.DangerSoftBrush" Color="#FDECEA" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.SuccessBrush" Color="#1A7F45" po:Freeze="True"/>
+        <SolidColorBrush x:Key="FileTabs.SuccessSoftBrush" Color="#E7F5EC" po:Freeze="True"/>
         <SolidColorBrush x:Key="FileTabs.ScrollThumbBrush" Color="#C3C8CF" po:Freeze="True"/>
         <SolidColorBrush x:Key="FileTabs.SettingsCardBrush" Color="#F8F9FA" po:Freeze="True"/>
         <SolidColorBrush x:Key="FileTabs.SettingsCardBorderBrush" Color="#E6E8EB" po:Freeze="True"/>

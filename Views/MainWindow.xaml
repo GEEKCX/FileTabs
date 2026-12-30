@@ -1056,8 +1056,8 @@
                         </Button>
                         <Button x:Name="ExtensionsButton"
                                 Style="{StaticResource FileTabs.CommandButton}"
-                                Click="ExtensionsButton_Click" ToolTip="扩展管理"
-                                AutomationProperties.Name="扩展管理">
+                                Click="ExtensionsButton_Click" ToolTip="扩展"
+                                AutomationProperties.Name="扩展">
                             <local:LucideIcon Kind="Blocks" Width="16" Height="16"/>
                         </Button>
                         <Button x:Name="ToolbarMenuButton" Style="{StaticResource FileTabs.CommandButton}"
@@ -1078,7 +1078,7 @@
                                 <MenuItem x:Name="OverflowRecentMenuItem" Header="最近访问"
                                           Visibility="Collapsed" Click="RecentLocationsButton_Click"
                                           Padding="10,4" MinWidth="180"/>
-                                <MenuItem x:Name="OverflowExtensionsMenuItem" Header="扩展管理"
+                                <MenuItem x:Name="OverflowExtensionsMenuItem" Header="扩展"
                                           Visibility="Collapsed" Click="ExtensionsButton_Click"
                                           Padding="10,4" MinWidth="180"/>
                                 <Separator x:Name="OverflowMenuSeparator" Visibility="Collapsed"/>
@@ -1140,70 +1140,19 @@
                     </Button>
                 </StackPanel>
 
-                <!-- 扩展开关中心：锚定在「扩展管理」按钮下方。
-                     只列 ExtensionsRegistry 的内置扩展，全部默认关闭。 -->
+                <!-- 扩展菜单：锚定在「扩展」按钮下方，内容由 ExtensionMenuBuilder 在首次打开时生成。 -->
                 <Popup x:Name="ExtensionSwitchPopup"
                        PlacementTarget="{Binding ElementName=ExtensionsButton}"
                        Placement="Bottom" VerticalOffset="4" StaysOpen="False" AllowsTransparency="True"
-                       HorizontalOffset="-298">
-                    <Border Style="{StaticResource FileTabs.PopupCard}" Width="360" Padding="12">
-                        <DockPanel>
-                            <StackPanel DockPanel.Dock="Top">
-                                <Grid>
-                                    <TextBlock Text="扩展管理" FontSize="14" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="ExtensionEnabledCountText"
-                                               HorizontalAlignment="Right"
-                                               VerticalAlignment="Center"
-                                               FontSize="12"
-                                               Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                                </Grid>
-                                <TextBlock Text="开启后图标会出现在工具栏上。"
-                                           Margin="0,2,0,0" FontSize="12"
-                                           Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                            </StackPanel>
-                            <Button DockPanel.Dock="Bottom" Margin="0,8,0,0" Height="28"
-                                    HorizontalAlignment="Left" Padding="8,0"
-                                    Style="{StaticResource FileTabs.AccentCommandButton}"
-                                    Content="自由布局，拖动调整图标位置"
-                                    Click="EditLayout_Click"/>
-                            <ScrollViewer Margin="0,8,0,0" MaxHeight="400"
-                                          VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled">
-                                <ItemsControl x:Name="ExtensionSwitchList">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="0,3">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <local:LucideIcon Kind="{Binding Icon}" Width="16" Height="16"
-                                                                  Margin="0,0,10,0" VerticalAlignment="Center"
-                                                                  Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13"/>
-                                                    <TextBlock Text="{Binding Description}" FontSize="12"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                                                </StackPanel>
-                                                <Button Grid.Column="2" Content="打开" Height="26" Padding="8,0"
-                                                        Margin="0,0,8,0"
-                                                        Visibility="{Binding OpenButtonVisibility}"
-                                                        Click="ExtensionOpenButton_Click"/>
-                                                <ui:ToggleSwitch Grid.Column="3"
-                                                                 AutomationProperties.AutomationId="{Binding ToggleAutomationId}"
-                                                                 IsChecked="{Binding IsEnabled, Mode=OneWay}"
-                                                                 Checked="ExtensionToggle_Changed"
-                                                                 Unchecked="ExtensionToggle_Changed"
-                                                                 VerticalAlignment="Center"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
-                        </DockPanel>
+                       HorizontalOffset="-258">
+                    <Border Style="{StaticResource FileTabs.PopupCard}" Width="320" Padding="6">
+                        <ScrollViewer MaxHeight="560" Focusable="False"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="ExtensionSwitchList"
+                                        KeyboardNavigation.DirectionalNavigation="Cycle"
+                                        KeyboardNavigation.TabNavigation="Cycle"/>
+                        </ScrollViewer>
                     </Border>
                 </Popup>
                 </Grid>
@@ -1234,10 +1183,15 @@
                                TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
                 </DockPanel>
-                <TextBlock x:Name="SyncHintText" Grid.Column="1" Margin="0,0,6,0" MaxWidth="420"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                           Visibility="Collapsed"
-                           Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <TextBlock x:Name="SyncHintText" Margin="0,0,6,0" MaxWidth="420"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Visibility="Collapsed"
+                               Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                    <Button x:Name="SyncHintAction" Height="22" Padding="8,0" Focusable="False"
+                            Style="{StaticResource FileTabs.AccentCommandButton}"
+                            Visibility="Collapsed" Click="SyncHintAction_Click"/>
+                </StackPanel>
                 <Button x:Name="StatusPaletteButton" Grid.Column="1" Width="Auto" Height="22"
                         Padding="6,0" Focusable="False" Click="CommandPalette_Click"
                         AutomationProperties.Name="命令面板">

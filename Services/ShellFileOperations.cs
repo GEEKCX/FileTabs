@@ -96,6 +96,12 @@ public static class ShellFileOperations
         }
     }
 
+    /// <summary>同 <see cref="DeleteToRecycleBinAsync"/>，但任何情况下都不占用调用线程。</summary>
+    internal static Task DeleteToRecycleBinInBackgroundAsync(IReadOnlyList<string> sources, IntPtr owner)
+        => AppSettings.Current.FastRecycleEnabled
+            ? DeleteToRecycleBinAsync(sources)
+            : RunOnStaThread(() => Run(sources, null, delete: true, move: false), owner);
+
     /// <summary>
     /// 判断剪贴板 "Preferred DropEffect" 的整数值是否表示剪切。
     /// 只有 MOVE(2) 算剪切；COPY(1)、LINK(4) 及组合值(5) 都按复制处理。

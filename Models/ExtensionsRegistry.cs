@@ -25,7 +25,8 @@ public sealed record ExtensionFeature(
     double DefaultWidth = 640,
     double DefaultHeight = 520,
     double MinWidth = 480,
-    double MinHeight = 380);
+    double MinHeight = 380,
+    bool DockToSide = false);
 
 /// <summary>
 /// 打开扩展时的宿主快照。页面只依赖这份数据，不再各自向宿主加专用属性。
@@ -76,22 +77,22 @@ public static class ExtensionsRegistry
             LucideIconKind.FolderTree,
             ExtensionPresentation.Window,
             host => new FolderTemplatePage(host),
-            DefaultWidth: 620,
-            DefaultHeight: 580,
+            DefaultWidth: 660,
+            DefaultHeight: 660,
             MinWidth: 520,
-            MinHeight: 440));
+            MinHeight: 560));
 
         Register(new ExtensionFeature(
             "batch-rename",
             "批量重命名",
-            "按模板批量改名，执行前预览冲突。",
+            "替换、加前后缀或按格式批量改名，执行前预览冲突。",
             LucideIconKind.ReplaceAll,
             ExtensionPresentation.Window,
             host => new BatchRenamePage(host),
-            DefaultWidth: 640,
-            DefaultHeight: 560,
-            MinWidth: 540,
-            MinHeight: 420));
+            DefaultWidth: 920,
+            DefaultHeight: 600,
+            MinWidth: 720,
+            MinHeight: 460));
 
         Register(new ExtensionFeature(
             "folder-inventory",
@@ -100,8 +101,8 @@ public static class ExtensionsRegistry
             LucideIconKind.Table2,
             ExtensionPresentation.Window,
             host => new FolderInventoryPage(host),
-            DefaultWidth: 640,
-            DefaultHeight: 520,
+            DefaultWidth: 680,
+            DefaultHeight: 580,
             MinWidth: 540,
             MinHeight: 420));
 
@@ -112,10 +113,11 @@ public static class ExtensionsRegistry
             LucideIconKind.BrushCleaning,
             ExtensionPresentation.Window,
             host => new DirectoryCleanupPage(host),
-            DefaultWidth: 720,
-            DefaultHeight: 580,
-            MinWidth: 620,
-            MinHeight: 460));
+            DefaultWidth: 820,
+            DefaultHeight: 640,
+            MinWidth: 640,
+            MinHeight: 480,
+            DockToSide: true));
 
         Register(new ExtensionFeature(
             "nekodrop-send",
@@ -128,14 +130,14 @@ public static class ExtensionsRegistry
         Register(new ExtensionFeature(
             "droppoint",
             "DropPoint 拖放中转",
-            "跨窗口置顶拖放中转站（Shift+CapsLock）。",
+            "跨窗口置顶的拖放中转站，在任何程序里都能按 Shift+CapsLock 唤出。",
             LucideIconKind.Grip,
             ExtensionPresentation.Custom));
 
         Register(new ExtensionFeature(
             "quick-look",
             "QuickLook 快速预览",
-            "优先调用本机 QuickLook 预览（空格 / Ctrl+Q），未运行时用内置预览。",
+            "优先调用本机 QuickLook 预览（可用空格），未运行时用内置预览。",
             LucideIconKind.Eye,
             ExtensionPresentation.Custom));
     }

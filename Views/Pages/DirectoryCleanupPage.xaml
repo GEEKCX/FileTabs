@@ -1,175 +1,239 @@
 <UserControl x:Class="FileTabs.DirectoryCleanupPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:FileTabs"
+             PreviewKeyDown="Page_KeyDown">
     <UserControl.Resources>
-        <Style x:Key="PageCard" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource FileTabs.SettingsCardBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource FileTabs.SettingsCardBorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="16"/>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../ExtensionStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
 
-        <Style x:Key="SectionTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="15"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-        </Style>
+            <Style x:Key="CategoryCard" TargetType="RadioButton">
+                <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FocusVisualStyle" Value="{StaticResource Ext.FocusVisual}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Border x:Name="bg" CornerRadius="8" BorderThickness="1" Padding="12,9"
+                                    Background="{DynamicResource FileTabs.SurfaceBrush}"
+                                    BorderBrush="{DynamicResource FileTabs.DividerBrush}">
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="bg" Property="Background" Value="{DynamicResource FileTabs.SurfaceHoverBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="bg" Property="Background" Value="{DynamicResource FileTabs.AccentSoftBrush}"/>
+                                    <Setter TargetName="bg" Property="BorderBrush" Value="{DynamicResource FileTabs.AccentBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
 
-        <Style x:Key="PageHint" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Margin" Value="0,4,0,0"/>
-        </Style>
+            <Style x:Key="CardCount" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="15"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+            <Style x:Key="CardSize" TargetType="TextBlock" BasedOn="{StaticResource Ext.Muted}">
+                <Setter Property="Margin" Value="8,1,0,0"/>
+                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            </Style>
+
+            <Style x:Key="SmallSegment" TargetType="RadioButton" BasedOn="{StaticResource Ext.Segment}">
+                <Setter Property="Height" Value="24"/>
+                <Setter Property="FontSize" Value="12"/>
+            </Style>
+
+            <Style x:Key="CleanupRowStyle" TargetType="ListBoxItem" BasedOn="{StaticResource Ext.Row}">
+                <Setter Property="Padding" Value="10,0,6,0"/>
+                <Setter Property="Height" Value="48"/>
+                <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+            </Style>
+
+            <DataTemplate x:Key="CleanupRowTemplate">
+                <Grid Background="Transparent" Height="46">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="28"/>
+                        <ColumnDefinition Width="28"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <CheckBox Style="{StaticResource Ext.Check}" Focusable="False" HorizontalAlignment="Left"
+                              IsChecked="{Binding IsChecked, Mode=TwoWay}" Click="RowCheck_Click"
+                              AutomationProperties.Name="{Binding Name}"/>
+                    <local:LucideIcon Grid.Column="1" Kind="{Binding Icon}" Width="18" Height="18"
+                                      HorizontalAlignment="Left"
+                                      Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0"
+                                ToolTip="{Binding FullPath}" ToolTipService.InitialShowDelay="800">
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource Ext.Trim}"/>
+                        <TextBlock Text="{Binding Location}" Style="{StaticResource Ext.Muted}" Margin="0,1,0,0"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <Border Grid.Column="3" Width="72" Height="4" CornerRadius="2" Margin="0,0,4,0"
+                            VerticalAlignment="Center" Background="{DynamicResource FileTabs.SurfacePressedBrush}"
+                            Visibility="{Binding ShowMeter, Converter={StaticResource Ext.Visible}}">
+                        <Border Width="{Binding MeterWidth}" HorizontalAlignment="Left" CornerRadius="2"
+                                Background="{DynamicResource FileTabs.AccentBrush}"/>
+                    </Border>
+                    <TextBlock Grid.Column="4" Text="{Binding SizeText}" Width="76" TextAlignment="Right"
+                               VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"
+                               Visibility="{Binding IsFile, Converter={StaticResource Ext.Visible}}"/>
+                    <TextBlock Grid.Column="5" Text="{Binding DateText}" Width="92" TextAlignment="Right"
+                               Margin="0,0,10,0" Style="{StaticResource Ext.Muted}"
+                               Typography.NumeralAlignment="Tabular"/>
+                    <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Opacity" Value="0"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                        <Setter Property="Opacity" Value="1"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                        <Setter Property="Opacity" Value="1"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Button Style="{StaticResource Ext.Icon}" Focusable="False" Click="Preview_Click"
+                                ToolTip="预览（空格）" AutomationProperties.Name="预览"
+                                Visibility="{Binding IsFile, Converter={StaticResource Ext.Visible}}">
+                            <local:LucideIcon Kind="Eye" Width="15" Height="15"/>
+                        </Button>
+                        <Button Style="{StaticResource Ext.Icon}" Focusable="False" Click="Reveal_Click"
+                                ToolTip="在主窗口定位（双击或回车）" AutomationProperties.Name="在主窗口定位">
+                            <local:LucideIcon Kind="FolderOpen" Width="15" Height="15"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </DataTemplate>
+        </ResourceDictionary>
     </UserControl.Resources>
 
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+        <Grid x:Name="ResultView" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-        <Border Style="{StaticResource PageCard}">
-            <StackPanel>
-                <DockPanel>
-                    <TextBlock Text="目录清理" Style="{StaticResource SectionTitle}"/>
-                    <TextBlock x:Name="ScanStatusText" DockPanel.Dock="Right"
-                               HorizontalAlignment="Right" VerticalAlignment="Center"
-                               Style="{StaticResource PageHint}" Margin="8,0,0,0"/>
-                </DockPanel>
-                <DockPanel Margin="0,4,0,0">
-                    <Button x:Name="ChooseFolderButton" DockPanel.Dock="Right"
-                            Content="选择文件夹…" Height="28"
-                            Click="ChooseFolder_Click"/>
-                    <TextBlock x:Name="FolderText" Style="{StaticResource PageHint}"
-                               VerticalAlignment="Center" Margin="0"/>
-                </DockPanel>
+            <UniformGrid x:Name="Cards" Columns="3" Margin="12,14,12,6">
+                <RadioButton x:Name="LargeCard" GroupName="category" Margin="4,0" Style="{StaticResource CategoryCard}"
+                             Checked="Category_Checked" AutomationProperties.Name="大文件">
+                    <StackPanel>
+                        <TextBlock Text="大文件" Style="{StaticResource Ext.Muted}"/>
+                        <DockPanel Margin="0,2,0,0">
+                            <TextBlock x:Name="LargeCount" Style="{StaticResource CardCount}"/>
+                            <TextBlock x:Name="LargeSize" Style="{StaticResource CardSize}"/>
+                        </DockPanel>
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="StaleCard" GroupName="category" Margin="4,0" Style="{StaticResource CategoryCard}"
+                             Checked="Category_Checked" AutomationProperties.Name="长期未修改">
+                    <StackPanel>
+                        <TextBlock Text="长期未修改" Style="{StaticResource Ext.Muted}"/>
+                        <DockPanel Margin="0,2,0,0">
+                            <TextBlock x:Name="StaleCount" Style="{StaticResource CardCount}"/>
+                            <TextBlock x:Name="StaleSize" Style="{StaticResource CardSize}"/>
+                        </DockPanel>
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="EmptyCard" GroupName="category" Margin="4,0" Style="{StaticResource CategoryCard}"
+                             Checked="Category_Checked" AutomationProperties.Name="空文件夹">
+                    <StackPanel>
+                        <TextBlock Text="空文件夹" Style="{StaticResource Ext.Muted}"/>
+                        <TextBlock x:Name="EmptyCount" Margin="0,2,0,0" Style="{StaticResource CardCount}"/>
+                    </StackPanel>
+                </RadioButton>
+            </UniformGrid>
 
-                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                    <CheckBox x:Name="RecursiveCheck" Content="包含子目录"
-                              IsChecked="True" VerticalAlignment="Center"/>
-                    <CheckBox x:Name="IncludeHiddenCheck" Content="包含隐藏项"
-                              Margin="16,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock Text="大文件数量" Margin="20,0,8,0" VerticalAlignment="Center"/>
-                    <TextBox x:Name="LargestCountBox" Width="56" Height="30" Text="50"
-                             VerticalContentAlignment="Center"/>
-                    <TextBlock Text="超期天数" Margin="16,0,8,0" VerticalAlignment="Center"/>
-                    <TextBox x:Name="StaleDaysBox" Width="56" Height="30" Text="90"
-                             VerticalContentAlignment="Center"/>
-                    <Button x:Name="ScanButton" Content="重新扫描" Height="30"
-                            Margin="16,0,0,0" Click="Scan_Click"/>
+            <DockPanel x:Name="FilterBar" Grid.Row="1" Height="44" Margin="17,0,12,0">
+                <CheckBox x:Name="AllCheck" DockPanel.Dock="Left" Style="{StaticResource Ext.Check}"
+                          ToolTip="全选当前列表（Ctrl+A）" AutomationProperties.Name="全选" Click="AllCheck_Click"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="OptionsButton" Style="{StaticResource Ext.Icon}" Click="Options_Click"
+                            ToolTip="扫描范围" AutomationProperties.Name="扫描范围">
+                        <local:LucideIcon Kind="Settings" Width="15" Height="15"/>
+                    </Button>
+                    <Button Style="{StaticResource Ext.Icon}" Click="Scan_Click" Margin="2,0,0,0"
+                            ToolTip="重新扫描（F5）" AutomationProperties.Name="重新扫描">
+                        <local:LucideIcon Kind="RefreshCw" Width="15" Height="15"/>
+                    </Button>
                 </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="14,0,8,0">
+                    <StackPanel x:Name="SizeFilter" Orientation="Horizontal">
+                        <TextBlock Text="不小于" Margin="0,0,8,0" Style="{StaticResource Ext.Muted}"/>
+                        <Border Style="{StaticResource Ext.SegmentHost}">
+                            <StackPanel x:Name="SizePresets" Orientation="Horizontal"/>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="AgeFilter" Orientation="Horizontal">
+                        <Border Style="{StaticResource Ext.SegmentHost}">
+                            <StackPanel x:Name="AgePresets" Orientation="Horizontal"/>
+                        </Border>
+                        <TextBlock Text="以上未修改" Margin="8,0,0,0" Style="{StaticResource Ext.Muted}"/>
+                    </StackPanel>
+                    <TextBlock x:Name="FilterNote" Style="{StaticResource Ext.Muted}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </DockPanel>
 
-                <TextBlock Text="“空文件夹”只列出当前完全为空的目录；删除后上一级可能变空，重新扫描即可看到。所有删除都进入回收站。"
-                           Style="{StaticResource PageHint}"/>
+            <ListBox x:Name="EntryList" Grid.Row="2" Padding="0,0,0,8" Style="{StaticResource Ext.List}"
+                     ItemContainerStyle="{StaticResource CleanupRowStyle}"
+                     ItemTemplate="{StaticResource CleanupRowTemplate}"
+                     AutomationProperties.Name="可清理的项目"
+                     PreviewKeyDown="List_KeyDown" MouseDoubleClick="List_DoubleClick"/>
+            <StackPanel x:Name="CategoryEmpty" Grid.Row="2" Margin="24"
+                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock x:Name="CategoryEmptyText" Style="{StaticResource Ext.Muted}" FontSize="13"
+                           HorizontalAlignment="Center"/>
+                <Button x:Name="LoosenButton" Margin="0,8,0,0" HorizontalAlignment="Center"
+                        Style="{StaticResource Ext.Link}" Click="Loosen_Click"/>
             </StackPanel>
-        </Border>
 
-        <ProgressBar x:Name="ScanProgress" Grid.Row="1" Height="3" Margin="0,8,0,0"
-                     IsIndeterminate="True" Visibility="Collapsed"/>
-
-        <Border Grid.Row="2" Style="{StaticResource PageCard}" Margin="0,12,0,0">
-            <TabControl x:Name="CleanupTabs" Background="Transparent" BorderThickness="0"
-                        SelectionChanged="CleanupTabs_SelectionChanged">
-                <TabItem x:Name="EmptyTab" Header="空文件夹">
-                    <ListView x:Name="EmptyList" Margin="0,8,0,0"
-                              Background="Transparent" BorderThickness="0"
-                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="执行" Width="44">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                      Style="{StaticResource FileTabs.RowCheckBox}"
-                                                      HorizontalAlignment="Center"
-                                                      Checked="RowCheck_Changed"
-                                                      Unchecked="RowCheck_Changed"/>
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-                                <GridViewColumn Header="相对路径" Width="300"
-                                                DisplayMemberBinding="{Binding Path}"/>
-                                <GridViewColumn Header="大小" Width="80"
-                                                DisplayMemberBinding="{Binding SizeText}"/>
-                                <GridViewColumn Header="修改时间" Width="130"
-                                                DisplayMemberBinding="{Binding ModifiedText}"/>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
-                </TabItem>
-
-                <TabItem x:Name="LargestTab" Header="大文件">
-                    <ListView x:Name="LargestList" Margin="0,8,0,0"
-                              Background="Transparent" BorderThickness="0"
-                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="执行" Width="44">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                      Style="{StaticResource FileTabs.RowCheckBox}"
-                                                      HorizontalAlignment="Center"
-                                                      Checked="RowCheck_Changed"
-                                                      Unchecked="RowCheck_Changed"/>
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-                                <GridViewColumn Header="相对路径" Width="300"
-                                                DisplayMemberBinding="{Binding Path}"/>
-                                <GridViewColumn Header="大小" Width="80"
-                                                DisplayMemberBinding="{Binding SizeText}"/>
-                                <GridViewColumn Header="修改时间" Width="130"
-                                                DisplayMemberBinding="{Binding ModifiedText}"/>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
-                </TabItem>
-
-                <TabItem x:Name="StaleTab" Header="超期文件">
-                    <ListView x:Name="StaleList" Margin="0,8,0,0"
-                              Background="Transparent" BorderThickness="0"
-                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                        <ListView.View>
-                            <GridView>
-                                <GridViewColumn Header="执行" Width="44">
-                                    <GridViewColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                      Style="{StaticResource FileTabs.RowCheckBox}"
-                                                      HorizontalAlignment="Center"
-                                                      Checked="RowCheck_Changed"
-                                                      Unchecked="RowCheck_Changed"/>
-                                        </DataTemplate>
-                                    </GridViewColumn.CellTemplate>
-                                </GridViewColumn>
-                                <GridViewColumn Header="相对路径" Width="300"
-                                                DisplayMemberBinding="{Binding Path}"/>
-                                <GridViewColumn Header="大小" Width="80"
-                                                DisplayMemberBinding="{Binding SizeText}"/>
-                                <GridViewColumn Header="修改时间" Width="130"
-                                                DisplayMemberBinding="{Binding ModifiedText}"/>
-                            </GridView>
-                        </ListView.View>
-                    </ListView>
-                </TabItem>
-            </TabControl>
-        </Border>
-
-        <Grid Grid.Row="3" Margin="0,14,0,0">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                <Button x:Name="ToggleSelectButton" Content="全选/取消全选"
-                        Click="ToggleSelect_Click"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="CancelButton" Content="取消扫描" Margin="0,0,8,0"
-                        Visibility="Collapsed" Click="Cancel_Click"/>
-                <Button x:Name="DeleteButton" Content="删除选中项…" Width="120"
-                        IsEnabled="False" Click="Delete_Click"/>
-            </StackPanel>
+            <Border x:Name="Footer" Grid.Row="3" Style="{StaticResource Ext.Footer}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button x:Name="ClearButton" Content="取消勾选" Margin="0,0,8,0"
+                                Style="{StaticResource Ext.Ghost}" Click="Clear_Click"/>
+                        <Button x:Name="DeleteButton" Content="移到回收站" MinWidth="112"
+                                Style="{StaticResource Ext.Danger}" ToolTip="Ctrl+Enter" Click="Delete_Click"/>
+                        <Button x:Name="CancelConfirmButton" Content="取消" Margin="0,0,8,0"
+                                Style="{StaticResource Ext.Button}" Click="CancelConfirm_Click"/>
+                        <Button x:Name="ConfirmButton" Content="确认移走" MinWidth="112"
+                                Style="{StaticResource Ext.Danger}" Click="Confirm_Click"/>
+                    </StackPanel>
+                    <TextBlock x:Name="SummaryText" Margin="1,0,12,0" VerticalAlignment="Center"
+                               TextWrapping="Wrap"/>
+                </DockPanel>
+            </Border>
         </Grid>
+
+        <!-- 未选目录、等待开始、扫描中、失败 -->
+        <StackPanel x:Name="StateView" Margin="32" MaxWidth="420"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+            <local:LucideIcon x:Name="StateIcon" Kind="BrushCleaning" Width="32" Height="32"
+                              Foreground="{DynamicResource FileTabs.BreadcrumbSeparatorBrush}"/>
+            <TextBlock x:Name="StateTitle" Margin="0,12,0,4" FontSize="14" HorizontalAlignment="Center"
+                       TextAlignment="Center" TextWrapping="Wrap"/>
+            <TextBlock x:Name="StateDetail" Style="{StaticResource Ext.Hint}" TextAlignment="Center"/>
+            <ProgressBar x:Name="ScanProgress" Width="240" Margin="0,16,0,0" Style="{StaticResource Ext.Progress}"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
+                <Button x:Name="StateButton" Style="{StaticResource Ext.Primary}" Click="StateButton_Click"/>
+                <Button x:Name="StateSecondary" Content="选择其他目录…" Margin="8,0,0,0"
+                        Style="{StaticResource Ext.Button}" Click="Choose_Click"/>
+            </StackPanel>
+        </StackPanel>
     </Grid>
 </UserControl>

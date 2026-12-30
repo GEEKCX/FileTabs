@@ -21,6 +21,18 @@ public partial class QuickLookWindow : Window
     private bool _closed;
     private readonly Dictionary<ShortcutAction, ShortcutBinding> _shortcuts;
 
+    /// <summary>用空格打开的预览也用空格关闭。</summary>
+    internal bool CloseOnSpace
+    {
+        get => _closeOnSpace;
+        init
+        {
+            _closeOnSpace = value;
+            if (value) FooterText.Text = "空格或 Esc 关闭";
+        }
+    }
+    private readonly bool _closeOnSpace;
+
     public QuickLookWindow(string path, bool externalMissing = false)
     {
         InitializeComponent();
@@ -119,6 +131,7 @@ public partial class QuickLookWindow : Window
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (e.Key == Key.Escape
+            || (CloseOnSpace && e.Key == Key.Space && !e.IsRepeat)
             || (!e.IsRepeat
                 && ShortcutDescriber.Resolve(_shortcuts, Keyboard.Modifiers, key) == ShortcutAction.QuickLook))
         {

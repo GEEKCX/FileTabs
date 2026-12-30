@@ -788,7 +788,7 @@ public partial class MainWindow : FluentWindow
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
 
     /// <summary>打开设置窗口（工具栏菜单与收藏夹菜单「选项」共用）。</summary>
-    internal void OpenSettings(bool showShortcuts = false)
+    internal void OpenSettings(bool showShortcuts = false, bool showExtensions = false)
     {
         var wasDark = ThemeManager.IsDarkActive();
         var nativeCommandBar = AppSettings.Current.ShowNativeCommandBar;
@@ -802,6 +802,7 @@ public partial class MainWindow : FluentWindow
         var performanceBefore = CapturePerformanceSnapshot();
         var window = new SettingsWindow { Owner = this };
         if (showShortcuts) window.ShowShortcutsPage();
+        if (showExtensions) window.ShowExtensionsPage();
         window.ShowDialog();
         if (window.DialogResult == true)
         {
@@ -939,19 +940,41 @@ public partial class MainWindow : FluentWindow
         AppStorage.SaveSettings(AppSettings.Current);
     }
 
-    internal void ShowStatusHint(string message)
+    private Action? _statusHintAction;
+
+    /// <summary>自动消失的轻提示。带操作按钮时多停留几秒，鼠标停在上面时不消失。</summary>
+    internal void ShowStatusHint(string message, string? actionLabel = null, Action? action = null)
     {
+        var hasAction = action is not null && !string.IsNullOrEmpty(actionLabel);
         SyncHintText.Text = message;
         SyncHintText.Visibility = Visibility.Visible;
+        _statusHintAction = hasAction ? action : null;
+        SyncHintAction.Content = actionLabel;
+        SyncHintAction.Visibility = hasAction ? Visibility.Visible : Visibility.Collapsed;
         _statusHintTimer?.Stop();
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(hasAction ? 8 : 2.5) };
         timer.Tick += (_, _) =>
         {
-            timer.Stop();
-            if (ReferenceEquals(_statusHintTimer, timer)) SyncHintText.Visibility = Visibility.Collapsed;
+            if (hasAction && (SyncHintAction.IsMouseOver || SyncHintText.IsMouseOver)) return;
+            HideStatusHint();
         };
         _statusHintTimer = timer;
         timer.Start();
+    }
+
+    internal void HideStatusHint()
+    {
+        _statusHintTimer?.Stop();
+        _statusHintAction = null;
+        SyncHintText.Visibility = Visibility.Collapsed;
+        SyncHintAction.Visibility = Visibility.Collapsed;
+    }
+
+    private void SyncHintAction_Click(object sender, RoutedEventArgs e)
+    {
+        var action = _statusHintAction;
+        HideStatusHint();
+        action?.Invoke();
     }
 
     private void ShowNativeSidebar_Changed(object sender, RoutedEventArgs e)
@@ -1162,7 +1185,7 @@ public partial class MainWindow : FluentWindow
     {
         if (!AppSettings.Current.IsExtensionEnabled("droppoint"))
         {
-            ShowStatusHint("请先在“扩展”开关中心开启 DropPoint 拖放中转。");
+            ExtensionToolbarCoordinator.LaunchFromShortcut("droppoint");
             return;
         }
         (System.Windows.Application.Current as App)?.DropPoints.ShowPadForMainWindow();
@@ -1372,8 +1395,6 @@ public partial class MainWindow : FluentWindow
     private void OpenWorkspace_Click(object sender, RoutedEventArgs e) => SessionCoordinator.OpenWorkspace_Click(sender, e);
 
     // ExtensionToolbarCoordinator
-    private void ExtensionToggle_Changed(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionToggle_Changed(sender, e);
-    private void ExtensionOpenButton_Click(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionOpenButton_Click(sender, e);
     private void ExtensionOverflowButton_Click(object sender, RoutedEventArgs e) => ExtensionToolbarCoordinator.ExtensionOverflowButton_Click(sender, e);
 
     // FavoritesMenuController（文件列表空白处双击弹出的收藏夹菜单）

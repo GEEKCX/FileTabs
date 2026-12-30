@@ -62,6 +62,7 @@ internal sealed class ShortcutRouter
         _commandItems = null;
         _window.SyncShortcutHints();
         SyncHints();
+        _window.ExtensionToolbarCoordinator.SyncShortcutHints();
     }
 
     /// <summary>界面上提示用的快捷键文字；未绑定时返回空串。</summary>
@@ -371,6 +372,10 @@ internal sealed class ShortcutRouter
             case ShortcutAction.CloseWindow: _window.Close(); break;
             case ShortcutAction.OpenTerminal: files.OpenTerminal_Click(_window, args); break;
             case ShortcutAction.QuickLook: files.ShowQuickLookForFocusedSelection(); break;
+            default:
+                if (ShortcutDescriber.ExtensionForAction(action) is { } extensionId)
+                    _window.ExtensionToolbarCoordinator.LaunchFromShortcut(extensionId);
+                break;
         }
     }
 
@@ -803,10 +808,6 @@ internal sealed class ShortcutRouter
         AddCommand(ShortcutAction.NewTab);
         AddCommand(ShortcutAction.CloseTab);
         AddCommand(ShortcutAction.Refresh);
-        if (AppSettings.Current.IsExtensionEnabled("quick-look"))
-        {
-            AddCommand(ShortcutAction.QuickLook);
-        }
         AddCommand(ShortcutAction.AddressBar);
         AddCommand(ShortcutAction.History, "打开历史记录");
         AddCommand(ShortcutAction.SaveWorkspace);
@@ -816,11 +817,14 @@ internal sealed class ShortcutRouter
         foreach (var feature in ExtensionSettingsLogic.VisibleFeatures(
                      ExtensionsRegistry.Snapshot(), AppSettings.Current.Extensions))
         {
+            var shortcut = _window.ExtensionToolbarCoordinator.ShortcutFor(feature);
             items.Add(new CommandPaletteItem(
-                CommandPaletteKind.Extension, feature.Title, feature.Description, feature.Id));
+                CommandPaletteKind.Extension, feature.Title,
+                shortcut.Length > 0 ? $"{shortcut} · {feature.Description}" : feature.Description,
+                feature.Id));
         }
         items.Add(new CommandPaletteItem(
-            CommandPaletteKind.WindowCommand, "管理扩展…", "打开扩展开关中心",
+            CommandPaletteKind.WindowCommand, "管理扩展…", "打开扩展菜单",
             "manage-extensions"));
         items.Add(new CommandPaletteItem(
             CommandPaletteKind.WindowCommand, "自由布局", "拖动调整各栏顺序和扩展图标位置",
@@ -846,6 +850,8 @@ internal sealed class ShortcutRouter
             {
                 continue;
             }
+            // 扩展已在上面按启用状态列出。
+            if (ShortcutDescriber.ExtensionForAction(action) is not null) continue;
             if (!dualPane && action is ShortcutAction.TogglePaneSync
                 or ShortcutAction.CopyToOtherPane or ShortcutAction.MoveToOtherPane) continue;
             AddCommand(action, action == ShortcutAction.Search ? "搜索文件" : null);

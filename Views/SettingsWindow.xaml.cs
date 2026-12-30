@@ -111,7 +111,10 @@ public partial class SettingsWindow : Window
         {
             var enabled = AppSettings.Current.IsExtensionEnabled(feature.Id);
             _extensionsOnOpen[feature.Id] = enabled;
-            _extensionRows.Add(new SettingsExtensionRow(feature, enabled));
+            _extensionRows.Add(new SettingsExtensionRow(feature, enabled)
+            {
+                IsPinned = ExtensionSettingsLogic.IsPinned(AppSettings.Current.Extensions, feature.Id),
+            });
         }
         ExtensionList.ItemsSource = _extensionRows;
     }
@@ -473,6 +476,21 @@ public partial class SettingsWindow : Window
 
     internal void ShowShortcutsPage() => NavShortcuts.IsChecked = true;
 
+    internal void ShowExtensionsPage() => NavExtensions.IsChecked = true;
+
+    private void ExtensionShortcuts_Click(object sender, RoutedEventArgs e)
+    {
+        ShowShortcutsPage();
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            var index = _shortcutRows.FindIndex(row => ShortcutDescriber.ExtensionForAction(row.Action) is not null);
+            if (index >= 0 && ShortcutList.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement row)
+            {
+                row.BringIntoView(new Rect(0, 0, row.ActualWidth, 360));
+            }
+        });
+    }
+
     private void RefreshShortcutRows()
     {
         _shortcutRows.Clear();
@@ -487,7 +505,9 @@ public partial class SettingsWindow : Window
                 DisplayName = ShortcutDescriber.DisplayName(action),
                 Binding = _shortcuts[action].Clone(),
                 GroupHeader = group == previousGroup ? string.Empty : group,
-                AliasHint = aliases.Count > 0 ? "也可用 " + string.Join("、", aliases) : string.Empty,
+                AliasHint = aliases.Count > 0 ? "也可用 " + string.Join("、", aliases)
+                    : action == ShortcutAction.OpenDropPoint ? "也可用全局快捷键 Shift+CapsLock"
+                    : string.Empty,
             });
             previousGroup = group;
         }
@@ -1048,6 +1068,8 @@ public partial class SettingsWindow : Window
         {
             ExtensionSettingsLogic.SetEnabled(
                 AppSettings.Current.Extensions, row.Feature.Id, row.IsEnabled);
+            ExtensionSettingsLogic.SetPinned(
+                AppSettings.Current.Extensions, row.Feature.Id, row.IsPinned);
         }
         AppSettings.Current.SetShortcutBindings(_shortcuts);
         var theme = SelectedTheme();
@@ -1082,6 +1104,10 @@ internal sealed class SettingsExtensionRow : INotifyPropertyChanged
     public LucideIconKind Icon => Feature.Icon;
 
     public string ToggleAutomationId => "ExtensionToggle_" + Feature.Id;
+
+    public string PinAutomationId => "ExtensionPinSetting_" + Feature.Id;
+
+    public bool IsPinned { get; set; } = true;
 
     public bool IsEnabled
     {

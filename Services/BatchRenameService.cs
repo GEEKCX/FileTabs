@@ -168,7 +168,7 @@ public static class BatchRenameService
         return new RenamePreviewItem(sourcePath, oldName, newName, true, null);
     }
 
-    private static string? ValidateName(string newName)
+    internal static string? ValidateName(string newName)
     {
         if (string.IsNullOrWhiteSpace(newName)) return "新名称为空";
         if (newName.Length > 255) return "新名称超过 255 个字符";

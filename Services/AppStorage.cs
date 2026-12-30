@@ -134,6 +134,15 @@ public sealed class ExtensionSettings
     public Dictionary<string, int> Order { get => _order; set => _order = value ?? new(StringComparer.Ordinal); }
 
     public Dictionary<string, ExtensionWindowSize> WindowSizes { get => _windowSizes; set => _windowSizes = value ?? new(StringComparer.Ordinal); }
+
+    private List<string> _unpinned = new();
+    private Dictionary<string, string> _options = new(StringComparer.Ordinal);
+
+    /// <summary>已启用但不固定到工具栏的扩展。缺省为空，旧配置里启用的扩展照旧显示。</summary>
+    public List<string> Unpinned { get => _unpinned; set => _unpinned = value ?? new(); }
+
+    /// <summary>各扩展上次使用的选项，键形如 "batch-rename.mode"。</summary>
+    public Dictionary<string, string> Options { get => _options; set => _options = value ?? new(StringComparer.Ordinal); }
 }
 
 /// <summary>

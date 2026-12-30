@@ -966,6 +966,7 @@ internal sealed class TabStripController
     {
         if (sender is not FrameworkElement { ContextMenu: { } menu } element) return;
         menu.PlacementTarget = element;
+        if (element.DataContext is BrowserTab tab) _window.ExtensionToolbarCoordinator.SyncTabMenu(menu, tab);
         _window.ShortcutRouter.SyncMenuHints(menu.Items);
         menu.IsOpen = true;
         e.Handled = true;

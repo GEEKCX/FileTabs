@@ -759,7 +759,7 @@
                             Visibility="{Binding IsChecked, ElementName=NavExtensions, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="扩展" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                    <TextBlock Text="默认全部关闭；开启后对应的工具栏图标、快捷键与菜单项才会出现。与工具栏右上角「扩展」开关中心同步，点击「确定」后生效。"
+                    <TextBlock Text="默认全部关闭。启用后可从扩展菜单、命令面板和快捷键打开；取消「固定到工具栏」只收起图标，扩展仍可使用。点击「确定」后生效。"
                                Style="{StaticResource SettingsRowHint}" Margin="0,0,0,10"/>
                     <ItemsControl x:Name="ExtensionList">
                         <ItemsControl.ItemTemplate>
@@ -779,6 +779,11 @@
                                             </StackPanel>
                                             <TextBlock Text="{Binding Description}"
                                                        Style="{StaticResource SettingsRowHint}"/>
+                                            <CheckBox Content="固定到工具栏" Margin="0,6,0,0" MinHeight="24"
+                                                      HorizontalAlignment="Left"
+                                                      IsEnabled="{Binding IsEnabled}"
+                                                      IsChecked="{Binding IsPinned, Mode=TwoWay}"
+                                                      AutomationProperties.AutomationId="{Binding PinAutomationId}"/>
                                         </StackPanel>
                                         <ui:ToggleSwitch Grid.Column="1" Margin="16,0,0,0"
                                                          VerticalAlignment="Center"
@@ -790,6 +795,9 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <Button Content="设置扩展快捷键" Height="28" Padding="10,0" Margin="0,8,0,0"
+                            HorizontalAlignment="Left" Click="ExtensionShortcuts_Click"
+                            Style="{StaticResource SettingsButton}"/>
                 </StackPanel>
 
                 <StackPanel x:Name="PanelShortcuts"
@@ -920,7 +928,7 @@
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource SettingsRow}">
-                        <TextBlock Text="扩展默认全部关闭；可在左侧「扩展」或工具栏右上角「扩展」开关中心按需开启，开启后对应的工具栏图标、快捷键与菜单项才会出现。"
+                        <TextBlock Text="扩展默认全部关闭；可在左侧「扩展」或工具栏右上角的扩展菜单按需开启，开启后对应的工具栏图标、快捷键与菜单项才会出现。"
                                    Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
                     </Border>
                 </StackPanel>

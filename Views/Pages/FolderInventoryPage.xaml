@@ -33,31 +33,25 @@
 
         <Border Style="{StaticResource PageCard}">
             <StackPanel>
-                <TextBlock Text="目录清单" Style="{StaticResource SectionTitle}"/>
-                <DockPanel Margin="0,4,0,0">
-                    <Button x:Name="ChooseFolderButton" DockPanel.Dock="Right"
-                            Content="选择文件夹…" Height="28"
-                            Click="ChooseFolder_Click"/>
-                    <TextBlock x:Name="FolderText" Style="{StaticResource PageHint}"
-                               VerticalAlignment="Center" Margin="0"/>
-                </DockPanel>
-
-                <WrapPanel Margin="0,12,0,0">
-                    <TextBlock Text="格式" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <ComboBox x:Name="FormatCombo" Width="176" Height="32"
-                              SelectedIndex="0" VerticalContentAlignment="Center">
-                        <ComboBoxItem Content="CSV（Excel 表格）" Tag="csv"/>
-                        <ComboBoxItem Content="Markdown 表格" Tag="md"/>
-                        <ComboBoxItem Content="JSON" Tag="json"/>
-                    </ComboBox>
+                <TextBlock x:Name="FolderText" Style="{StaticResource PageHint}" Margin="0,0,0,10"/>
+                <WrapPanel Margin="0,0,0,-8">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,20,8">
+                        <TextBlock Text="格式" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="FormatCombo" Width="176" MinHeight="32"
+                                  SelectedIndex="0" VerticalContentAlignment="Center">
+                            <ComboBoxItem Content="CSV（Excel 表格）" Tag="csv"/>
+                            <ComboBoxItem Content="Markdown 表格" Tag="md"/>
+                            <ComboBoxItem Content="JSON" Tag="json"/>
+                        </ComboBox>
+                    </StackPanel>
                     <CheckBox x:Name="RecursiveCheck" Content="包含子目录"
-                              IsChecked="True" Margin="20,0,0,0" VerticalAlignment="Center"/>
+                              IsChecked="True" Margin="0,0,16,8" VerticalAlignment="Center"/>
                     <CheckBox x:Name="IncludeFoldersCheck" Content="包含文件夹"
-                              IsChecked="True" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                              IsChecked="True" Margin="0,0,16,8" VerticalAlignment="Center"/>
                     <CheckBox x:Name="IncludeFilesCheck" Content="包含文件"
-                              IsChecked="True" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                              IsChecked="True" Margin="0,0,16,8" VerticalAlignment="Center"/>
                     <CheckBox x:Name="IncludeHiddenCheck" Content="包含隐藏项"
-                              Margin="16,0,0,0" VerticalAlignment="Center"/>
+                              Margin="0,0,16,8" VerticalAlignment="Center"/>
                 </WrapPanel>
 
                 <TextBlock Text="CSV 适合 Excel 核对，Markdown 适合贴进文档，JSON 适合脚本处理；大小按字节写入 CSV/JSON，Markdown 使用可读单位。"
@@ -83,30 +77,51 @@
                              Margin="0,8,0,0" IsIndeterminate="True"
                              Visibility="Collapsed"/>
 
-                <ListView x:Name="PreviewList" Grid.Row="2" Margin="0,8,0,0"
-                          Background="Transparent" BorderThickness="0"
-                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListView.View>
-                        <GridView>
-                            <GridViewColumn Header="相对路径" Width="320"
-                                            DisplayMemberBinding="{Binding Path}"/>
-                            <GridViewColumn Header="大小" Width="80"
-                                            DisplayMemberBinding="{Binding SizeText}"/>
-                            <GridViewColumn Header="修改时间" Width="130"
-                                            DisplayMemberBinding="{Binding ModifiedText}"/>
-                        </GridView>
-                    </ListView.View>
-                </ListView>
+                <DockPanel Grid.Row="2" Margin="0,8,0,0">
+                    <Grid DockPanel.Dock="Top" Height="28" Margin="8,0"
+                          TextElement.Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"
+                          TextElement.FontSize="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="130"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="相对路径" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="大小" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text="修改时间" VerticalAlignment="Center"/>
+                    </Grid>
+                    <ListBox x:Name="PreviewList" Background="Transparent" BorderThickness="0"
+                             HorizontalContentAlignment="Stretch"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="28">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="130"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Path}" ToolTip="{Binding Path}" Margin="0,0,12,0"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding SizeText}" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding ModifiedText}" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
             </Grid>
         </Border>
 
         <Grid Grid.Row="3" Margin="0,14,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                <Button x:Name="CancelButton" Content="取消扫描"
+                <Button x:Name="CancelButton" Content="取消扫描" Height="32" Focusable="True"
                         Visibility="Collapsed" Click="Cancel_Click"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="ExportButton" Content="导出…" Width="108"
+                <Button x:Name="ExportButton" Content="导出…" Width="108" Height="32" Focusable="True"
+                        Style="{StaticResource FileTabs.PrimaryButton}"
                         IsDefault="True" Click="Export_Click"/>
             </StackPanel>
         </Grid>

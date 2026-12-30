@@ -7,13 +7,31 @@ public sealed record CleanupOptions(
     bool IncludeHidden,
     int LargestCount,
     int StaleDays,
-    int StaleLimit);
+    int StaleLimit)
+{
+    /// <summary>只含子文件夹且子树全空的目录，合并成最上层一项。</summary>
+    public bool CollapseEmptyFolders { get; init; }
+
+    /// <summary>额外统计的大小门槛和天数，切换筛选时不必重扫。</summary>
+    public IReadOnlyList<long> SizeThresholds { get; init; } = [];
+    public IReadOnlyList<int> AgeThresholds { get; init; } = [];
+}
 
 public sealed record CleanupEntry(
     string Path,
     string RelativePath,
     long Size,
-    DateTime ModifiedAt);
+    DateTime ModifiedAt)
+{
+    /// <summary>合并进来的下层空文件夹数量。</summary>
+    public int NestedCount { get; init; }
+}
+
+public readonly record struct CleanupTotal(int Count, long Size)
+{
+    public CleanupTotal Plus(long size) => new(Count + 1, Size + size);
+    public CleanupTotal Minus(long size) => new(Math.Max(0, Count - 1), Math.Max(0, Size - size));
+}
 
 public sealed record CleanupResult(
     string Root,
@@ -26,7 +44,12 @@ public sealed record CleanupResult(
     long TotalSize,
     int SkippedCount,
     int StaleFileCount,
-    long StaleTotalSize);
+    long StaleTotalSize)
+{
+    /// <summary>各门槛下的完整数量和体积，不受列表上限影响。</summary>
+    public IReadOnlyDictionary<long, CleanupTotal> SizeTotals { get; init; } = new Dictionary<long, CleanupTotal>();
+    public IReadOnlyDictionary<int, CleanupTotal> AgeTotals { get; init; } = new Dictionary<int, CleanupTotal>();
+}
 
 /// <summary>
 /// 目录清理的一次性扫描：空文件夹、最大的 N 个文件、超过指定天数的旧文件。
@@ -53,7 +76,16 @@ public static class DirectoryCleanupService
         var largestCount = Math.Clamp(options.LargestCount, 1, 500);
         var staleDays = Math.Clamp(options.StaleDays, 1, 36500);
         var staleLimit = Math.Clamp(options.StaleLimit, 1, 10000);
-        var cutoff = DateTime.Now.AddDays(-staleDays);
+        var scannedAt = DateTime.Now;
+        var cutoff = scannedAt.AddDays(-staleDays);
+        var sizeThresholds = options.SizeThresholds.Distinct().ToArray();
+        var sizeTotals = new CleanupTotal[sizeThresholds.Length];
+        var ageThresholds = options.AgeThresholds.Distinct().ToArray();
+        var ageCutoffs = ageThresholds.Select(days => scannedAt.AddDays(-days)).ToArray();
+        var ageTotals = new CleanupTotal[ageThresholds.Length];
+        var tree = options.CollapseEmptyFolders && options.Recursive
+            ? new Dictionary<string, FolderNode>(StringComparer.OrdinalIgnoreCase)
+            : null;
 
         var emptyFolders = new List<CleanupEntry>();
         var largestFiles = new List<CleanupEntry>();
@@ -73,6 +105,8 @@ public static class DirectoryCleanupService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var directory = pending.Pop();
+            FolderNode? node = null;
+            tree?.TryGetValue(directory.FullName, out node);
 
             FileSystemInfo[] items;
             try
@@ -86,6 +120,8 @@ public static class DirectoryCleanupService
                 skippedCount++;
                 continue;
             }
+
+            if (node is not null) node.Readable = true;
 
             if (items.Length == 0 && !PathsEqual(directory.FullName, root))
             {
@@ -113,9 +149,17 @@ public static class DirectoryCleanupService
                 if (info is DirectoryInfo childDirectory)
                 {
                     folderCount++;
+                    if (isReparsePoint && node is not null) node.HasContent = true;
                     if (options.Recursive && !isReparsePoint)
                     {
                         pending.Push(childDirectory);
+                        if (tree is not null)
+                        {
+                            var child = new FolderNode(childDirectory, node,
+                                options.IncludeHidden || !IsHiddenOrSystem(attributes));
+                            tree[childDirectory.FullName] = child;
+                            node?.Children.Add(child);
+                        }
                     }
                     else if (!options.Recursive && !isReparsePoint)
                     {
@@ -126,6 +170,7 @@ public static class DirectoryCleanupService
                     continue;
                 }
 
+                if (node is not null) node.HasContent = true;
                 if (info is not FileInfo file) continue;
 
                 fileCount++;
@@ -153,14 +198,23 @@ public static class DirectoryCleanupService
                     size,
                     modified);
 
+                for (var i = 0; i < sizeThresholds.Length; i++)
+                {
+                    if (size >= sizeThresholds[i]) sizeTotals[i] = sizeTotals[i].Plus(size);
+                }
+                for (var i = 0; i < ageCutoffs.Length; i++)
+                {
+                    if (modified != DateTime.MinValue && modified < ageCutoffs[i])
+                        ageTotals[i] = ageTotals[i].Plus(size);
+                }
+
                 if (modified != DateTime.MinValue && modified < cutoff)
                 {
                     staleFileCount++;
                     staleTotalSize += size;
-                    if (staleFiles.Count < staleLimit)
-                    {
-                        staleFiles.Add(entry);
-                    }
+                    staleFiles.Add(entry);
+                    // 超出上限时留下最旧的。
+                    if (staleFiles.Count > staleLimit * 2) KeepOldest(staleFiles, staleLimit);
                 }
 
                 largestFiles.Add(entry);
@@ -179,14 +233,95 @@ public static class DirectoryCleanupService
         {
             largestFiles.RemoveRange(largestCount, largestFiles.Count - largestCount);
         }
-        staleFiles.Sort((left, right) => left.ModifiedAt.CompareTo(right.ModifiedAt));
+        KeepOldest(staleFiles, staleLimit);
+        if (tree is not null) emptyFolders = CollapseEmpty(tree.Values, root);
         emptyFolders.Sort((left, right) =>
             StringComparer.OrdinalIgnoreCase.Compare(left.RelativePath, right.RelativePath));
 
         return new CleanupResult(
-            root, DateTime.Now, emptyFolders, largestFiles, staleFiles,
+            root, scannedAt, emptyFolders, largestFiles, staleFiles,
             fileCount, folderCount, totalSize, skippedCount,
-            staleFileCount, staleTotalSize);
+            staleFileCount, staleTotalSize)
+        {
+            SizeTotals = sizeThresholds.Select((key, i) => (key, i)).ToDictionary(p => p.key, p => sizeTotals[p.i]),
+            AgeTotals = ageThresholds.Select((key, i) => (key, i)).ToDictionary(p => p.key, p => ageTotals[p.i]),
+        };
+    }
+
+    private static void KeepOldest(List<CleanupEntry> files, int limit)
+    {
+        files.Sort((left, right) => left.ModifiedAt.CompareTo(right.ModifiedAt));
+        if (files.Count > limit) files.RemoveRange(limit, files.Count - limit);
+    }
+
+    private sealed class FolderNode(DirectoryInfo directory, FolderNode? parent, bool listable)
+    {
+        public DirectoryInfo Directory { get; } = directory;
+        public FolderNode? Parent { get; } = parent;
+        public bool Listable { get; } = listable;
+        public int Depth { get; } = (parent?.Depth ?? 0) + 1;
+        public List<FolderNode> Children { get; } = new();
+        public bool Readable { get; set; }
+        public bool HasContent { get; set; }
+        public bool Empty { get; set; }
+        public int Nested { get; set; }
+    }
+
+    /// <summary>自底向上判断子树是否全空。读不到、含联接或含不可列出的隐藏目录都不算空。</summary>
+    private static List<CleanupEntry> CollapseEmpty(IEnumerable<FolderNode> nodes, string root)
+    {
+        var ordered = nodes.OrderByDescending(node => node.Depth).ToList();
+        foreach (var node in ordered)
+        {
+            node.Empty = node.Readable && node.Listable && !node.HasContent && node.Children.All(c => c.Empty);
+            if (node.Empty) node.Nested = node.Children.Sum(c => c.Nested + 1);
+        }
+        return ordered
+            .Where(node => node.Empty && node.Parent is not { Empty: true })
+            .Select(node => new CleanupEntry(
+                node.Directory.FullName,
+                Path.GetRelativePath(root, node.Directory.FullName),
+                0,
+                SafeLastWriteTime(node.Directory)) { NestedCount = node.Nested })
+            .ToList();
+    }
+
+    /// <summary>删除前复核：文件大小和修改时间没变，文件夹里仍然没有文件。</summary>
+    public static bool IsUnchanged(CleanupEntry entry, bool isFolder, bool includeHidden)
+    {
+        try
+        {
+            if (isFolder)
+            {
+                var pending = new Stack<DirectoryInfo>();
+                var top = new DirectoryInfo(entry.Path);
+                if (!top.Exists || top.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+                pending.Push(top);
+                var seen = 0;
+                while (pending.Count > 0)
+                {
+                    foreach (var info in pending.Pop().GetFileSystemInfos())
+                    {
+                        if (info is not DirectoryInfo child
+                            || info.Attributes.HasFlag(FileAttributes.ReparsePoint)
+                            || (!includeHidden && IsHiddenOrSystem(info.Attributes))
+                            || ++seen > entry.NestedCount)
+                        {
+                            return false;
+                        }
+                        pending.Push(child);
+                    }
+                }
+                return true;
+            }
+            var file = new FileInfo(entry.Path);
+            return file.Exists && file.Length == entry.Size && file.LastWriteTime == entry.ModifiedAt;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
 
     private static void AddIfEmpty(

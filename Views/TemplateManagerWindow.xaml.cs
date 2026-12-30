@@ -224,13 +224,8 @@ public partial class TemplateManagerWindow : Window
 
         try
         {
-            var plan = FolderTemplateService.CreatePlan(
-                Path.GetTempPath(), draft, "示例");
-            PreviewTree.ItemsSource = new[]
-            {
-                FolderTemplateService.BuildPreviewTree(plan),
-            };
-            PreviewStatusText.Text = $"示例：{plan.NewFolderCount} 个目录";
+            PreviewTree.ItemsSource = FolderTemplateService.BuildSamplePreview(draft, out var count);
+            PreviewStatusText.Text = $"示例：{count} 个目录";
         }
         catch (Exception ex) when (ex is ArgumentException or IOException
             or UnauthorizedAccessException or NotSupportedException)
