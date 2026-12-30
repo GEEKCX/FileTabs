@@ -82,6 +82,12 @@ internal sealed class ShortcutRouter
     {
         if (_window.IsClosing || _window.ChromeLayout.IsEditing) return false;
         var run = ResolveKey(press.Modifiers, press.Key, press.Tab, press.InTextEdit, out var repeatable);
+        if (run is null && !press.InTextEdit && FastTransferService.Current is not null)
+        {
+            var transfer = _window.ExtensionToolbarCoordinator.FastTransfer;
+            run = transfer.ResolveKey(press.Modifiers, press.Key, press.Tab, fromShell: true, press.Window, press.IsRepeat);
+            if (run is null) transfer.NotePassedKey(press.Modifiers, press.Key);
+        }
         if (run is null) return false;
         if (press.IsRepeat && !repeatable) return true;
         _window.Dispatcher.BeginInvoke(new Action(() =>
@@ -150,7 +156,17 @@ internal sealed class ShortcutRouter
         var args = new RoutedEventArgs();
         if (ShellShortcutRouting.IsReservedForFiles(modifiers, key))
         {
-            ForwardKeyToShellView(key);
+            var transfer = FastTransferService.Current is null ? null : _window.ExtensionToolbarCoordinator.FastTransfer;
+            if (transfer?.ResolveKey(modifiers, key, FocusedTab, fromShell: false, IntPtr.Zero) is { } run)
+            {
+                files.FocusFocusedShellView();
+                run();
+            }
+            else
+            {
+                transfer?.NotePassedKey(modifiers, key);
+                ForwardKeyToShellView(key);
+            }
         }
         else if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.N)
         {

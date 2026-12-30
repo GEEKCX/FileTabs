@@ -21,6 +21,10 @@ internal static class BenchCommand
     // Stalls are long-tail events; a mean alone hides them. Five samples is
     // enough to expose p95 without making the bench run for minutes.
     private const int SampleCount = 5;
+    private const int ItemTotal = 7;
+    // 系统引擎复制上千个小文件可能要好几秒，规模要给硬超时留足余量。
+    private const int CopyFiles = 2_000;
+    private const int QuickCopyFiles = 500;
 
     private const int FullEnumFiles = 100_000;
     private const int ReducedEnumFiles = 50_000;
@@ -154,24 +158,97 @@ internal static class BenchCommand
             enumSetupMs = setupSw.Elapsed.TotalMilliseconds;
         }
 
-        RunItem(results, 1, 5, $"dir_enum_{CompactCount(enumCount)}",
+        RunItem(results, 1, ItemTotal, $"dir_enum_{CompactCount(enumCount)}",
             r => MeasureDirEnum(enumDir, enumCount, enumSetupMs, r, token));
-        RunItem(results, 2, 5, $"dir_enum_{CompactCount(enumCount)}_cached",
+        RunItem(results, 2, ItemTotal, $"dir_enum_{CompactCount(enumCount)}_cached",
             r => MeasureDirEnumCached(enumDir, enumCount, r, token));
 
         var sizeFolders = full ? FolderSizeFolders : QuickFolderSizeFolders;
-        RunItem(results, 3, 5, $"folder_size_{CompactCount(sizeFolders)}",
+        RunItem(results, 3, ItemTotal, $"folder_size_{CompactCount(sizeFolders)}",
             r => MeasureFolderSize(runRoot, sizeFolders, r, token));
 
         var collisionCount = full ? CollisionFolders : QuickCollisionFolders;
-        RunItem(results, 4, 5, $"newfolder_collision_{CompactCount(collisionCount)}",
+        RunItem(results, 4, ItemTotal, $"newfolder_collision_{CompactCount(collisionCount)}",
             r => MeasureNewFolderCollision(runRoot, collisionCount, r, token));
 
         var metaCount = full ? MetadataFiles : QuickMetadataFiles;
-        RunItem(results, 5, 5, $"fs_meta_stat_{CompactCount(metaCount)}",
+        RunItem(results, 5, ItemTotal, $"fs_meta_stat_{CompactCount(metaCount)}",
             r => MeasureMetadata(runRoot, metaCount, r, token));
 
+        var copyCount = full ? CopyFiles : QuickCopyFiles;
+        var copySource = Path.Combine(runRoot, "copy", "data");
+        RunItem(results, 6, ItemTotal, $"copy_fast_{CompactCount(copyCount)}",
+            r => MeasureCopy(copySource, copyCount, fast: true, r, token));
+        RunItem(results, 7, ItemTotal, $"copy_shell_{CompactCount(copyCount)}",
+            r => MeasureCopy(copySource, copyCount, fast: false, r, token));
+
         return results;
+    }
+
+    /// <summary>同一批 4 KB 小文件，分别用快速传输和系统引擎复制。</summary>
+    private static void MeasureCopy(string source, int files, bool fast, BenchResult result, CancellationToken token)
+    {
+        result.Count = files;
+        result.SetupMs = 0;
+        if (!Directory.Exists(source))
+        {
+            var setup = Stopwatch.StartNew();
+            var payload = new byte[4096];
+            new Random(1).NextBytes(payload);
+            const int perFolder = 100;
+            for (var i = 0; i < files; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var folder = Path.Combine(source, $"d{i / perFolder:D3}");
+                if (i % perFolder == 0) Directory.CreateDirectory(folder);
+                File.WriteAllBytes(Path.Combine(folder, $"f{i:D5}.bin"), payload);
+            }
+            result.SetupMs = setup.Elapsed.TotalMilliseconds;
+        }
+
+        var disk = FastTransferNative.ProbeVolume(source);
+        var threads = FastTransferLogic.ThreadsFor(disk?.Kind ?? FastDiskKind.Ssd, Environment.ProcessorCount);
+        var options = new FastTransferOptions
+        {
+            Threads = threads,
+            CheckSystemFolders = false,
+            ProbeVolume = path => disk ?? new FastVolume(path[..3], "bench", FastDiskKind.Ssd),
+        };
+        var root = Path.GetDirectoryName(source)!;
+        // 系统引擎慢得多，只测一次。
+        var samples = fast ? 3 : 1;
+        for (var i = 0; i < samples; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var target = NewTempDir(root, $"{(fast ? "fast" : "shell")}{i}");
+            if (fast)
+            {
+                var job = new FastTransferJob(FastTransferKind.Copy, target);
+                using var registration = token.Register(job.Cancel);
+                try
+                {
+                    result.Add(Measure(() =>
+                    {
+                        var plan = FastTransferEngine.TryPlan(FastTransferKind.Copy, [source], target, job, options, out var reason)
+                            ?? throw new InvalidOperationException($"快速传输未接管：{reason}");
+                        var copied = FastTransferEngine.Execute(plan, job, options);
+                        token.ThrowIfCancellationRequested();
+                        if (copied.Completed != plan.ItemCount) throw new InvalidOperationException("有文件没有复制成功");
+                    }));
+                }
+                finally
+                {
+                    job.Release();
+                }
+            }
+            else
+            {
+                result.Add(Measure(() => ShellFileOperations.CopySilentlyAsync(source, target).GetAwaiter().GetResult()));
+            }
+        }
+        result.Note = fast
+            ? $"{threads} 线程，磁盘类型 {(disk?.Kind.ToString() ?? "不在加速范围")}"
+            : "IFileOperation，单次采样";
     }
 
     /// <summary>

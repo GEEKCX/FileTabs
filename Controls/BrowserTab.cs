@@ -1630,7 +1630,52 @@ public sealed class BrowserTab : INotifyPropertyChanged
         var key = ShellShortcutRouting.KeyFromVirtualKey(vk);
         if (key == Key.None) return false;
         var isRepeat = (lParam.ToInt64() & (1L << 30)) != 0;
-        return handler(new ShellKeyPress(this, modifiers, key, isRepeat, IsNativeEditHandle(hwnd)));
+        return handler(new ShellKeyPress(this, modifiers, key, isRepeat, IsNativeEditHandle(hwnd), hwnd));
+    }
+
+    private static bool _leftPressOpen;
+
+    /// <summary>
+    /// 快速传输持有撤销记录时，留意随后可能改动文件的原生操作。
+    /// 只观察，不拦截。
+    /// </summary>
+    private static void ObserveNativeMutation(FastTransferService service, ref System.Windows.Interop.MSG msg)
+    {
+        switch (msg.message)
+        {
+            case 0x0100: // WM_KEYDOWN
+            {
+                var vk = (int)msg.wParam.ToInt64();
+                // 带 Ctrl 的组合键由 ShortcutRouter 在放行时记录。
+                if (vk is not (0x2E or 0x2D or 0x71 or 0x79 or 0x5D)) return;
+                if ((GetKeyState(VkControl) & 0x8000) != 0 || (GetKeyState(VkMenu) & 0x8000) != 0) return;
+                if (FindShellOwner(msg.hwnd) is null || IsNativeEditHandle(msg.hwnd)) return;
+                var modifiers = (GetKeyState(VkShift) & 0x8000) != 0 ? ModifierKeys.Shift : ModifierKeys.None;
+                if (vk is 0x5D || (vk is 0x79 && modifiers == ModifierKeys.Shift)) service.NotePossibleMutation();
+                else if (ShellShortcutRouting.IsNativeMutationKey(modifiers, ShellShortcutRouting.KeyFromVirtualKey(vk)))
+                    service.NoteOtherMutation();
+                return;
+            }
+            case 0x0204: // WM_RBUTTONDOWN
+                if (FindShellOwner(msg.hwnd) is not null) service.NotePossibleMutation();
+                return;
+            case 0x0201: // WM_LBUTTONDOWN
+                // 拖放循环会吃掉抬起消息，上一次按下没有配对的抬起就当作拖放过。
+                if (_leftPressOpen) service.NotePossibleMutation();
+                _leftPressOpen = FindShellOwner(msg.hwnd) is not null;
+                return;
+            case 0x0202: // WM_LBUTTONUP
+                _leftPressOpen = false;
+                return;
+        }
+    }
+
+    /// <summary>撤销前补查：最近一次按下之后进入了拖放。</summary>
+    internal static void SettlePendingDrag(FastTransferService service)
+    {
+        if (!_leftPressOpen) return;
+        _leftPressOpen = false;
+        service.NotePossibleMutation();
     }
 
     /// <summary>shell 里的原生输入框（F2 重命名等）。</summary>
@@ -1658,6 +1703,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     private static void FilterShellShortcut(ref System.Windows.Interop.MSG msg, ref bool handled)
     {
+        if (!handled && msg.message is 0x0100 or 0x0201 or 0x0202 or 0x0204
+            && FastTransferService.Current is { } transfer)
+        {
+            if (transfer.HasHistory) ObserveNativeMutation(transfer, ref msg);
+            else _leftPressOpen = false;
+        }
         if (handled || msg.message is not ((int)WmKeyDown or (int)WmSysKeyDown)) return;
         var vk = (int)msg.wParam.ToInt64();
         if (vk is VkShift or VkControl or VkMenu) return;
@@ -1814,7 +1865,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         BlankAreaDoubleClicked?.Invoke(this, EventArgs.Empty);
     }
 
-    private static bool IsFileListWindowHandle(IntPtr hwnd)
+    internal static bool IsFileListWindowHandle(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return false;
         var chain = new List<ShellFocusTarget.Window>(8);

@@ -4,7 +4,7 @@ namespace FileTabs;
 
 /// <summary>原生 shell 视图里的一次按键。</summary>
 internal readonly record struct ShellKeyPress(
-    BrowserTab Tab, ModifierKeys Modifiers, Key Key, bool IsRepeat, bool InTextEdit);
+    BrowserTab Tab, ModifierKeys Modifiers, Key Key, bool IsRepeat, bool InTextEdit, IntPtr Window = default);
 
 /// <summary>
 /// 判断哪些组合键由窗口接管、哪些留给原生 shell 或文本框。两条按键路径共用：
@@ -54,7 +54,18 @@ public static class ShellShortcutRouting
         return action;
     }
 
-    /// <summary>文件剪贴板、全选、撤销键，窗口永远不接管。</summary>
+    /// <summary>原生视图里会写入系统撤销栈的按键。</summary>
+    public static bool IsNativeMutationKey(ModifierKeys modifiers, Key key) => (modifiers, key) switch
+    {
+        (ModifierKeys.None or ModifierKeys.Shift, Key.Delete) => true,
+        (ModifierKeys.None, Key.F2) => true,
+        (ModifierKeys.Shift, Key.Insert) => true,
+        (ModifierKeys.Control, Key.D or Key.V or Key.Z or Key.Y) => true,
+        (ModifierKeys.Control | ModifierKeys.Shift, Key.N) => true,
+        _ => false,
+    };
+
+    /// <summary>文件剪贴板、全选、撤销键。除快速传输接管的粘贴和撤销外，窗口不处理。</summary>
     public static bool IsReservedForFiles(ModifierKeys modifiers, Key key)
         => modifiers == ModifierKeys.Control
             && key is Key.C or Key.V or Key.X or Key.A or Key.Z or Key.Y;

@@ -67,7 +67,7 @@ Windows 11 Explorer now includes basic tabs, yet still lacks **a browser-style b
 - **Everything integration + offline fallback (`Ctrl+F`)**: Uses [Everything](https://www.voidtools.com/) for millisecond full-disk search with a 2-second timeout guard and file-type/scope filters. **When Everything isn't installed, FileTabs automatically falls back to asynchronous local directory search** — no external dependency required.
 
 ### Extensions Switch Center (All Off by Default)
-Open the **Extensions** menu in the top-right toolbar to enable 7 built-in productivity tools, launch them, and pin the ones you use to the toolbar. Each can also get its own shortcut. They run as lightweight non-modal utility windows with zero third-party DLL loading:
+Open the **Extensions** menu in the top-right toolbar to enable 8 built-in productivity tools, launch them, and pin the ones you use to the toolbar. Each can also get its own shortcut. They run as lightweight non-modal utility windows with zero third-party DLL loading:
 
 - **Folder Templates**: Batch-generate directory trees using `{name}`, `{index}`, `{date}`, and `{month}` placeholders.
 - **Batch Rename**: Find and replace (regex supported), prefix/suffix, or pattern-based renaming with live preview, conflict checks, and one-step undo.
@@ -76,6 +76,7 @@ Open the **Extensions** menu in the top-right toolbar to enable 7 built-in produ
 - **NekoDrop Send**: Clicking the extension launches your local [NekoDrop](https://github.com/zheznanohana/nekodrop); selected files or folders are handed over via `nekodrop.exe --send`, while with no selection it opens the NekoDrop main window directly. Transfers use AirDrop, Quick Share, Xiaomi / OPPO / Huawei Share, or LocalSend. NekoDrop must be installed separately; a download link is offered when it isn't found.
 - **QuickLook (`Ctrl+Q`)**: Uses the locally running QuickLook app when available (also triggered by `Space`), and otherwise falls back to a built-in overlay for images and text files. OneDrive cloud-placeholder guards keep online-only files from being accidentally downloaded.
 - **DropPoint (`Shift+CapsLock`)**: Summon a temporary drag-and-drop shelf on the active monitor to stage files across apps (browsers, chat clients, etc.).
+- **Fast Transfer**: Copies large batches in parallel on SSDs and speeds up bulk moves on the same drive. Progress appears in the status bar and `Ctrl+Z` undoes the transfer. Name conflicts and other edge cases fall back to the Windows engine.
 
 ### Performance, Theme & Polish
 - **Consistent dark & light themes**: Light, Dark, and System modes — process-level dark mode is initialized before shell HWNDs are created so native file lists match the window frame.

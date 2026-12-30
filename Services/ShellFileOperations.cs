@@ -45,7 +45,9 @@ public static class ShellFileOperations
         => Run(sources, destinationFolder, delete: false, move: false);
 
     public static Task CopyAsync(IReadOnlyList<string> sources, string destinationFolder)
-        => RunOnStaThread(() => Copy(sources, destinationFolder));
+        => FastTransferService.Current is { } fast && sources.Count > 0
+            ? fast.RunAsync(FastTransferKind.Copy, sources, destinationFolder, CaptureOwnerWindow())
+            : RunOnStaThread(() => Copy(sources, destinationFolder));
 
     /// <summary>
     /// 剪切粘贴的"移动"半程。走 IFileOperation.MoveItem 而不是 File.Move，
@@ -55,7 +57,96 @@ public static class ShellFileOperations
         => Run(sources, destinationFolder, delete: false, move: true);
 
     public static Task MoveAsync(IReadOnlyList<string> sources, string destinationFolder)
-        => RunOnStaThread(() => Move(sources, destinationFolder));
+        => FastTransferService.Current is { } fast && sources.Count > 0
+            ? fast.RunAsync(FastTransferKind.Move, sources, destinationFolder, CaptureOwnerWindow())
+            : RunOnStaThread(() => Move(sources, destinationFolder));
+
+    // FOF_WANTNUKEWARNING：放不进回收站、将被永久删除时先警告。
+    private const uint FOF_WANTNUKEWARNING = 0x4000;
+
+    /// <summary>快速传输回退用：多个目标目录合进同一次系统操作。</summary>
+    internal static Task TransferWithShellAsync(
+        FastTransferKind kind, IReadOnlyList<(IReadOnlyList<string> Sources, string Destination)> batches, IntPtr owner)
+        => RunOnStaThread(() =>
+        {
+            var move = kind == FastTransferKind.Move;
+            if (batches.Count == 1) Run(batches[0].Sources, batches[0].Destination, delete: false, move, notify: false);
+            else RunBatches(batches, move);
+        }, owner);
+
+    /// <summary>撤销快速复制：副本进回收站，无法回收时由系统警告。</summary>
+    internal static Task RecycleForUndoAsync(IReadOnlyList<string> sources, IntPtr owner)
+        => RunOnStaThread(() => Run(sources, null, delete: true, move: false,
+            notify: false, extraFlags: FOF_WANTNUKEWARNING), owner);
+
+    /// <summary>测速对照：不弹界面、不进撤销栈。</summary>
+    internal static Task CopySilentlyAsync(string source, string destinationFolder)
+        => RunOnStaThread(() =>
+        {
+            const uint silent = 0x0004 | 0x0010 | 0x0400;
+            var operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(FileOperationClsid)!)!;
+            var from = CreateItem(source);
+            var to = CreateItem(destinationFolder);
+            try
+            {
+                ThrowIfFailed(operation.SetOperationFlags(silent | FOF_NOCONFIRMMKDIR));
+                ThrowIfFailed(operation.CopyItem(from, to, null, IntPtr.Zero));
+                ThrowIfPerformFailed(operation.PerformOperations());
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(from);
+                Marshal.ReleaseComObject(to);
+                Marshal.ReleaseComObject(operation);
+            }
+        }, IntPtr.Zero);
+
+    private static void NoteMutation() => FastTransferService.Current?.NoteOtherMutation();
+
+    private static void RunBatches(
+        IReadOnlyList<(IReadOnlyList<string> Sources, string Destination)> batches, bool move)
+    {
+        var operation = (IFileOperation)Activator.CreateInstance(
+            Type.GetTypeFromCLSID(FileOperationClsid)!)!;
+        try
+        {
+            ThrowIfFailed(operation.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR));
+            ThrowIfFailed(operation.SetOwnerWindow(_ownerOverride ?? GetActiveWindow()));
+            foreach (var (sources, folder) in batches)
+            {
+                var destination = CreateItem(folder);
+                try
+                {
+                    foreach (var source in sources)
+                    {
+                        var item = CreateItem(source);
+                        try
+                        {
+                            ThrowIfFailed(move
+                                ? operation.MoveItem(item, destination, null, IntPtr.Zero)
+                                : operation.CopyItem(item, destination, null, IntPtr.Zero));
+                        }
+                        finally
+                        {
+                            Marshal.ReleaseComObject(item);
+                        }
+                    }
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(destination);
+                }
+            }
+            ThrowIfPerformFailed(operation.PerformOperations());
+            ThrowIfFailed(operation.GetAnyOperationsAborted(out var aborted));
+            if (aborted) throw new OperationCanceledException();
+            InvalidateReadCaches();
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(operation);
+        }
+    }
 
     /// <summary>
     /// 删除到回收站。开着快速回收站时逐个尝试本地固定 NTFS 快路径，
@@ -71,6 +162,7 @@ public static class ShellFileOperations
         IReadOnlyList<string> sources, CancellationToken cancellationToken = default)
     {
         if (sources.Count == 0) return;
+        NoteMutation();
         if (!AppSettings.Current.FastRecycleEnabled)
         {
             Run(sources, null, delete: true, move: false);
@@ -130,6 +222,7 @@ public static class ShellFileOperations
 
     public static void Rename(string source, string newName)
     {
+        NoteMutation();
         var operation = (IFileOperation)Activator.CreateInstance(
             Type.GetTypeFromCLSID(FileOperationClsid)!)!;
         try
@@ -175,6 +268,7 @@ public static class ShellFileOperations
             return outcomes;
         }
 
+        NoteMutation();
         var queued = new List<int>(renames.Count);
         Exception? failure = null;
         var operation = (IFileOperation)Activator.CreateInstance(
@@ -367,15 +461,16 @@ public static class ShellFileOperations
     }
 
     private static void Run(IReadOnlyList<string> sources, string? destinationFolder,
-        bool delete, bool move)
+        bool delete, bool move, bool notify = true, uint extraFlags = 0)
     {
         if (sources.Count == 0) return;
+        if (notify) NoteMutation();
 
         var operation = (IFileOperation)Activator.CreateInstance(
             Type.GetTypeFromCLSID(FileOperationClsid)!)!;
         try
         {
-            var flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
+            var flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | extraFlags;
             if (delete) flags |= FOFX_RECYCLEONDELETE;
             ThrowIfFailed(operation.SetOperationFlags(flags));
             ThrowIfFailed(operation.SetOwnerWindow(_ownerOverride ?? GetActiveWindow()));

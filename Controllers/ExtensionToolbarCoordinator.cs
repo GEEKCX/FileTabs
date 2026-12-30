@@ -28,7 +28,13 @@ internal sealed class ExtensionToolbarCoordinator
     private string? FocusedFolderPath() => _window.FileCommandCoordinator.FocusedFolderPath();
     private static ExtensionSettings Settings => AppSettings.Current.Extensions;
 
-    internal ExtensionToolbarCoordinator(MainWindow window) => _window = window;
+    internal ExtensionToolbarCoordinator(MainWindow window)
+    {
+        _window = window;
+        FastTransfer = new FastTransferController(window);
+    }
+
+    internal FastTransferController FastTransfer { get; }
 
     private readonly Dictionary<string, ExtensionHostWindow> _extensionWindows =
         new(StringComparer.Ordinal);
@@ -42,6 +48,7 @@ internal sealed class ExtensionToolbarCoordinator
     internal void InitializeExtensionUi()
     {
         // 菜单内容等首次打开弹窗时再建，各个打开入口都会先调用 RefreshExtensionSwitchRows。
+        FastTransfer.SetEnabled(AppSettings.Current.IsExtensionEnabled(FastTransferLogic.ExtensionId));
         RebuildExtensionToolbar();
         _window.SyncToolbarMenuState();
         // 菜单用 StaysOpen=False，点击外部（含 Win32 文件列表）由 WPF 自动收起。
@@ -168,6 +175,8 @@ internal sealed class ExtensionToolbarCoordinator
             return;
         }
 
+        if (feature.Id == FastTransferLogic.ExtensionId) FastTransfer.SetEnabled(enabled);
+
         if (feature.Id == "quick-look" && !enabled)
         {
             _window.FileCommandCoordinator.CloseQuickLook();
@@ -275,7 +284,8 @@ internal sealed class ExtensionToolbarCoordinator
         {
             if (button.Tag is not ExtensionFeature feature) continue;
             var active = _extensionWindows.ContainsKey(feature.Id)
-                         || (feature.Id == "quick-look" && quickLookOpen);
+                         || (feature.Id == "quick-look" && quickLookOpen)
+                         || (feature.Id == FastTransferLogic.ExtensionId && FastTransfer.IsBusy);
             ExtensionButtonProperties.SetIsActive(button, active);
         }
     }
@@ -465,6 +475,11 @@ internal sealed class ExtensionToolbarCoordinator
             case ExtensionPresentation.Custom when feature.Id == "nekodrop-send":
                 LaunchNekoDrop();
                 break;
+            case ExtensionPresentation.Custom when feature.Id == FastTransferLogic.ExtensionId:
+                FastTransfer.ShowMenu(
+                    _extensionToolbarButtons.FirstOrDefault(button => ReferenceEquals(button.Tag, feature) && button.IsVisible)
+                    ?? (FrameworkElement)_window.ExtensionsButton);
+                break;
         }
     }
 
@@ -566,7 +581,7 @@ internal sealed class ExtensionToolbarCoordinator
         _contextTimer.Start();
     }
 
-    private void RefreshFolders(IEnumerable<string> folders)
+    internal void RefreshFolders(IEnumerable<string> folders)
     {
         if (_window.IsClosing) return;
         var affected = ExtensionContextLogic.AffectedFolders(folders);
@@ -583,7 +598,7 @@ internal sealed class ExtensionToolbarCoordinator
     }
 
     /// <summary>在焦点窗格里定位项目，保留后退历史。</summary>
-    private async void Reveal(string path)
+    internal async void Reveal(string path)
     {
         var item = path.TrimEnd('\\', '/');
         var folder = Path.GetDirectoryName(item);

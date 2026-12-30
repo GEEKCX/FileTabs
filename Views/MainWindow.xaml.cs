@@ -237,6 +237,8 @@ public partial class MainWindow : FluentWindow
 
     private async Task ExitWhenFileOperationsFinishAsync()
     {
+        // 暂停中的传输永远等不完。
+        ExtensionToolbarCoordinator.FastTransfer.ResumeForExit();
         while (ShellFileOperations.Tracker.IsBusy)
         {
             await ShellFileOperations.Tracker.WhenIdleAsync();

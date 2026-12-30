@@ -83,6 +83,7 @@ public enum ShortcutAction
     OpenFolderCleanup,
     OpenNekoDrop,
     OpenDropPoint,
+    OpenFastTransfer,
 }
 
 /// <summary>可序列化的组合键：修饰键位掩码 + WPF Key 名。无 WPF 依赖的部分由 ShortcutDescriber 处理。</summary>
@@ -212,6 +213,7 @@ public static class ShortcutDescriber
         new(ShortcutAction.OpenFolderCleanup, ExtensionGroup, "打开目录清理", ModifierKeys.None, Key.None),
         new(ShortcutAction.OpenNekoDrop, ExtensionGroup, "用 NekoDrop 互传", ModifierKeys.None, Key.None),
         new(ShortcutAction.OpenDropPoint, ExtensionGroup, "打开拖放中转", ModifierKeys.None, Key.None),
+        new(ShortcutAction.OpenFastTransfer, ExtensionGroup, "打开快速传输菜单", ModifierKeys.None, Key.None),
         new(ShortcutAction.QuickLook, ExtensionGroup, "快速预览选中项", Ctrl, Key.Q),
     ];
 
@@ -224,6 +226,7 @@ public static class ShortcutDescriber
         ("nekodrop-send", ShortcutAction.OpenNekoDrop),
         ("droppoint", ShortcutAction.OpenDropPoint),
         ("quick-look", ShortcutAction.QuickLook),
+        (FastTransferLogic.ExtensionId, ShortcutAction.OpenFastTransfer),
     ];
 
     /// <summary>扩展对应的快捷键动作。</summary>

@@ -149,7 +149,7 @@ internal sealed class FileCommandCoordinator
     /// </summary>
     internal string? FocusedFolderPath() => FolderPathOf(FocusedTab);
 
-    private static string? FolderPathOf(BrowserTab? tab)
+    internal static string? FolderPathOf(BrowserTab? tab)
     {
         // Directory.Exists on an offline UNC share or a disconnected mapped
         // drive blocks for the network timeout. Trust the loaded shell view
@@ -188,6 +188,7 @@ internal sealed class FileCommandCoordinator
         try
         {
             await Task.Run(() => NewFolderProbe.CreateNewFolder(folder));
+            FastTransferService.Current?.NotePossibleMutation();
             // The folder now exists; autocomplete must not keep serving the
             // listing it cached a moment before the creation.
             DirectoryListingCache.Invalidate(folder);
@@ -278,7 +279,7 @@ internal sealed class FileCommandCoordinator
         _window.PasteButton.IsEnabled = FocusedFolderPath() is not null && ClipboardHasFiles();
     }
 
-    private static bool ClipboardHasFiles()
+    internal static bool ClipboardHasFiles()
     {
         // GetClipboardSequenceNumber is a cheap query; it returns 0 when the
         // clipboard is unavailable, in which case the result must not be cached.
@@ -306,6 +307,8 @@ internal sealed class FileCommandCoordinator
     }
 
     private bool _pasteInProgress;
+
+    internal bool IsPasteInProgress => _pasteInProgress;
 
     internal async void PasteButton_Click(object sender, RoutedEventArgs e)
     {
@@ -351,6 +354,8 @@ internal sealed class FileCommandCoordinator
             UpdatePasteButton();
         }
         RefreshFocused();
+        // 长时间传输期间用户可能去了地址栏或别的程序，这时不抢焦点。
+        if (FastTransferService.Current is not null && FastTransferController.UserMovedOn(_window)) return;
         FocusFocusedShellView();
     }
 
@@ -374,7 +379,7 @@ internal sealed class FileCommandCoordinator
     /// 退化成复制、源文件不会被删除。读不到或出错时按复制处理——这是保守
     /// 方向：宁可不删源文件，也不能误删。
     /// </summary>
-    private static bool ClipboardIsCut()
+    internal static bool ClipboardIsCut()
     {
         try
         {
@@ -399,7 +404,7 @@ internal sealed class FileCommandCoordinator
         }
     }
 
-    private static List<string> ClipboardFilePaths()
+    internal static List<string> ClipboardFilePaths()
     {
         var result = new List<string>();
         try

@@ -41,7 +41,7 @@ public sealed class ExtensionsContext
 }
 
 /// <summary>
-/// 扩展功能注册表：7 个内置扩展的唯一真源。新增功能时在静态构造里
+/// 扩展功能注册表：8 个内置扩展的唯一真源。新增功能时在静态构造里
 /// 追加一个 Register 调用即可同时获得开关中心条目、工具栏按钮与
 /// 命令面板检索；不引入插件加载系统。
 /// 所有内置扩展默认关闭（开关状态在 AppSettings.Extensions 中，缺省即 false）。
@@ -139,6 +139,13 @@ public static class ExtensionsRegistry
             "QuickLook 快速预览",
             "优先调用本机 QuickLook 预览（可用空格），未运行时用内置预览。",
             LucideIconKind.Eye,
+            ExtensionPresentation.Custom));
+
+        Register(new ExtensionFeature(
+            FastTransferLogic.ExtensionId,
+            "快速传输",
+            "在固态硬盘上并行复制大量文件，加快同盘移动。有重名等情况时仍由系统处理。",
+            LucideIconKind.Zap,
             ExtensionPresentation.Custom));
     }
 }
