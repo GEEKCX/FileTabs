@@ -72,6 +72,45 @@ public static class SearchQueryBuilder
         return false;
     }
 
+    /// <summary>预先解析好的类型筛选，逐项判定时不再查表，也不需要分配字符串。</summary>
+    internal sealed class TypeFilter
+    {
+        private readonly bool _foldersOnly;
+        private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _extensions;
+
+        internal TypeFilter(bool foldersOnly, string[] extensions)
+        {
+            _foldersOnly = foldersOnly;
+            _extensions = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase)
+                .GetAlternateLookup<ReadOnlySpan<char>>();
+        }
+
+        internal bool Matches(ReadOnlySpan<char> fileName, bool isFolder)
+        {
+            if (_foldersOnly) return isFolder;
+            if (isFolder) return false;
+            var extension = Path.GetExtension(fileName);
+            return extension.Length > 1 && _extensions.Contains(extension[1..]);
+        }
+    }
+
+    /// <summary>null 表示不筛选（"全部"或未知标签）。</summary>
+    internal static TypeFilter? CreateTypeFilter(string? typeTag)
+    {
+        if (string.IsNullOrWhiteSpace(typeTag)
+            || string.Equals(typeTag, AllTypes, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        if (string.Equals(typeTag, "folder", StringComparison.OrdinalIgnoreCase))
+        {
+            return new TypeFilter(true, []);
+        }
+        return TypeExtensions.TryGetValue(typeTag, out var extensions)
+            ? new TypeFilter(false, extensions)
+            : null;
+    }
+
     // 顺序即 Everything 查询子句里的顺序，改动前先看 SearchQueryBuilderTests。
     private static readonly Dictionary<string, string[]> TypeExtensions =
         new(StringComparer.OrdinalIgnoreCase)

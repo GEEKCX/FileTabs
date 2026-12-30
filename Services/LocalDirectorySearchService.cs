@@ -68,6 +68,12 @@ public sealed record LocalSearchOptions
     /// <summary>两次中间进度之间的最小间隔，避免每次命中都让 UI 重绘。</summary>
     public int ProgressIntervalMs { get; init; } = 100;
 
+    /// <summary>
+    /// 在短时间内复用同一根目录已扫描的内容，连续输入和切换筛选时不再重扫磁盘。
+    /// 目录树有变动、执行过文件操作或刷新时自动作废。
+    /// </summary>
+    public bool ReuseScan { get; init; }
+
     public static readonly LocalSearchOptions Default = new();
 }
 
@@ -80,12 +86,16 @@ public sealed record LocalSearchOptions
 public sealed class LocalSearchQuery
 {
     private readonly string[] _tokens;
+    private readonly SearchQueryBuilder.TypeFilter? _typeFilter;
+    private readonly bool _hasSeparatorToken;
 
     private LocalSearchQuery(string text, string[] tokens, string typeTag)
     {
         Text = text;
         _tokens = tokens;
         TypeTag = typeTag;
+        _typeFilter = SearchQueryBuilder.CreateTypeFilter(typeTag);
+        _hasSeparatorToken = tokens.Any(token => token.Contains(Path.DirectorySeparatorChar));
     }
 
     public string Text { get; }
@@ -127,6 +137,51 @@ public sealed class LocalSearchQuery
         }
         return true;
     }
+
+    /// <summary>
+    /// 同一目录下的条目共享相对路径前缀：前缀已满足的词每个目录只判一次，
+    /// 返回仍需在文件名里查找的词。
+    /// </summary>
+    internal string[] RemainingTokens(string prefix)
+    {
+        if (prefix.Length == 0 || _tokens.Length == 0) return _tokens;
+        List<string>? remaining = null;
+        for (var index = 0; index < _tokens.Length; index++)
+        {
+            if (prefix.Contains(_tokens[index], StringComparison.OrdinalIgnoreCase))
+            {
+                if (remaining is null)
+                {
+                    remaining = new List<string>(_tokens.Length);
+                    for (var kept = 0; kept < index; kept++) remaining.Add(_tokens[kept]);
+                }
+            }
+            else
+            {
+                remaining?.Add(_tokens[index]);
+            }
+        }
+        return remaining is null ? _tokens : remaining.ToArray();
+    }
+
+    /// <summary>与 <see cref="Matches"/> 等价的无分配判定。</summary>
+    internal bool MatchesEntry(string fileName, bool isFolder, string prefix, string[] remaining)
+    {
+        if (_typeFilter is not null && !_typeFilter.Matches(fileName, isFolder)) return false;
+        foreach (var token in remaining)
+        {
+            if (fileName.Contains(token, StringComparison.OrdinalIgnoreCase)) continue;
+            // 只有含分隔符的词可能横跨前缀与文件名。
+            if (_hasSeparatorToken && prefix.Length > 0
+                && token.Contains(Path.DirectorySeparatorChar)
+                && (prefix + fileName).Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
 }
 
 /// <summary>
@@ -134,8 +189,11 @@ public sealed class LocalSearchQuery
 /// （根目录的文件最先出结果，首屏不必等整棵树），硬上限为 2,000 项命中
 /// 与 5 秒耗时，可随时取消。
 ///
+/// 目录读取由多个后台线程并行预读，结果仍按广度优先顺序逐个目录消费，
+/// 所以命中顺序与串行扫描一致。
+///
 /// 安全与资源口径：
-/// - 整个扫描在调用线程上同步完成，外面套 <see cref="BackgroundIoScope"/>
+/// - 消费循环在调用线程上同步完成，读取线程套 <see cref="BackgroundIoScope"/>
 ///   降低 IO/CPU 优先级；中间没有 await，Begin/End 一定落在同一线程。
 /// - 重解析点目录（符号链接 / junction）不跟入，杜绝链接成环；命中仍照常
 ///   报告，只是不再往下走。
@@ -146,27 +204,55 @@ public sealed class LocalSearchQuery
 public static class LocalDirectorySearchService
 {
     [Flags]
-    private enum EntryKind : byte
+    internal enum EntryKind : byte
     {
-        None = 0,
-        Hit = 1,
-        Directory = 2,
-        Recurse = 4,
-        Link = 8,
+        File = 0,
+        Directory = 1,
+        Link = 2,
     }
 
-    private readonly record struct ScanEntry(
-        EntryKind Kind,
-        string Name,
-        string FullPath,
-        string RelativePath,
-        long Size,
-        DateTimeOffset? Modified);
+    internal readonly record struct ScanEntry(string Name, long Size, long ModifiedTicks, EntryKind Kind)
+    {
+        public bool IsDirectory => (Kind & EntryKind.Directory) != 0;
+    }
+
+    internal sealed class ScanDirectory(string fullPath, string prefix)
+    {
+        public readonly string FullPath = fullPath;
+        public readonly string Prefix = prefix;
+        public ScanEntry[]? Entries;
+        public bool Failed;
+        public bool Expanded;
+    }
+
+    /// <summary>按广度优先顺序排列的目录表，可在多次搜索之间续扫。</summary>
+    internal sealed class ScanTree
+    {
+        public readonly List<ScanDirectory> Directories = new();
+        public readonly EnumerationOptions Options;
+        public int LoadedEntries;
+
+        public ScanTree(string root, bool includeHidden)
+        {
+            // IgnoreInaccessible=false：无权限的目录要抛出来才能计数，
+            // 静默跳过会让状态行少报一个受限目录。
+            Options = new EnumerationOptions
+            {
+                RecurseSubdirectories = false,
+                IgnoreInaccessible = false,
+                AttributesToSkip = includeHidden ? FileAttributes.None : HiddenOrSystem,
+                ReturnSpecialDirectories = false,
+            };
+            Directories.Add(new ScanDirectory(root, string.Empty));
+        }
+    }
 
     private const FileAttributes HiddenOrSystem = FileAttributes.Hidden | FileAttributes.System;
 
     // 每 64 个条目检查一次取消与时间；更密的检查只会在大目录里白白增加开销。
     private const int CheckInterval = 64;
+
+    private static readonly int WorkerCount = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
 
     public static LocalSearchResult Search(
         string root,
@@ -203,155 +289,336 @@ public static class LocalDirectorySearchService
         }
         if (!Directory.Exists(rootPath)) return LocalSearchResult.Empty;
 
-        var pending = new Queue<(string FullPath, string RelativePath)>();
-        pending.Enqueue((rootPath, string.Empty));
         var reason = LocalSearchStopReason.Completed;
+        var stopwatch = Stopwatch.StartNew();
+        var nextProgressMs = (long)progressIntervalMs;
+        var sinceCheck = 0;
+
+        var lease = settings.ReuseScan
+            ? LocalSearchScanCache.Acquire(rootPath, settings.IncludeHidden, cancellationToken)
+            : null;
+        var tree = lease?.Tree ?? new ScanTree(rootPath, settings.IncludeHidden);
+        var retain = lease is not null;
+        var directories = tree.Directories;
 
         using (BackgroundIoScope.Enter())
+        using (var loader = new DirectoryLoader(tree, cancellationToken))
         {
-            var stopwatch = Stopwatch.StartNew();
-            var nextProgressMs = (long)progressIntervalMs;
-            var sinceCheck = 0;
-            var firstDirectory = true;
-
-            while (pending.Count > 0)
+            var expanding = false;
+            try
             {
-                if (cancellationToken.IsCancellationRequested)
+                for (var index = 0; index < directories.Count; index++)
                 {
-                    reason = LocalSearchStopReason.Cancelled;
-                    break;
-                }
-                if (stopwatch.ElapsedMilliseconds >= maxDurationMs)
-                {
-                    reason = LocalSearchStopReason.Timeout;
-                    break;
-                }
+                    if (ShouldStop()) break;
 
-                var (directory, relative) = pending.Dequeue();
-                try
-                {
-                    // IgnoreInaccessible=false：无权限的目录要抛出来才能计数，
-                    // 静默跳过会让状态行少报一个受限目录。
-                    var enumerationOptions = new EnumerationOptions
+                    var directory = directories[index];
+                    var entries = loader.Load(index);
+                    if (entries is null)
                     {
-                        RecurseSubdirectories = false,
-                        IgnoreInaccessible = false,
-                        AttributesToSkip = settings.IncludeHidden ? FileAttributes.None : HiddenOrSystem,
-                        ReturnSpecialDirectories = false,
-                    };
-                    var enumerable = new FileSystemEnumerable<ScanEntry>(
-                        directory,
-                        (ref FileSystemEntry entry) => Transform(ref entry, directory, relative, query),
-                        enumerationOptions);
+                        reason = LocalSearchStopReason.Cancelled;
+                        break;
+                    }
 
-                    foreach (var entry in enumerable)
+                    var prefix = directory.Prefix;
+                    var remaining = query.RemainingTokens(prefix);
+                    var expand = !directory.Expanded;
+                    expanding = expand;
+
+                    for (var i = 0; i < entries.Length; i++)
                     {
-                        scannedEntries++;
-                        var kind = entry.Kind;
-                        if (kind == EntryKind.None) continue;
-
-                        if ((kind & EntryKind.Link) != 0) linksNotFollowed++;
-
-                        if ((kind & EntryKind.Hit) != 0)
+                        if (++sinceCheck >= CheckInterval)
                         {
+                            sinceCheck = 0;
+                            if (ShouldStop()) break;
+                            ReportProgress(force: false);
+                        }
+
+                        scannedEntries++;
+                        ref readonly var entry = ref entries[i];
+                        var isDirectory = entry.IsDirectory;
+                        var isHit = query.MatchesEntry(entry.Name, isDirectory, prefix, remaining);
+                        if (!isHit && !isDirectory) continue;
+
+                        var isLink = (entry.Kind & EntryKind.Link) != 0;
+                        if (isLink) linksNotFollowed++;
+
+                        string? fullPath = null;
+                        if (isHit)
+                        {
+                            fullPath = Path.Join(directory.FullPath, entry.Name);
+                            var modified = new DateTimeOffset(entry.ModifiedTicks, TimeSpan.Zero);
                             hits.Add(new LocalSearchHit(
-                                entry.Name, directory, entry.FullPath,
-                                (kind & EntryKind.Directory) != 0,
-                                entry.Size, entry.Modified));
+                                entry.Name, directory.FullPath, fullPath,
+                                isDirectory,
+                                entry.Size,
+                                modified == DateTimeOffset.UnixEpoch ? null : modified));
                             if (hits.Count >= maxHits)
                             {
                                 reason = LocalSearchStopReason.HitLimit;
                                 break;
                             }
                         }
-                        if ((kind & EntryKind.Recurse) != 0)
+                        if (isDirectory && !isLink && expand)
                         {
-                            pending.Enqueue((entry.FullPath, entry.RelativePath + Path.DirectorySeparatorChar));
-                        }
-
-                        if (++sinceCheck >= CheckInterval)
-                        {
-                            sinceCheck = 0;
-                            if (cancellationToken.IsCancellationRequested)
-                            {
-                                reason = LocalSearchStopReason.Cancelled;
-                                break;
-                            }
-                            if (stopwatch.ElapsedMilliseconds >= maxDurationMs)
-                            {
-                                reason = LocalSearchStopReason.Timeout;
-                                break;
-                            }
-                            ReportProgress(ref nextProgressMs, force: false);
+                            loader.Add(new ScanDirectory(
+                                fullPath ?? Path.Join(directory.FullPath, entry.Name),
+                                string.Concat(prefix, entry.Name, "\\")));
                         }
                     }
-                }
-                catch (Exception ex) when (ex is UnauthorizedAccessException
-                    or IOException
-                    or System.Security.SecurityException
-                    or ArgumentException
-                    or NotSupportedException)
-                {
-                    skippedDirectories++;
-                }
 
-                if (reason != LocalSearchStopReason.Completed) break;
-                // 根目录一扫完就推一次：首屏结果不等子目录。
-                ReportProgress(ref nextProgressMs, force: firstDirectory);
-                firstDirectory = false;
+                    if (reason != LocalSearchStopReason.Completed) break;
+                    if (expand)
+                    {
+                        directory.Expanded = true;
+                        loader.Commit();
+                        expanding = false;
+                    }
+                    if (directory.Failed) skippedDirectories++;
 
-                void ReportProgress(ref long nextAt, bool force)
-                {
-                    if (onProgress is null || hits.Count == 0) return;
-                    var elapsed = stopwatch.ElapsedMilliseconds;
-                    if (!force && elapsed < nextAt) return;
-                    nextAt = elapsed + progressIntervalMs;
-                    onProgress(new LocalSearchProgress(hits.ToArray(), scannedEntries, false, null));
+                    if (retain && tree.LoadedEntries > LocalSearchScanCache.MaxEntries)
+                    {
+                        // 目录树太大，放弃缓存并释放已消费的内容。
+                        retain = false;
+                        lease!.Discard();
+                        for (var done = 0; done < index; done++) directories[done].Entries = null;
+                    }
+                    if (!retain) directory.Entries = null;
+
+                    // 根目录一扫完就推一次：首屏结果不等子目录。
+                    ReportProgress(force: index == 0);
                 }
+            }
+            finally
+            {
+                loader.Stop();
+                // 中途停下时已追加的子目录作废，下次续扫从头展开。
+                if (expanding) loader.Rollback();
+                lease?.Dispose();
             }
         }
 
         var result = new LocalSearchResult(hits, reason, scannedEntries, skippedDirectories, linksNotFollowed);
         onProgress?.Invoke(new LocalSearchProgress(hits, scannedEntries, true, result));
         return result;
+
+        bool ShouldStop()
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                reason = LocalSearchStopReason.Cancelled;
+                return true;
+            }
+            if (stopwatch.ElapsedMilliseconds >= maxDurationMs)
+            {
+                reason = LocalSearchStopReason.Timeout;
+                return true;
+            }
+            return false;
+        }
+
+        void ReportProgress(bool force)
+        {
+            if (onProgress is null || hits.Count == 0) return;
+            var elapsed = stopwatch.ElapsedMilliseconds;
+            if (!force && elapsed < nextProgressMs) return;
+            nextProgressMs = elapsed + progressIntervalMs;
+            onProgress(new LocalSearchProgress(hits.ToArray(), scannedEntries, false, null));
+        }
+    }
+
+    /// <summary>读取单个目录。取消时返回 null，不留下半份列表。</summary>
+    private static ScanEntry[]? ReadDirectory(
+        ScanDirectory directory, EnumerationOptions options, CancellationToken token, out bool failed)
+    {
+        failed = false;
+        var entries = new List<ScanEntry>();
+        try
+        {
+            using var reader = new DirectoryReader(directory.FullPath, options, entries, token);
+            reader.ReadAll();
+            if (reader.Cancelled) return null;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException
+            or IOException
+            or System.Security.SecurityException
+            or ArgumentException
+            or NotSupportedException)
+        {
+            failed = true;
+        }
+        return entries.Count == 0 ? [] : entries.ToArray();
+    }
+
+    private sealed class DirectoryReader(
+        string path, EnumerationOptions options, List<ScanEntry> entries, CancellationToken token)
+        : FileSystemEnumerator<bool>(path, options)
+    {
+        public bool Cancelled { get; private set; }
+
+        public void ReadAll()
+        {
+            while (MoveNext()) { }
+        }
+
+        protected override bool ShouldIncludeEntry(ref FileSystemEntry entry)
+        {
+            if ((entries.Count & 0xFF) == 0xFF && token.IsCancellationRequested)
+            {
+                Cancelled = true;
+                return true;
+            }
+            var kind = EntryKind.File;
+            if (entry.IsDirectory)
+            {
+                // 重解析点目录可能是 junction / 符号链接：跟进去会成环，也可能指向
+                // 断开的位置。照常报告命中，但不再往下走。
+                kind = (entry.Attributes & FileAttributes.ReparsePoint) != 0
+                    ? EntryKind.Directory | EntryKind.Link
+                    : EntryKind.Directory;
+            }
+            entries.Add(new ScanEntry(
+                entry.FileName.ToString(),
+                kind == EntryKind.File ? entry.Length : 0,
+                entry.LastWriteTimeUtc.UtcTicks,
+                kind));
+            return false;
+        }
+
+        protected override bool TransformEntry(ref FileSystemEntry entry) => true;
     }
 
     /// <summary>
-    /// 每个条目只在这里做一次判定，绝大多数条目（不命中的文件）返回 None，
-    /// 不产生任何字符串分配；只有目录与命中项才取出完整路径。
+    /// 并行预读排在后面的目录。目录表只由消费线程修改；工作线程只写各自
+    /// 领到的 <see cref="ScanDirectory"/>。
     /// </summary>
-    private static ScanEntry Transform(
-        ref FileSystemEntry entry,
-        string directory,
-        string relative,
-        LocalSearchQuery query)
+    private sealed class DirectoryLoader : IDisposable
     {
-        var isDirectory = entry.IsDirectory;
-        var name = entry.FileName.ToString();
-        // 先只看文件名；某个词不在文件名里时才拼相对路径再做完整判定。
-        var isHit = query.MatchesName(name, isDirectory);
-        var childRelative = relative;
-        if (isDirectory || !isHit)
+        private const int LookAhead = 64;
+
+        private readonly ScanTree _tree;
+        private readonly CancellationTokenSource _stop;
+        private readonly object _gate = new();
+        private readonly Dictionary<int, TaskCompletionSource<ScanEntry[]?>> _inFlight = new();
+        private readonly Queue<(int Index, ScanDirectory Directory, TaskCompletionSource<ScanEntry[]?> Done)> _queue = new();
+        private readonly List<Task> _workers = new();
+        private int _next;
+        private int _committed;
+        private bool _stopped;
+
+        public DirectoryLoader(ScanTree tree, CancellationToken token)
         {
-            childRelative = relative + name;
-            if (!isHit) isHit = query.Matches(name, childRelative, isDirectory);
+            _tree = tree;
+            _stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            _committed = tree.Directories.Count;
         }
-        if (!isDirectory && !isHit) return default;
 
-        var kind = isDirectory ? EntryKind.Directory : EntryKind.None;
-        if (isHit) kind |= EntryKind.Hit;
-        // 重解析点目录可能是 junction / 符号链接：跟进去会成环，也可能指向
-        // 断开的位置。照常报告命中，但不再往下走。
-        var isLink = isDirectory && (entry.Attributes & FileAttributes.ReparsePoint) != 0;
-        if (isDirectory && !isLink) kind |= EntryKind.Recurse;
-        if (isLink) kind |= EntryKind.Link;
+        public void Add(ScanDirectory directory) => _tree.Directories.Add(directory);
 
-        return new ScanEntry(
-            kind,
-            name,
-            entry.ToFullPath(),
-            childRelative,
-            isDirectory ? 0 : entry.Length,
-            entry.LastWriteTimeUtc == DateTimeOffset.UnixEpoch ? null : entry.LastWriteTimeUtc);
+        public void Commit() => _committed = _tree.Directories.Count;
+
+        public void Rollback()
+        {
+            var list = _tree.Directories;
+            list.RemoveRange(_committed, list.Count - _committed);
+        }
+
+        public ScanEntry[]? Load(int index)
+        {
+            if (_next < _committed) Prefetch(index + 1);
+            if (_inFlight.Count > 0 && _inFlight.Remove(index, out var pending))
+            {
+                return pending.Task.GetAwaiter().GetResult();
+            }
+            if (_next <= index) _next = index + 1;
+            var directory = _tree.Directories[index];
+            return directory.Entries ?? Fill(directory);
+        }
+
+        private void Prefetch(int from)
+        {
+            if (WorkerCount <= 1) return;
+            if (_next < from) _next = from;
+            var limit = Math.Min(_committed, from + LookAhead);
+            while (_next < limit && _tree.Directories[_next].Entries is not null) _next++;
+            if (_next >= limit) return;
+            var added = false;
+            lock (_gate)
+            {
+                for (; _next < limit; _next++)
+                {
+                    var directory = _tree.Directories[_next];
+                    if (directory.Entries is not null) continue;
+                    var done = new TaskCompletionSource<ScanEntry[]?>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    _inFlight[_next] = done;
+                    _queue.Enqueue((_next, directory, done));
+                    added = true;
+                }
+                if (!added) return;
+                while (_workers.Count < WorkerCount && _workers.Count < _queue.Count)
+                {
+                    _workers.Add(Task.Factory.StartNew(
+                        Work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+                }
+                Monitor.PulseAll(_gate);
+            }
+        }
+
+        private void Work()
+        {
+            using var background = BackgroundIoScope.Enter();
+            while (true)
+            {
+                (int Index, ScanDirectory Directory, TaskCompletionSource<ScanEntry[]?> Done) job;
+                lock (_gate)
+                {
+                    while (_queue.Count == 0 && !_stopped) Monitor.Wait(_gate);
+                    if (_stopped) return;
+                    job = _queue.Dequeue();
+                }
+                try
+                {
+                    job.Done.TrySetResult(Fill(job.Directory));
+                }
+                catch (Exception ex)
+                {
+                    job.Done.TrySetException(ex);
+                }
+            }
+        }
+
+        private ScanEntry[]? Fill(ScanDirectory directory)
+        {
+            if (_stop.IsCancellationRequested) return null;
+            var entries = ReadDirectory(directory, _tree.Options, _stop.Token, out var failed);
+            if (entries is null) return null;
+            directory.Failed = failed;
+            Interlocked.Add(ref _tree.LoadedEntries, entries.Length);
+            directory.Entries = entries;
+            return entries;
+        }
+
+        public void Stop()
+        {
+            lock (_gate)
+            {
+                if (_stopped) return;
+                _stopped = true;
+                Monitor.PulseAll(_gate);
+            }
+            _stop.Cancel();
+            // 等在途读取收尾，缓存的目录表交还后不能再有线程写它。
+            if (_workers.Count > 0) Task.WaitAll(_workers.ToArray());
+            foreach (var pending in _inFlight.Values)
+            {
+                if (pending.Task.IsFaulted) _ = pending.Task.Exception;
+            }
+        }
+
+        public void Dispose()
+        {
+            Stop();
+            _stop.Dispose();
+        }
     }
 }

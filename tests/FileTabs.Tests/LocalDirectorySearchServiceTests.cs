@@ -307,6 +307,80 @@ public sealed class LocalDirectorySearchServiceTests : IDisposable
     }
 
     [Fact]
+    public void ParallelScanKeepsBreadthFirstOrder()
+    {
+        for (var index = 0; index < 40; index++)
+        {
+            AddFile($"d{index:00}\\hit_1.txt");
+            AddFile($"d{index:00}\\inner\\hit_2.txt");
+        }
+
+        var result = Run("hit");
+
+        Assert.Equal(80, result.Hits.Count);
+        Assert.All(result.Hits.Take(40), hit => Assert.Equal("hit_1.txt", hit.Name));
+        Assert.All(result.Hits.Skip(40), hit => Assert.Equal("hit_2.txt", hit.Name));
+        for (var index = 0; index < 40; index++)
+        {
+            Assert.Equal(result.Hits[index].Path, Path.GetDirectoryName(result.Hits[index + 40].Path));
+        }
+    }
+
+    [Fact]
+    public void ReusedScanMatchesAFreshScan()
+    {
+        for (var index = 0; index < 20; index++)
+        {
+            AddFile($"proj{index:00}\\report.pdf");
+            AddFile($"proj{index:00}\\img\\photo.jpg");
+        }
+        var reuse = new LocalSearchOptions { ReuseScan = true };
+
+        // 先在中途触顶，留下半棵树，再验证续扫结果。
+        var capped = Run("report", reuse with { Limits = new LocalSearchLimits(5, TimeSpan.FromSeconds(5)) });
+        Assert.Equal(LocalSearchStopReason.HitLimit, capped.Reason);
+
+        foreach (var (text, type) in new[]
+                 {
+                     ("report", "all"), ("proj1 report", "all"), ("img\\ph", "all"),
+                     ("proj", "image"), ("img", "folder"), ("nothing", "all"),
+                 })
+        {
+            var fresh = Run(text, typeTag: type);
+            var reused = Run(text, reuse, type);
+            // NTFS 会延迟更新父目录索引里的子目录时间戳，目录不比较修改时间。
+            static LocalSearchHit Normalize(LocalSearchHit hit)
+                => hit.IsFolder ? hit with { Modified = null } : hit;
+            Assert.Equal(fresh.Hits.Select(Normalize), reused.Hits.Select(Normalize));
+            Assert.Equal(fresh.ScannedEntries, reused.ScannedEntries);
+            Assert.Equal(fresh.Reason, reused.Reason);
+        }
+        Assert.Equal(20, Run("img\\ph", reuse).Hits.Count);
+    }
+
+    [Fact]
+    public void ReusedScanSeesNewFiles()
+    {
+        AddFile("sub\\invoice_a.pdf");
+        var reuse = new LocalSearchOptions { ReuseScan = true };
+        Assert.Single(Run("invoice", reuse).Hits);
+
+        AddFile("sub\\invoice_b.pdf");
+        var deadline = Stopwatch.StartNew();
+        var count = 1;
+        while (count < 2 && deadline.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            Thread.Sleep(50);
+            count = Run("invoice", reuse).Hits.Count;
+        }
+        Assert.Equal(2, count);
+
+        AddFile("invoice_c.pdf");
+        ShellFileOperations.InvalidateReadCaches();
+        Assert.Equal(3, Run("invoice", reuse).Hits.Count);
+    }
+
+    [Fact]
     public void DefaultLimitsMatchThePrd()
     {
         Assert.Equal(2_000, LocalSearchLimits.Default.MaxHits);

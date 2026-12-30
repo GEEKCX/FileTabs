@@ -163,6 +163,7 @@ public static class PerformanceSettingsLogic
                 ResolveLocalSearchMaxResults(settings.LocalSearchMaxResults),
                 TimeSpan.FromMilliseconds(ResolveLocalSearchTimeBudgetMs(settings.LocalSearchTimeBudgetMs))),
             ProgressIntervalMs = ResolveLocalSearchProgressIntervalMs(settings.LocalSearchProgressIntervalMs),
+            ReuseScan = true,
         };
 
     public static string FormatBudgetSeconds(TimeSpan budget)

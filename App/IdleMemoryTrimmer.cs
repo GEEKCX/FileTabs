@@ -128,6 +128,7 @@ public sealed class IdleMemoryTrimmer : IDisposable
     {
         DirectoryListingCache.Invalidate(null);
         FolderSizeCache.Invalidate(null);
+        LocalSearchScanCache.Invalidate();
 
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized,
             blocking: false, compacting: true);

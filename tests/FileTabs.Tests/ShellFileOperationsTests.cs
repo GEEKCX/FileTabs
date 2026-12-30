@@ -39,6 +39,39 @@ public sealed class ShellFileOperationsTests : IDisposable
     }
 
     [Fact]
+    public void RenameBatchRenamesAllItemsAndReportsMissingOnes()
+    {
+        var first = Path.Combine(_root, "one.txt");
+        var second = Path.Combine(_root, "two.txt");
+        var folder = Path.Combine(_root, "dir");
+        var missing = Path.Combine(_root, "missing.txt");
+        File.WriteAllText(first, "1");
+        File.WriteAllText(second, "2");
+        Directory.CreateDirectory(folder);
+
+        Exception?[] outcomes = [];
+        RunSta(() => outcomes = ShellFileOperations.RenameBatch(
+            [(first, "uno.txt"), (missing, "gone.txt"), (second, "TWO.txt"), (folder, "moved")]));
+
+        Assert.Null(outcomes[0]);
+        Assert.NotNull(outcomes[1]);
+        Assert.Null(outcomes[2]);
+        Assert.Null(outcomes[3]);
+        Assert.Equal("1", File.ReadAllText(Path.Combine(_root, "uno.txt")));
+        Assert.Contains("TWO.txt", Directory.GetFiles(_root).Select(Path.GetFileName));
+        Assert.True(Directory.Exists(Path.Combine(_root, "moved")));
+    }
+
+    [Fact]
+    public void DependentRenamesAreNotBatched()
+    {
+        Assert.True(ShellFileOperations.AreIndependentRenames([(@"C:\d\a", "x"), (@"C:\d\b", "y")]));
+        Assert.False(ShellFileOperations.AreIndependentRenames([(@"C:\d\a", "x"), (@"C:\d\b", "a")]));
+        Assert.False(ShellFileOperations.AreIndependentRenames([(@"C:\d\a", "x"), (@"C:\d\a\b", "y")]));
+        Assert.False(ShellFileOperations.AreIndependentRenames([(@"C:\d\a", "x"), (@"C:\d\b", "X")]));
+    }
+
+    [Fact]
     public void MoveTransfersFileOutOfSourceFolder()
     {
         var sourceDir = Path.Combine(_root, "move-src");

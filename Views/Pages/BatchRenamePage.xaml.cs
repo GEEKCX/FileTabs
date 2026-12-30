@@ -191,25 +191,24 @@ public partial class BatchRenamePage : UserControl
         Mouse.OverrideCursor = Cursors.Wait;
         try
         {
-            foreach (var item in _plan.Items.Where(item => item.Error is null && item.Changed))
+            var items = _plan.Items.Where(item => item.Error is null && item.Changed).ToList();
+            var outcomes = RunRenames(items.Select(item => (item.SourcePath, item.NewName)).ToList());
+            for (var index = 0; index < items.Count; index++)
             {
-                try
+                var item = items[index];
+                if (outcomes[index] is { } failure)
                 {
-                    ShellFileOperations.Rename(item.SourcePath, item.NewName);
-                    var newPath = Path.Combine(
-                        Path.GetDirectoryName(item.SourcePath) ?? "", item.NewName);
-                    history.Items.Add(new RenameHistoryItem
-                    {
-                        OldPath = item.SourcePath,
-                        NewPath = newPath,
-                    });
-                    renamed[item.SourcePath] = (newPath, item.NewName);
+                    failures.Add($"{item.OldName}：{failure.Message}");
+                    continue;
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                    or COMException or OperationCanceledException or InvalidOperationException)
+                var newPath = Path.Combine(
+                    Path.GetDirectoryName(item.SourcePath) ?? "", item.NewName);
+                history.Items.Add(new RenameHistoryItem
                 {
-                    failures.Add($"{item.OldName}：{ex.Message}");
-                }
+                    OldPath = item.SourcePath,
+                    NewPath = newPath,
+                });
+                renamed[item.SourcePath] = (newPath, item.NewName);
             }
         }
         finally
@@ -272,39 +271,54 @@ public partial class BatchRenamePage : UserControl
         try
         {
             // 逆序撤销，保证多条互换/链式改名时每一步的目标都是空闲的。
-            for (var index = history.Items.Count - 1; index >= 0; index--)
+            var steps = Enumerable.Reverse(history.Items).ToList();
+            var batched = ShellFileOperations.AreIndependentRenames(
+                steps.Select(UndoRename).ToList());
+            var pending = new List<RenameHistoryItem>();
+
+            void Flush()
             {
-                var item = history.Items[index];
-                var currentExists = File.Exists(item.NewPath) || Directory.Exists(item.NewPath);
-                if (!currentExists)
+                if (pending.Count == 0) return;
+                var outcomes = RunRenames(pending.Select(UndoRename).ToList());
+                for (var index = 0; index < pending.Count; index++)
+                {
+                    var item = pending[index];
+                    if (outcomes[index] is { } failure)
+                    {
+                        failures.Add($"{Path.GetFileName(item.NewPath)}：{failure.Message}");
+                        remaining.Add(item);
+                    }
+                    else
+                    {
+                        restored[item.NewPath] = item.OldPath;
+                    }
+                }
+                pending.Clear();
+            }
+
+            foreach (var item in steps)
+            {
+                if (!Path.Exists(item.NewPath))
                 {
                     failures.Add($"{Path.GetFileName(item.NewPath)}：文件已不存在");
                     remaining.Add(item);
                     continue;
                 }
 
-                var oldExists = File.Exists(item.OldPath) || Directory.Exists(item.OldPath);
                 // 只改大小写时 OldPath 指向的仍是同一个文件，不算占用。
-                if (oldExists &&
-                    !string.Equals(item.OldPath, item.NewPath, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(item.OldPath, item.NewPath, StringComparison.OrdinalIgnoreCase)
+                    && Path.Exists(item.OldPath))
                 {
                     failures.Add($"{Path.GetFileName(item.NewPath)}：原名称已被占用");
                     remaining.Add(item);
                     continue;
                 }
 
-                try
-                {
-                    ShellFileOperations.Rename(item.NewPath, Path.GetFileName(item.OldPath));
-                    restored[item.NewPath] = item.OldPath;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                    or COMException or OperationCanceledException or InvalidOperationException)
-                {
-                    failures.Add($"{Path.GetFileName(item.NewPath)}：{ex.Message}");
-                    remaining.Add(item);
-                }
+                pending.Add(item);
+                // 有依赖时逐步执行，下一步的占用检查才能看到上一步的结果。
+                if (!batched) Flush();
             }
+            Flush();
         }
         finally
         {
@@ -346,6 +360,22 @@ public partial class BatchRenamePage : UserControl
         MessageBox.Show(_owner.OwnerWindow, message, "撤销重命名",
             MessageBoxButton.OK,
             failures.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+    }
+
+    private static (string Source, string NewName) UndoRename(RenameHistoryItem item)
+        => (item.NewPath, Path.GetFileName(item.OldPath));
+
+    private static Exception?[] RunRenames(List<(string Source, string NewName)> renames)
+    {
+        try
+        {
+            return ShellFileOperations.RenameBatch(renames);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or COMException or OperationCanceledException or InvalidOperationException)
+        {
+            return Enumerable.Repeat<Exception?>(ex, renames.Count).ToArray();
+        }
     }
 
     private void RefreshUndoState()

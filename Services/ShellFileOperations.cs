@@ -33,6 +33,7 @@ public static class ShellFileOperations
     {
         FolderSizeCache.Invalidate(null);
         DirectoryListingCache.Invalidate(null);
+        LocalSearchScanCache.Invalidate();
     }
 
     internal static FileOperationTracker Tracker { get; } = new();
@@ -80,15 +81,9 @@ public static class ShellFileOperations
         Tracker.Begin();
         try
         {
-            var remaining = new List<string>(sources.Count);
-            foreach (var source in sources)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (await FastRecycleBin.TryRecycleAsync(source, cancellationToken)
-                        .ConfigureAwait(true)) continue;
-                // 写 $I 或搬移失败时 TryRecycle 保证源仍在原位，可以安全回退 shell。
-                if (File.Exists(source) || Directory.Exists(source)) remaining.Add(source);
-            }
+            // 整批共用一次回收站校验；写 $I 或搬移失败的项仍在原位，回退 shell。
+            var remaining = await FastRecycleBin.RecycleBatchAsync(sources, cancellationToken)
+                .ConfigureAwait(true);
             if (remaining.Count > 0)
             {
                 await RunOnStaThread(() => Run(remaining, null, delete: true, move: false), owner)
@@ -152,6 +147,161 @@ public static class ShellFileOperations
         finally
         {
             Marshal.ReleaseComObject(operation);
+        }
+    }
+
+    /// <summary>
+    /// 批量重命名：互不依赖的项放进同一个 IFileOperation，只提交一次。
+    /// 返回与 <paramref name="renames"/> 一一对应的结果，null 表示成功。
+    /// 必须在 STA 线程上调用。
+    /// </summary>
+    public static Exception?[] RenameBatch(IReadOnlyList<(string Source, string NewName)> renames)
+    {
+        var outcomes = new Exception?[renames.Count];
+        if (renames.Count == 0) return outcomes;
+
+        if (renames.Count == 1 || !AreIndependentRenames(renames))
+        {
+            for (var index = 0; index < renames.Count; index++)
+            {
+                outcomes[index] = TryRename(renames[index].Source, renames[index].NewName);
+            }
+            return outcomes;
+        }
+
+        var queued = new List<int>(renames.Count);
+        Exception? failure = null;
+        var operation = (IFileOperation)Activator.CreateInstance(
+            Type.GetTypeFromCLSID(FileOperationClsid)!)!;
+        try
+        {
+            ThrowIfFailed(operation.SetOperationFlags(FOF_ALLOWUNDO));
+            ThrowIfFailed(operation.SetOwnerWindow(_ownerOverride ?? GetActiveWindow()));
+            for (var index = 0; index < renames.Count; index++)
+            {
+                try
+                {
+                    var item = CreateItem(renames[index].Source);
+                    try
+                    {
+                        ThrowIfFailed(operation.RenameItem(item, renames[index].NewName, IntPtr.Zero));
+                        queued.Add(index);
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(item);
+                    }
+                }
+                catch (Exception ex) when (IsRenameFailure(ex))
+                {
+                    outcomes[index] = ex;
+                }
+            }
+
+            if (queued.Count > 0)
+            {
+                try
+                {
+                    ThrowIfPerformFailed(operation.PerformOperations());
+                    ThrowIfFailed(operation.GetAnyOperationsAborted(out var aborted));
+                    if (aborted) failure = new OperationCanceledException();
+                }
+                catch (Exception ex) when (IsRenameFailure(ex))
+                {
+                    failure = ex;
+                }
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(operation);
+            // 部分成功时磁盘同样变了，缓存一律失效。
+            InvalidateReadCaches();
+        }
+
+        // 整批提交只给一个总结果；各项互不依赖，按磁盘上的实际名称逐项核对。
+        foreach (var index in queued)
+        {
+            var (source, newName) = renames[index];
+            if (WasRenamed(source, newName)) continue;
+            outcomes[index] = failure ?? new IOException("未能完成重命名");
+        }
+        return outcomes;
+    }
+
+    private static Exception? TryRename(string source, string newName)
+    {
+        try
+        {
+            Rename(source, newName);
+            return null;
+        }
+        catch (Exception ex) when (IsRenameFailure(ex))
+        {
+            return ex;
+        }
+    }
+
+    private static bool IsRenameFailure(Exception ex)
+        => ex is IOException or UnauthorizedAccessException
+            or COMException or OperationCanceledException or InvalidOperationException;
+
+    /// <summary>
+    /// 合并提交要求各项互不影响：目标不与任何源或其他目标重合，
+    /// 也没有某一项位于另一项之内。否则按原顺序逐项执行。
+    /// </summary>
+    internal static bool AreIndependentRenames(IReadOnlyList<(string Source, string NewName)> renames)
+    {
+        var sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (source, newName) in renames)
+        {
+            var parent = Path.GetDirectoryName(source);
+            if (string.IsNullOrEmpty(parent) || !sources.Add(source)) return false;
+            var target = Path.Combine(parent, newName);
+            if (!targets.Add(target)) return false;
+            parents.Add(parent);
+        }
+
+        foreach (var (source, newName) in renames)
+        {
+            var target = Path.Combine(Path.GetDirectoryName(source)!, newName);
+            if (sources.Contains(target) && !string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        foreach (var parent in parents)
+        {
+            for (var current = parent; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+            {
+                if (sources.Contains(current) || targets.Contains(current)) return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool WasRenamed(string source, string newName)
+    {
+        var parent = Path.GetDirectoryName(source) ?? "";
+        var target = Path.Combine(parent, newName);
+        if (!string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
+        {
+            return Path.Exists(target) && !Path.Exists(source);
+        }
+
+        // 仅大小写变化：两个路径都"存在"，要看磁盘上的实际写法。
+        try
+        {
+            var actual = Directory.EnumerateFileSystemEntries(parent, newName).FirstOrDefault();
+            return actual is not null
+                && string.Equals(Path.GetFileName(actual), newName, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
         }
     }
 

@@ -35,8 +35,20 @@ public static class FolderSizeCache
     /// <summary>Number of folders currently being computed.</summary>
     public static int PendingCount => Pending.Count;
 
-    private static readonly ConcurrentDictionary<string, Task<long>> Pending = new(
+    private static readonly ConcurrentDictionary<string, Computation> Pending = new(
         StringComparer.OrdinalIgnoreCase);
+
+    private static readonly object PendingGate = new();
+
+    /// <summary>同一目录的共享计算；所有等待者都取消后才真正停止扫盘。</summary>
+    private sealed class Computation(string folder)
+    {
+        public readonly string Folder = folder;
+        public readonly TaskCompletionSource<long> Completion =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly CancellationTokenSource Cancellation = new();
+        public int Waiters;
+    }
 
     /// <summary>
     /// Try to get a cached size. Returns null when unknown or expired; does
@@ -78,60 +90,90 @@ public static class FolderSizeCache
 
         // 合并后的共享计算不能用第一个调用方的 token：第一个调用方取消
         // 时会把其它仍在等待同一目录的调用方一起取消。每个调用方只在
-        // 自己的 WaitAsync 上响应取消，共享计算本身跑完并写入缓存。
-        var task = GetOrStartCompute(folder);
-        return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
+        // 自己的 WaitAsync 上响应取消；没有人再等时才停掉共享计算，
+        // 把并发名额让给新的选择。
+        var computation = GetOrStartCompute(folder);
+        return cancellationToken.CanBeCanceled
+            ? WaitForAsync(computation, cancellationToken)
+            : computation.Completion.Task;
+    }
+
+    private static async Task<long> WaitForAsync(Computation computation, CancellationToken token)
+    {
+        try
+        {
+            return await computation.Completion.Task.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            var abandoned = false;
+            lock (PendingGate)
+            {
+                if (--computation.Waiters == 0)
+                {
+                    abandoned = Pending.TryRemove(
+                        new KeyValuePair<string, Computation>(computation.Folder, computation));
+                }
+            }
+            if (abandoned) computation.Cancellation.Cancel();
+            throw;
+        }
     }
 
     /// <summary>
-    /// 为目录注册唯一的共享计算任务。先 TryAdd 再启动后台工作：并发调用
+    /// 为目录注册唯一的共享计算任务。先登记再启动后台工作：并发调用
     /// 只有一个任务真正执行，且任务结束时只移除自己注册的那一项，不会
     /// 误删后来者为同一目录新注册的任务。
     /// </summary>
-    private static Task<long> GetOrStartCompute(string folder)
+    private static Computation GetOrStartCompute(string folder)
     {
-        if (Pending.TryGetValue(folder, out var existing)) return existing;
+        Computation computation;
+        lock (PendingGate)
+        {
+            if (Pending.TryGetValue(folder, out var existing))
+            {
+                existing.Waiters++;
+                return existing;
+            }
+            computation = new Computation(folder) { Waiters = 1 };
+            Pending[folder] = computation;
+        }
 
-        var completion = new TaskCompletionSource<long>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        var registered = Pending.GetOrAdd(folder, completion.Task);
-        if (!ReferenceEquals(registered, completion.Task)) return registered;
-
+        var registration = new KeyValuePair<string, Computation>(folder, computation);
         _ = Task.Run(async () =>
         {
             try
             {
-                var size = await ComputeInBackgroundAsync(folder).ConfigureAwait(false);
-                Pending.TryRemove(
-                    new KeyValuePair<string, Task<long>>(folder, completion.Task));
-                completion.TrySetResult(size);
+                var size = await ComputeInBackgroundAsync(
+                    folder, computation.Cancellation.Token).ConfigureAwait(false);
+                Pending.TryRemove(registration);
+                computation.Completion.TrySetResult(size);
             }
             catch (OperationCanceledException ex)
             {
-                Pending.TryRemove(
-                    new KeyValuePair<string, Task<long>>(folder, completion.Task));
-                completion.TrySetCanceled(ex.CancellationToken);
+                Pending.TryRemove(registration);
+                computation.Completion.TrySetCanceled(ex.CancellationToken);
             }
             catch (Exception ex)
             {
-                Pending.TryRemove(
-                    new KeyValuePair<string, Task<long>>(folder, completion.Task));
-                completion.TrySetException(ex);
+                Pending.TryRemove(registration);
+                computation.Completion.TrySetException(ex);
             }
         });
-        return completion.Task;
+        return computation;
     }
 
-    private static async Task<long> ComputeInBackgroundAsync(string folder)
+    private static async Task<long> ComputeInBackgroundAsync(string folder, CancellationToken token)
     {
-        await ConcurrencyGate.WaitAsync().ConfigureAwait(false);
+        await ConcurrencyGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             // 必须在 await 之后进入、在同步 ComputeSize 结束后退出：
             // 线程池线程会被复用，Begin/End 跑在不同线程上会把原线程
             // 永久留在后台模式。
             using var background = BackgroundIoScope.Enter();
-            var size = ComputeSize(folder);
+            var size = ComputeSize(folder, token);
+            token.ThrowIfCancellationRequested();
             Store(folder, size);
             return size;
         }
@@ -214,39 +256,170 @@ public static class FolderSizeCache
         return !folder.StartsWith(@"\\", StringComparison.Ordinal);
     }
 
+    private static readonly EnumerationOptions SizeOptions = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint, // never loop through junctions/symlinks
+    };
+
+    private static readonly int MaxWorkers = Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
+
+    // 先串行走一小段，小目录不必为并行付调度开销。
+    private const int SerialWarmupDirectories = 16;
+
     internal static long ComputeSize(string folder, CancellationToken cancellationToken = default)
     {
         ThreadGuard.AssertBackground(nameof(ComputeSize));
-        // 直接用 FileSystemEnumerable<long> 在内核枚举回调中读取 entry.Length，
-        // 避免 DirectoryInfo.EnumerateFiles 为每个文件分配托管 FileInfo 对象。
-        var options = new EnumerationOptions
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var walk = new SizeWalk(cancellationToken);
+        walk.Push(folder);
+        walk.Run(SerialWarmupDirectories, isRoot: true);
+
+        var workers = walk.PendingCount == 0 ? 0 : MaxWorkers;
+        if (workers <= 1)
         {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.ReparsePoint, // never loop through junctions/symlinks
-        };
-        var enumerable = new FileSystemEnumerable<long>(
-            folder,
-            static (ref FileSystemEntry entry) => entry.Length,
-            options)
+            walk.Run(int.MaxValue, isRoot: false);
+            return walk.Total;
+        }
+
+        var helpers = new Task[workers - 1];
+        for (var i = 0; i < helpers.Length; i++)
         {
+            helpers[i] = Task.Factory.StartNew(() =>
+            {
+                using var background = BackgroundIoScope.Enter();
+                walk.RunParallel();
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        walk.RunParallel();
+        Task.WaitAll(helpers);
+        walk.ThrowIfFailed();
+        return walk.Total;
+    }
+
+    private sealed class SizeWalk(CancellationToken token)
+    {
+        private readonly Stack<string> _pending = new();
+        private int _active;
+        private long _total;
+        private Exception? _failure;
+
+        public long Total => Interlocked.Read(ref _total);
+
+        public int PendingCount => _pending.Count;
+
+        public void Push(string path) => _pending.Push(path);
+
+        public void ThrowIfFailed()
+        {
+            if (_failure is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(_failure);
+            }
+        }
+
+        public void Run(int budget, bool isRoot)
+        {
+            var children = new List<string>();
+            while (budget-- > 0 && _pending.TryPop(out var path))
+            {
+                token.ThrowIfCancellationRequested();
+                _total += Measure(path, children, isRoot);
+                isRoot = false;
+                foreach (var child in children) _pending.Push(child);
+                children.Clear();
+            }
+        }
+
+        public void RunParallel()
+        {
+            var children = new List<string>();
+            long total = 0;
+            try
+            {
+                while (true)
+                {
+                    string path;
+                    lock (_pending)
+                    {
+                        while (_pending.Count == 0 && _active > 0 && _failure is null)
+                        {
+                            Monitor.Wait(_pending);
+                        }
+                        if (_failure is not null || !_pending.TryPop(out path!)) break;
+                        _active++;
+                    }
+                    try
+                    {
+                        token.ThrowIfCancellationRequested();
+                        total += Measure(path, children, isRoot: false);
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (_pending) _failure ??= ex;
+                        children.Clear();
+                    }
+                    finally
+                    {
+                        lock (_pending)
+                        {
+                            foreach (var child in children) _pending.Push(child);
+                            _active--;
+                            if (children.Count > 0 || _active == 0 || _failure is not null)
+                            {
+                                Monitor.PulseAll(_pending);
+                            }
+                        }
+                        children.Clear();
+                    }
+                }
+            }
+            finally
+            {
+                Interlocked.Add(ref _total, total);
+            }
+        }
+
+        private long Measure(string path, List<string> children, bool isRoot)
+        {
+            try
+            {
+                using var reader = new SizeReader(path, children, token);
+                while (reader.MoveNext()) { }
+                token.ThrowIfCancellationRequested();
+                return reader.Total;
+            }
+            catch (DirectoryNotFoundException) when (!isRoot)
+            {
+                // 扫描途中被删掉的子目录，与递归枚举的默认行为一致。
+                return 0;
+            }
+        }
+    }
+
+    // 直接在枚举回调里累加 entry.Length，不为每个文件分配托管对象。
+    private sealed class SizeReader(string path, List<string> children, CancellationToken token)
+        : FileSystemEnumerator<bool>(path, SizeOptions)
+    {
+        private int _seen;
+
+        public long Total { get; private set; }
+
+        protected override bool ShouldIncludeEntry(ref FileSystemEntry entry)
+        {
+            if ((++_seen & 0x3FF) == 0 && token.IsCancellationRequested) return true;
             // 云端占位（OneDrive 按需文件）在本地没有内容：统计大小不等于
             // 读取内容，但把占位文件算进去会在状态栏给用户"这个目录有
             // 8 GB"的错觉，同时枚举占位目录会顺着层级走得很慢。占位文件
             // 不计入大小，占位目录不递归。
-            ShouldIncludePredicate = static (ref FileSystemEntry entry)
-                => !entry.IsDirectory && !CloudFileGuard.IsCloudPlaceholder(entry.Attributes),
-            ShouldRecursePredicate = static (ref FileSystemEntry entry)
-                => !CloudFileGuard.IsCloudPlaceholder(entry.Attributes),
-        };
-
-        long total = 0;
-        var seen = 0;
-        foreach (var length in enumerable)
-        {
-            if ((++seen & 0x3FF) == 0) cancellationToken.ThrowIfCancellationRequested();
-            total += length;
+            if (CloudFileGuard.IsCloudPlaceholder(entry.Attributes)) return false;
+            if (entry.IsDirectory) children.Add(entry.ToFullPath());
+            else Total += entry.Length;
+            return false;
         }
-        return total;
+
+        protected override bool TransformEntry(ref FileSystemEntry entry) => true;
     }
 }

@@ -498,6 +498,7 @@ public partial class MainWindow : FluentWindow
             DirectoryListingCache.Invalidate(currentPath);
             FolderSizeCache.Invalidate(currentPath);
         }
+        LocalSearchScanCache.Invalidate();
         // 优先走原生 IShellView.Refresh()：真正强制重新枚举文件列表，
         // 保留滚动位置且不污染导航历史；视图尚未建好时再回退 Navigate。
         if (ShellViewQuery.TryRefreshView(browser)) return true;

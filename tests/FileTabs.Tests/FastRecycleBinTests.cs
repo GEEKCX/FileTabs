@@ -217,6 +217,58 @@ public sealed class FastRecycleBinTests : IDisposable
     }
 
     [Fact]
+    public void BatchAccumulatesUsageAgainstTheQuota()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var batch = new FastRecycleBin.Batch();
+
+        FastRecycleOutcome Recycle(string name)
+        {
+            var source = Path.Combine(_root, name);
+            File.WriteAllBytes(source, new byte[400]);
+            var plan = new FastRecyclePlan(source, bin, name, 400, 1000, false, DateTime.UtcNow);
+            return FastRecycleBin.TryRecycleCore(plan, batch: batch);
+        }
+
+        Assert.Equal(FastRecycleOutcome.Recycled, Recycle("A"));
+        Assert.Equal(FastRecycleOutcome.NotEligible, Recycle("B"));
+        Assert.True(File.Exists(Path.Combine(_root, "B")));
+    }
+
+    [Fact]
+    public void BatchRejectsEveryItemWhenExistingMetadataIsUnknown()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        File.WriteAllBytes(Path.Combine(bin, "$IOLD001"), BitConverter.GetBytes(1L));
+        var batch = new FastRecycleBin.Batch();
+
+        foreach (var name in new[] { "ONE", "TWO" })
+        {
+            var source = Path.Combine(_root, name);
+            File.WriteAllText(source, "x");
+            var plan = new FastRecyclePlan(source, bin, name, 1, 1024 * 1024, false, DateTime.UtcNow);
+            Assert.Equal(FastRecycleOutcome.NotEligible, FastRecycleBin.TryRecycleCore(plan, batch: batch));
+            Assert.True(File.Exists(source));
+        }
+    }
+
+    [Fact]
+    public async Task RecycleBatchAsyncWithCanceledTokenLeavesSourcesUntouched()
+    {
+        var source = Path.Combine(_root, "cancel-batch.txt");
+        File.WriteAllText(source, "keep");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => FastRecycleBin.RecycleBatchAsync([source], cts.Token));
+
+        Assert.True(File.Exists(source));
+    }
+
+    [Fact]
     public async Task TryRecycleAsyncWithCanceledTokenLeavesSourceUntouched()
     {
         var source = Path.Combine(_root, "cancel.txt");

@@ -69,20 +69,127 @@ public static class FastRecycleBin
     /// </summary>
     public static bool TryRecycle(string path, CancellationToken cancellationToken = default)
     {
+        var batch = new Batch();
+        try
+        {
+            return TryRecycle(path, batch, cancellationToken);
+        }
+        finally
+        {
+            batch.Complete();
+        }
+    }
+
+    /// <summary>
+    /// 在一个后台任务里依次回收整批条目，返回仍需交给 shell 的项。
+    /// 卷信息、配额、已有 $I 校验和回收站占用每个卷只查一次。
+    /// </summary>
+    public static Task<List<string>> RecycleBatchAsync(
+        IReadOnlyList<string> paths, CancellationToken cancellationToken = default)
+        => Task.Run(() =>
+        {
+            var batch = new Batch();
+            var remaining = new List<string>();
+            try
+            {
+                foreach (var path in paths)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (TryRecycle(path, batch, cancellationToken)) continue;
+                    // 写 $I 或搬移失败时源仍在原位，可以安全回退 shell。
+                    if (File.Exists(path) || Directory.Exists(path)) remaining.Add(path);
+                }
+            }
+            finally
+            {
+                batch.Complete();
+            }
+            return remaining;
+        }, cancellationToken);
+
+    /// <summary>
+    /// 一次删除操作内共享的回收站状态。逐项重扫全部 $I 和回收站占用是
+    /// O(N²)；这里首次校验后在内存里累加本批写入的量。只在单个线程上使用。
+    /// </summary>
+    internal sealed class Batch
+    {
+        internal sealed class BinState
+        {
+            public bool Eligible;
+            public long Usage;
+            public int MetadataCount;
+        }
+
+        internal sealed record Volume(string RecycleRoot, long QuotaBytes);
+
+        private readonly Dictionary<string, BinState> _bins = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Volume?> _volumes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _touched = new(StringComparer.OrdinalIgnoreCase);
+
+        internal Volume? GetVolume(string root)
+        {
+            if (!_volumes.TryGetValue(root, out var volume))
+            {
+                volume = ResolveVolume(root);
+                _volumes[root] = volume;
+            }
+            return volume;
+        }
+
+        internal BinState GetBin(string recycleRoot, CancellationToken cancellationToken)
+        {
+            if (_bins.TryGetValue(recycleRoot, out var state)) return state;
+
+            state = new BinState();
+            if (ExistingMetadataIsVersion2(recycleRoot, cancellationToken, out var count))
+            {
+                try
+                {
+                    state.Usage = GetRecycleBinUsage(recycleRoot, cancellationToken);
+                    state.MetadataCount = count;
+                    state.Eligible = state.Usage >= 0;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                    or System.Security.SecurityException)
+                {
+                }
+            }
+            _bins[recycleRoot] = state;
+            return state;
+        }
+
+        internal void Record(FastRecyclePlan plan, int metadataBytes)
+        {
+            if (_bins.TryGetValue(plan.RecycleRoot, out var state))
+            {
+                state.Usage += plan.ItemSize + metadataBytes;
+                state.MetadataCount++;
+            }
+            _touched.Add(plan.RecycleRoot);
+        }
+
+        /// <summary>整批结束后各通知一次：回收站目录刷新与读取缓存失效。</summary>
+        internal void Complete()
+        {
+            if (_touched.Count == 0) return;
+            foreach (var recycleRoot in _touched) NotifyRecycleBinChanged(recycleRoot);
+            _touched.Clear();
+            ShellFileOperations.InvalidateReadCaches();
+        }
+    }
+
+    private static bool TryRecycle(string path, Batch batch, CancellationToken cancellationToken)
+    {
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!TryBuildPlan(path, cancellationToken, out var plan)) return false;
+            if (!TryBuildPlan(path, batch, cancellationToken, out var plan)) return false;
             var outcome = TryRecycleCore(
                 plan,
-                notify: () => NotifyShell(plan.SourcePath, plan.RecycleRoot),
-                cancellationToken: cancellationToken);
-            if (outcome == FastRecycleOutcome.Recycled)
-            {
-                ShellFileOperations.InvalidateReadCaches();
-                return true;
-            }
-            return false;
+                notify: () => NotifyDeleted(plan.SourcePath),
+                cancellationToken: cancellationToken,
+                batch: batch);
+            return outcome == FastRecycleOutcome.Recycled;
         }
         catch (OperationCanceledException)
         {
@@ -99,7 +206,7 @@ public static class FastRecycleBin
     /// 回收站目录已存在、BitBucket 未禁用且未超配额、现有 $I 全是 Version 2。
     /// </summary>
     private static bool TryBuildPlan(
-        string path, CancellationToken cancellationToken, out FastRecyclePlan plan)
+        string path, Batch batch, CancellationToken cancellationToken, out FastRecyclePlan plan)
     {
         plan = null!;
         if (string.IsNullOrWhiteSpace(path)) return false;
@@ -116,9 +223,6 @@ public static class FastRecycleBin
             return false;
         }
 
-        var isDirectory = Directory.Exists(fullPath);
-        if (!isDirectory && !File.Exists(fullPath)) return false;
-
         var root = Path.GetPathRoot(fullPath);
         if (string.IsNullOrEmpty(root)) return false;
         // 盘符根目录本身不能删除，Explorer 也会禁用回收站删除。
@@ -131,43 +235,24 @@ public static class FastRecycleBin
         }
 
         FileAttributes attributes;
-        DriveInfo drive;
         try
         {
             attributes = File.GetAttributes(fullPath);
             if ((attributes & FileAttributes.ReparsePoint) != 0) return false;
-            drive = new DriveInfo(root);
-            if (drive.DriveType != DriveType.Fixed) return false;
-            if (!string.Equals(drive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or ArgumentException or System.Security.SecurityException)
         {
             return false;
         }
+        var isDirectory = (attributes & FileAttributes.Directory) != 0;
 
-        string? sid;
-        try
-        {
-            sid = WindowsIdentity.GetCurrent().User?.Value;
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException
-            or System.Security.SecurityException or PlatformNotSupportedException)
-        {
-            return false;
-        }
-        if (string.IsNullOrWhiteSpace(sid)) return false;
-
-        var recycleRoot = Path.Combine(root, "$Recycle.Bin", sid);
-        if (!Directory.Exists(recycleRoot)) return false;
-
-        if (!TryGetQuota(drive, root, out var quotaBytes)) return false;
+        if (batch.GetVolume(root) is not { } volume) return false;
+        var (recycleRoot, quotaBytes) = volume;
 
         // 现有 $I 必须是 Version 2，否则本版不理解旧格式元数据，回退 shell。
-        if (!ExistingMetadataIsVersion2(recycleRoot, cancellationToken)) return false;
+        var bin = batch.GetBin(recycleRoot, cancellationToken);
+        if (!bin.Eligible) return false;
 
         long itemSize;
         try
@@ -181,18 +266,8 @@ public static class FastRecycleBin
         {
             return false;
         }
+        var usage = bin.Usage;
         if (itemSize < 0 || itemSize > quotaBytes) return false;
-
-        long usage;
-        try
-        {
-            usage = GetRecycleBinUsage(recycleRoot, cancellationToken);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-            or System.Security.SecurityException)
-        {
-            return false;
-        }
         if (usage < 0 || usage > quotaBytes || itemSize > quotaBytes - usage) return false;
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -208,6 +283,44 @@ public static class FastRecycleBin
             isDirectory,
             DateTime.UtcNow);
         return true;
+    }
+
+    private static Batch.Volume? ResolveVolume(string root)
+    {
+        DriveInfo drive;
+        try
+        {
+            drive = new DriveInfo(root);
+            if (drive.DriveType != DriveType.Fixed) return null;
+            if (!string.Equals(drive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or ArgumentException or System.Security.SecurityException)
+        {
+            return null;
+        }
+
+        string? sid;
+        try
+        {
+            sid = WindowsIdentity.GetCurrent().User?.Value;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException
+            or System.Security.SecurityException or PlatformNotSupportedException)
+        {
+            return null;
+        }
+        if (string.IsNullOrWhiteSpace(sid)) return null;
+
+        var recycleRoot = Path.Combine(root, "$Recycle.Bin", sid);
+        if (!Directory.Exists(recycleRoot)) return null;
+
+        return TryGetQuota(drive, root, out var quotaBytes)
+            ? new Batch.Volume(recycleRoot, quotaBytes)
+            : null;
     }
 
     /// <summary>
@@ -273,8 +386,12 @@ public static class FastRecycleBin
     /// <summary>现有 $I 文件头 8 字节必须都是 Version 2；读不到也视为不确定。</summary>
     internal static bool ExistingMetadataIsVersion2(
         string recycleRoot, CancellationToken cancellationToken = default)
+        => ExistingMetadataIsVersion2(recycleRoot, cancellationToken, out _);
+
+    private static bool ExistingMetadataIsVersion2(
+        string recycleRoot, CancellationToken cancellationToken, out int checkedCount)
     {
-        var checkedCount = 0;
+        checkedCount = 0;
         try
         {
             foreach (var file in Directory.EnumerateFiles(
@@ -343,31 +460,25 @@ public static class FastRecycleBin
         Action<string, byte[]>? writeMetadata = null,
         Action? notify = null,
         Func<string, string, bool>? move = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Batch? batch = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var moveItem = move ?? Move;
         if (!Directory.Exists(plan.RecycleRoot)) return FastRecycleOutcome.NotEligible;
-        if (!Directory.Exists(plan.SourcePath) && !File.Exists(plan.SourcePath))
+        if (!PathExists(plan.SourcePath))
         {
             return FastRecycleOutcome.NotEligible;
         }
         if (plan.QuotaBytes <= 0 || plan.ItemSize < 0) return FastRecycleOutcome.NotEligible;
-        if (!ExistingMetadataIsVersion2(plan.RecycleRoot, cancellationToken))
+
+        var bin = (batch ?? new Batch()).GetBin(plan.RecycleRoot, cancellationToken);
+        if (!bin.Eligible || bin.MetadataCount > MaxMetadataFilesToCheck)
         {
             return FastRecycleOutcome.NotEligible;
         }
 
-        long usage;
-        try
-        {
-            usage = GetRecycleBinUsage(plan.RecycleRoot, cancellationToken);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-            or System.Security.SecurityException)
-        {
-            return FastRecycleOutcome.NotEligible;
-        }
+        var usage = bin.Usage;
         if (usage < 0 || usage > plan.QuotaBytes || plan.ItemSize > plan.QuotaBytes - usage)
         {
             return FastRecycleOutcome.NotEligible;
@@ -416,6 +527,8 @@ public static class FastRecycleBin
             return FastRecycleOutcome.NotEligible;
         }
 
+        batch?.Record(plan, metadata.Length);
+
         try
         {
             notify?.Invoke();
@@ -460,7 +573,7 @@ public static class FastRecycleBin
         => GetRecycleBinUsage(path, cancellationToken);
 
     private static bool PathExists(string path)
-        => File.Exists(path) || Directory.Exists(path);
+        => Path.Exists(path);
 
     private static string? NewSuffix(string recycleRoot)
     {
@@ -518,10 +631,21 @@ public static class FastRecycleBin
     /// <summary>写入成功后通知 shell：原路径消失、回收站目录内容变化。</summary>
     internal static void NotifyShell(string originalPath, string recycleRoot)
     {
+        NotifyDeleted(originalPath);
+        NotifyRecycleBinChanged(recycleRoot);
+    }
+
+    private static void NotifyDeleted(string originalPath)
+        => Notify(ShcneDelete, originalPath);
+
+    private static void NotifyRecycleBinChanged(string recycleRoot)
+        => Notify(ShcneUpdateDir, recycleRoot);
+
+    private static void Notify(uint eventId, string path)
+    {
         try
         {
-            SHChangeNotify(ShcneDelete, ShcnfPathW, originalPath, IntPtr.Zero);
-            SHChangeNotify(ShcneUpdateDir, ShcnfPathW, recycleRoot, IntPtr.Zero);
+            SHChangeNotify(eventId, ShcnfPathW, path, IntPtr.Zero);
         }
         catch (Exception ex) when (ex is ArgumentException or System.Security.SecurityException)
         {

@@ -156,6 +156,40 @@ public sealed class BrowserTabNavigationTests
     }
 
     [Fact]
+    public async Task FolderSizeCache_SumsWideTreesAndSurvivesOneCancelledWaiter()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "filetabs_wide_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            for (var index = 0; index < 60; index++)
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(root, $"d{index}", "inner")).FullName;
+                File.WriteAllBytes(Path.Combine(dir, "f.bin"), new byte[10]);
+            }
+            Assert.Equal(600, FolderSizeCache.ComputeSize(root));
+
+            using var cts = new CancellationTokenSource();
+            var first = FolderSizeCache.GetOrComputeAsync(root, cts.Token);
+            var second = FolderSizeCache.GetOrComputeAsync(root, CancellationToken.None);
+            cts.Cancel();
+            try { await first; } catch (OperationCanceledException) { }
+            Assert.Equal(600, await second);
+
+            FolderSizeCache.Invalidate(root);
+            using var only = new CancellationTokenSource();
+            var abandoned = FolderSizeCache.GetOrComputeAsync(root, only.Token);
+            only.Cancel();
+            try { await abandoned; } catch (OperationCanceledException) { }
+            Assert.Equal(600, await FolderSizeCache.GetOrComputeAsync(root, CancellationToken.None));
+        }
+        finally
+        {
+            FolderSizeCache.Invalidate(root);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void NormalizeNavigationPath_ConvertsForwardSlashesToShellForm()
     {
         // SHParseDisplayName 不接受正斜杠；API / settings 里的 C:/... 如果
