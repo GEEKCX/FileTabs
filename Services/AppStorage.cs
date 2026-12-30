@@ -201,6 +201,9 @@ public sealed class AppSettings
     /// </summary>
     public bool EnableFavoritesMenu { get; set; } = true;
 
+    /// <summary>不弹书签面板时，空白处双击改为返回上一级。</summary>
+    public bool BlankDoubleClickGoesUp { get; set; }
+
     // ---------- 低端电脑 / 性能（设置页「低端电脑 / 性能」分组） ----------
     // 所有字段默认取普通模式的值；旧 settings.json 没有这些字段时反序列化
     // 落到属性初始化器，不改变既有行为。一键预设与恢复默认的清单见

@@ -106,42 +106,150 @@ public sealed class FavoriteMenuLogicTests
         Assert.False(FavoriteMenuLogic.IsFileListWindow(Array.Empty<ShellFocusTarget.Window>()));
     }
 
-    // ---- 一级菜单结构 ----
+    // ---- 面板内容 ----
 
-    [Fact]
-    public void PrimaryEntries_MatchReferenceLayout()
+    private static readonly DateTime Now = new(2026, 12, 31, 12, 0, 0);
+
+    private static List<Bookmark> Bookmarks(int count)
+        => Enumerable.Range(1, count).Select(i => new Bookmark { Name = $"b{i}", Path = $@"D:\b{i}" }).ToList();
+
+    private static RecentLocation Visit(string path, double hoursAgo, int visits = 1)
+        => new() { Path = path, VisitedAt = Now.AddHours(-hoursAgo), VisitCount = visits };
+
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(6, 6, 0)]
+    [InlineData(7, 7, 0)]
+    [InlineData(30, 6, 24)]
+    public void Content_KeepsBookmarkOrderAndOverflow(int total, int shown, int more)
     {
-        var entries = FavoriteMenuLogic.BuildPrimaryEntries();
-        var visible = entries.Where(e => !e.IsSeparator).ToList();
-
-        Assert.Equal(
-            new[] { "快速访问", "此电脑", "我的文档", "历史记录", "当前打开的文件夹", "PowerShell", "命令", "选项" },
-            visible.Select(e => e.Title).ToArray());
-        Assert.Equal(
-            new[]
-            {
-                FavoriteMenuAction.QuickAccess, FavoriteMenuAction.ThisPc, FavoriteMenuAction.Documents,
-                FavoriteMenuAction.History, FavoriteMenuAction.OpenFolders, FavoriteMenuAction.PowerShell,
-                FavoriteMenuAction.Commands, FavoriteMenuAction.Options,
-            },
-            visible.Select(e => e.Action).ToArray());
-        // 带子菜单的项右侧显示 › 箭头；PowerShell / 选项 直接执行。
-        Assert.Equal(
-            new[] { true, true, true, true, true, false, true, false },
-            visible.Select(e => e.HasSubmenu).ToArray());
-        // 分隔线把 8 项分成 4 组：快速访问/此电脑/我的文档 | 历史记录/当前打开的文件夹 | PowerShell/命令 | 选项。
-        Assert.Equal(
-            new[] { false, false, false, true, false, false, true, false, false, true, false },
-            entries.Select(e => e.IsSeparator).ToArray());
+        var bookmarks = Bookmarks(total);
+        var content = FavoriteMenuLogic.BuildContent(bookmarks, [], @"C:\", Now);
+        Assert.Equal(shown, content.Bookmarks.Count);
+        Assert.Equal(more, content.MoreBookmarks.Count);
+        Assert.Equal(bookmarks, content.Bookmarks.Concat(content.MoreBookmarks));
     }
 
     [Fact]
-    public void PrimaryEntries_AllHaveDistinctIcons()
+    public void Content_RecentSkipsCurrentShownBookmarksAndMissing()
     {
-        var visible = FavoriteMenuLogic.BuildPrimaryEntries().Where(e => !e.IsSeparator).ToList();
-        Assert.All(visible, e => Assert.NotEqual(LucideIconKind.None, e.Icon));
-        Assert.Equal(visible.Count, visible.Select(e => e.Icon).Distinct().Count());
+        var history = new List<RecentLocation>
+        {
+            Visit(@"C:\here", 0), Visit(@"d:\B1\", 0.1), Visit(@"C:\gone", 0.2),
+            Visit(@"C:\a", 0.3), Visit(@"C:\b", 0.4), Visit(@"C:\once", 1),
+            Visit(@"C:\often", 30, 50), Visit(@"C:\some", 30, 8), Visit(@"C:\old", 2000),
+        };
+        var content = FavoriteMenuLogic.BuildContent(Bookmarks(2), history, @"C:\HERE\", Now, p => p == @"C:\gone");
+        Assert.Equal([@"C:\a", @"C:\b", @"C:\often", @"C:\some"], content.Recent.Select(r => r.Path));
     }
+
+    [Fact]
+    public void Content_OldHistoryIsRankedByUsage()
+    {
+        var content = FavoriteMenuLogic.BuildContent([], [Visit(@"C:\once", 48), Visit(@"C:\often", 50, 20)], @"C:\", Now);
+        Assert.Equal(@"C:\often", content.Recent[0].Path);
+    }
+
+    [Fact]
+    public void FitCount_ReservesRoomForOverflow()
+    {
+        Assert.Equal(3, FavoriteMenuLogic.FitCount([40, 40, 40], 200, 4, 30));
+        Assert.Equal(2, FavoriteMenuLogic.FitCount([40, 40, 40], 120, 4, 30));
+        Assert.Equal(0, FavoriteMenuLogic.FitCount([40], 50, 4, 30));
+    }
+
+    [Theory]
+    [InlineData(@"D:\Work", @"D:\Work")]
+    [InlineData(@"C:\Users\someone\Documents\Projects\alpha", @"…\Projects\alpha")]
+    public void ShortParent_KeepsTheNearestFolders(string parent, string expected)
+        => Assert.Equal(expected, FavoriteMenuLogic.ShortParent(parent));
+
+    [Theory]
+    [InlineData(@"D:\Work\alpha", @"…\Work\alpha")]
+    [InlineData(@"…\Work\alpha", @"…\alpha")]
+    [InlineData(@"…\alpha", null)]
+    [InlineData(@"D:\", null)]
+    public void ShorterParent_DropsTheOutermostFolder(string parent, string? expected)
+        => Assert.Equal(expected, FavoriteMenuLogic.ShorterParent(parent));
+
+    [Fact]
+    public void Commands_FollowPaneState()
+    {
+        Assert.DoesNotContain(FavoriteMenuLogic.BuildCommands(false, false), c => c.Action == ShortcutAction.TogglePaneSync);
+        Assert.Contains(FavoriteMenuLogic.BuildCommands(true, false), c => c.Action == ShortcutAction.TogglePaneSync);
+        Assert.All(FavoriteMenuLogic.BuildCommands(true, true), c => Assert.NotEqual(LucideIconKind.None, c.Icon));
+        Assert.False(FavoriteMenuLogic.ShowExtension("quick-look"));
+        Assert.True(FavoriteMenuLogic.ShowExtension("folder-cleanup"));
+    }
+
+    [Fact]
+    public void HeadingToSubmenu_AcceptsDiagonalMovesOnly()
+    {
+        Assert.True(FavoriteMenuLogic.IsHeadingToSubmenu((100, 50), (200, 90), 300, 40, 300));
+        Assert.False(FavoriteMenuLogic.IsHeadingToSubmenu((100, 50), (100, 90), 300, 40, 300));
+        Assert.False(FavoriteMenuLogic.IsHeadingToSubmenu((100, 50), (80, 90), 300, 40, 300));
+        Assert.True(FavoriteMenuLogic.IsHeadingToSubmenu((200, 50), (100, 90), 0, 40, 300));
+    }
+
+    [Theory]
+    [InlineData(-1, 1, 4, 0)]
+    [InlineData(-1, -1, 4, 3)]
+    [InlineData(3, 1, 4, 0)]
+    [InlineData(0, -1, 4, 3)]
+    [InlineData(0, 1, 0, -1)]
+    public void Step_Wraps(int index, int delta, int count, int expected)
+        => Assert.Equal(expected, FavoriteMenuLogic.Step(index, delta, count));
+
+    [Theory]
+    [InlineData(BlankDoubleClickAction.ShowPanel)]
+    [InlineData(BlankDoubleClickAction.GoUp)]
+    [InlineData(BlankDoubleClickAction.None)]
+    public void DoubleClickAction_RoundTrips(BlankDoubleClickAction action)
+    {
+        var (enabled, goUp) = FavoriteMenuLogic.StoreDoubleClick(action);
+        Assert.Equal(action, FavoriteMenuLogic.ResolveDoubleClick(enabled, goUp));
+    }
+
+    [Fact]
+    public void DoubleClickAction_HonorsLegacySwitch()
+    {
+        var settings = new AppSettings();
+        Assert.Equal(BlankDoubleClickAction.ShowPanel,
+            FavoriteMenuLogic.ResolveDoubleClick(settings.EnableFavoritesMenu, settings.BlankDoubleClickGoesUp));
+        Assert.Equal(BlankDoubleClickAction.None, FavoriteMenuLogic.ResolveDoubleClick(false, false));
+    }
+
+    // ---- 常用位置 ----
+
+    [Fact]
+    public void KnownFolders_UsesGivenDownloadsAndFiltersMissing()
+    {
+        var folders = new Dictionary<Environment.SpecialFolder, string>
+        {
+            [Environment.SpecialFolder.DesktopDirectory] = @"C:\Users\u\Desktop",
+            [Environment.SpecialFolder.MyDocuments] = @"C:\Users\u\Documents",
+            [Environment.SpecialFolder.MyPictures] = @"C:\Users\u\Pictures",
+            [Environment.SpecialFolder.MyMusic] = @"C:\Users\u\Music",
+        };
+        var entries = FavoriteMenuLogic.BuildKnownFolderEntries(
+            folder => folders.TryGetValue(folder, out var path) ? path : string.Empty,
+            @"E:\Moved",
+            path => !path.EndsWith("Pictures"));
+
+        Assert.Equal(["桌面", "下载", "文档", "音乐"], entries.Select(e => e.Title));
+        Assert.Equal(@"E:\Moved", entries[1].Path);
+    }
+
+    [Fact]
+    public void KnownFolders_SkipsMissingDownloadsAndDuplicates()
+    {
+        var entries = FavoriteMenuLogic.BuildKnownFolderEntries(_ => @"C:\Same", null, _ => true);
+        Assert.Equal("桌面", Assert.Single(entries).Title);
+    }
+
+    [Fact]
+    public void DownloadsPath_ComesFromTheShell()
+        => Assert.True(System.IO.Path.IsPathFullyQualified(BackgroundPathProbe.DownloadsPath() ?? ""));
 
     [Theory]
     [InlineData(LucideIconKind.Star)]
@@ -155,48 +263,6 @@ public sealed class FavoriteMenuLogicTests
         Assert.True(bounds.Width > 0 && bounds.Height > 0);
     }
 
-    // ---- 「我的文档」子菜单 ----
-
-    [Fact]
-    public void KnownFolders_FiltersMissingAndDeduplicates()
-    {
-        var folders = new Dictionary<Environment.SpecialFolder, string>
-        {
-            [Environment.SpecialFolder.DesktopDirectory] = @"C:\Users\u\Desktop",
-            [Environment.SpecialFolder.MyDocuments] = @"C:\Users\u\Documents",
-            [Environment.SpecialFolder.MyPictures] = @"C:\Users\u\Pictures",
-            [Environment.SpecialFolder.MyMusic] = @"C:\Users\u\Music",
-            [Environment.SpecialFolder.MyVideos] = @"C:\Users\u\Videos",
-        };
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            @"C:\Users\u\Desktop",
-            @"C:\Users\u\Documents",
-            @"C:\Users\u\Downloads",
-            @"C:\Users\u\Music",
-        };
-
-        var entries = FavoriteMenuLogic.BuildKnownFolderEntries(
-            folder => folders.TryGetValue(folder, out var path) ? path : string.Empty,
-            @"C:\Users\u",
-            existing.Contains);
-
-        Assert.Equal(new[] { "桌面", "文档", "下载", "音乐" }, entries.Select(e => e.Title).ToArray());
-        Assert.Equal(@"C:\Users\u\Downloads", entries[2].Path);
-    }
-
-    [Fact]
-    public void KnownFolders_SkipsDownloads_WhenUserProfileMissing_AndHandlesDuplicates()
-    {
-        var entries = FavoriteMenuLogic.BuildKnownFolderEntries(
-            _ => @"C:\Same",
-            userProfile: string.Empty,
-            directoryExists: _ => true);
-
-        Assert.Single(entries);
-        Assert.Equal("桌面", entries[0].Title);
-    }
-
     [Theory]
     [InlineData(@"C:\", "OS", "OS (C:)")]
     [InlineData(@"D:\", "", "D:")]
@@ -208,17 +274,23 @@ public sealed class FavoriteMenuLogicTests
         Assert.Equal(expected, FavoriteMenuLogic.FormatDriveTitle(root, label));
     }
 
+    private static readonly (double, double, double, double) Screen = (0, 0, 1920, 1040);
+
     [Fact]
-    public void SubmenuOffsets_AlignCardToRowRightAndTop()
+    public void PlaceCard_FlipsAwayFromScreenEdges()
     {
-        // 一级卡片宽 210，悬停行右缘在卡片坐标 205（卡片边框 1 + 内边距 4）。
-        // 子菜单卡片在 Popup 内有 10px 阴影留白：Placement=Right 时 Popup 左缘
-        // = 行右缘 + H，可视卡片左缘 = Popup 左缘 + 10，要求落在卡片右缘外 8px：
-        // 205 + H + 10 = 210 + 8 → H = 3；同理可视顶缘 = 行顶 + V + 10，要求比
-        // 行顶高 4px → V = -14。
-        var (horizontal, vertical) = FavoriteMenuLogic.ComputeSubmenuOffsets(210, 205);
-        Assert.Equal(3, horizontal, 3);
-        Assert.Equal(-14, vertical, 3);
+        Assert.Equal((104d, 104d), FavoriteMenuLogic.PlaceCard((100, 100), (300, 400), Screen));
+        Assert.Equal((1596d, 596d), FavoriteMenuLogic.PlaceCard((1900, 1000), (300, 400), Screen));
+        // 上下都放不下时贴住工作区上沿。
+        Assert.Equal(0d, FavoriteMenuLogic.PlaceCard((100, 500), (300, 800), Screen).Y);
+    }
+
+    [Fact]
+    public void PlaceSubmenu_PrefersRightAndStaysOnScreen()
+    {
+        Assert.Equal((304d, 95d), FavoriteMenuLogic.PlaceSubmenu((100, 100, 300, 400), 100, (200, 200), Screen));
+        Assert.Equal(-204d, FavoriteMenuLogic.PlaceSubmenu((1600, 100, 300, 400), 100, (200, 200), Screen).X);
+        Assert.Equal(240d, FavoriteMenuLogic.PlaceSubmenu((100, 600, 300, 400), 350, (200, 200), Screen).Y);
     }
 
     [Fact]

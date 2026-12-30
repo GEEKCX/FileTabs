@@ -1,41 +1,24 @@
-using System.IO;
-
 namespace FileTabs;
 
-/// <summary>收藏夹菜单一级面板里每一行对应的动作。</summary>
-public enum FavoriteMenuAction
+/// <summary>文件列表空白处双击后做什么。</summary>
+public enum BlankDoubleClickAction
 {
+    ShowPanel,
+    GoUp,
     None,
-    QuickAccess,
-    ThisPc,
-    Documents,
-    History,
-    OpenFolders,
-    PowerShell,
-    Commands,
-    Options,
 }
 
-/// <summary>
-/// 收藏夹菜单一级面板的一行。IsSeparator 为 true 时 Title/Icon 为空，
-/// 只画一条分隔线；HasSubmenu 决定右侧是否显示 › 箭头。
-/// </summary>
-public sealed record FavoriteMenuEntry(
-    FavoriteMenuAction Action,
-    string Title,
-    LucideIconKind Icon,
-    bool HasSubmenu,
-    bool IsSeparator = false)
-{
-    public static FavoriteMenuEntry Separator { get; } =
-        new(FavoriteMenuAction.None, string.Empty, LucideIconKind.None, HasSubmenu: false, IsSeparator: true);
-}
-
-/// <summary>二级子菜单里一个可导航到的目标（名称 + 路径）。</summary>
+/// <summary>书签面板里一个可导航到的目标（名称 + 路径）。</summary>
 public sealed record FavoriteMenuTarget(string Title, string Path);
 
+/// <summary>书签面板主界面上直接列出的内容。</summary>
+internal sealed record FavoriteMenuContent(
+    IReadOnlyList<Bookmark> Bookmarks,
+    IReadOnlyList<Bookmark> MoreBookmarks,
+    IReadOnlyList<RecentLocation> Recent);
+
 /// <summary>
-/// 收藏夹菜单的纯数据逻辑：空白双击判定规则、菜单结构、已知文件夹映射。
+/// 书签面板的纯数据逻辑：空白双击判定规则、面板内容、已知文件夹映射。
 /// 不碰窗口和 COM，方便单测；窗口相关的部分在 ShellPointHitTest 与
 /// FavoritesMenuController。
 /// </summary>
@@ -145,33 +128,152 @@ public static class FavoriteMenuLogic
         return Math.Abs(x - lastX) <= maxDx && Math.Abs(y - lastY) <= maxDy;
     }
 
-    /// <summary>
-    /// 一级面板条目，顺序、分组和箭头与参考设计一致：
-    /// 快速访问/此电脑/我的文档 | 历史记录/当前打开的文件夹 | PowerShell/命令 | 选项。
-    /// </summary>
-    public static IReadOnlyList<FavoriteMenuEntry> BuildPrimaryEntries() => new[]
-    {
-        new FavoriteMenuEntry(FavoriteMenuAction.QuickAccess, "快速访问", LucideIconKind.Star, HasSubmenu: true),
-        new FavoriteMenuEntry(FavoriteMenuAction.ThisPc, "此电脑", LucideIconKind.Monitor, HasSubmenu: true),
-        new FavoriteMenuEntry(FavoriteMenuAction.Documents, "我的文档", LucideIconKind.Folder, HasSubmenu: true),
-        FavoriteMenuEntry.Separator,
-        new FavoriteMenuEntry(FavoriteMenuAction.History, "历史记录", LucideIconKind.History, HasSubmenu: true),
-        new FavoriteMenuEntry(FavoriteMenuAction.OpenFolders, "当前打开的文件夹", LucideIconKind.FolderTree, HasSubmenu: true),
-        FavoriteMenuEntry.Separator,
-        new FavoriteMenuEntry(FavoriteMenuAction.PowerShell, "PowerShell", LucideIconKind.Code, HasSubmenu: false),
-        new FavoriteMenuEntry(FavoriteMenuAction.Commands, "命令", LucideIconKind.Wrench, HasSubmenu: true),
-        FavoriteMenuEntry.Separator,
-        new FavoriteMenuEntry(FavoriteMenuAction.Options, "选项", LucideIconKind.Settings, HasSubmenu: false),
-    };
+    public const int MaxBookmarks = 6;
+    public const int MaxRecent = 4;
+
+    // ---------- 双击行为 ----------
+
+    /// <summary>旧配置只有开关；开关关掉且没有选「返回上一级」时就是关闭。</summary>
+    public static BlankDoubleClickAction ResolveDoubleClick(bool enabled, bool goUp)
+        => enabled ? BlankDoubleClickAction.ShowPanel
+            : goUp ? BlankDoubleClickAction.GoUp
+            : BlankDoubleClickAction.None;
+
+    public static (bool Enabled, bool GoUp) StoreDoubleClick(BlankDoubleClickAction action)
+        => (action == BlankDoubleClickAction.ShowPanel, action == BlankDoubleClickAction.GoUp);
+
+    // ---------- 面板内容 ----------
 
     /// <summary>
-    /// 「我的文档」子菜单：常见已知文件夹。Downloads 不在
-    /// Environment.SpecialFolder 里（.NET 至今没有），用用户目录拼接。
+    /// 书签保持书签栏的顺序，前 6 个直接列出，其余收进「更多书签」。
+    /// 最近访问跳过当前文件夹、已列出的书签和已知失效的位置。
+    /// </summary>
+    internal static FavoriteMenuContent BuildContent(
+        IEnumerable<Bookmark> bookmarks,
+        IReadOnlyList<RecentLocation> history,
+        string? currentPath,
+        DateTime now,
+        Func<string, bool>? isMissing = null)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var all = bookmarks
+            .Where(b => !string.IsNullOrWhiteSpace(b.Path) && seen.Add(HistoryLogic.Key(b.Path)))
+            .ToList();
+        // 只多出一个时直接列出，不为一项单独占一行「更多书签」。
+        var shown = all.Count == MaxBookmarks + 1 ? all.Count : Math.Min(all.Count, MaxBookmarks);
+        var visible = all.Take(shown).ToList();
+
+        var skip = new HashSet<string>(visible.Select(b => HistoryLogic.Key(b.Path)), StringComparer.OrdinalIgnoreCase);
+        skip.Add(HistoryLogic.Key(currentPath));
+        var candidates = history
+            .Where(item => !string.IsNullOrWhiteSpace(item.Path)
+                && skip.Add(HistoryLogic.Key(item.Path))
+                && isMissing?.Invoke(item.Path) != true)
+            .ToList();
+        // 刚离开的两个文件夹排在前面，方便来回切换；其余按常用度排。
+        var head = candidates.Take(2).TakeWhile(item => now - item.VisitedAt < TimeSpan.FromHours(12)).Count();
+        var recent = candidates.Take(head)
+            .Concat(HistoryLogic.RankByUsage(candidates.Skip(head), now))
+            .Take(MaxRecent)
+            .ToList();
+        return new FavoriteMenuContent(visible, all.Skip(shown).ToList(), recent);
+    }
+
+    /// <summary>给末尾的「…」留出位置后，一行里能放下几个小按钮。</summary>
+    public static int FitCount(IReadOnlyList<double> widths, double available, double gap, double overflowWidth)
+    {
+        var used = overflowWidth;
+        for (var i = 0; i < widths.Count; i++)
+        {
+            used += widths[i] + gap;
+            if (used > available) return i;
+        }
+        return widths.Count;
+    }
+
+    /// <summary>
+    /// 上级路径太长时保留末尾几级，同名文件夹靠紧挨着的上级区分。
+    /// </summary>
+    public static string ShortParent(string parent, int budget = 22)
+    {
+        static int Width(string text) => text.Sum(c => c > 0x2E7F ? 2 : 1);
+        if (Width(parent) <= budget) return parent;
+        var parts = parent.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length <= 1) return parent;
+        var tail = parts[^1];
+        var index = parts.Length - 2;
+        while (index > 0 && Width(parts[index]) + 1 + Width(tail) + 2 <= budget)
+        {
+            tail = parts[index] + "\\" + tail;
+            index--;
+        }
+        return "…\\" + tail;
+    }
+
+    /// <summary>再去掉最前面一级；只剩一级时返回 null。</summary>
+    public static string? ShorterParent(string parent)
+    {
+        var parts = parent.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        var start = parts.Length > 0 && parts[0] == "…" ? 1 : 0;
+        return parts.Length - start <= 1 ? null : "…\\" + string.Join('\\', parts.Skip(start + 1));
+    }
+
+    /// <summary>「更多命令」里和当前文件夹相关的操作。</summary>
+    public static IReadOnlyList<(ShortcutAction Action, string Title, LucideIconKind Icon)> BuildCommands(
+        bool dualPane, bool paneSync)
+    {
+        var commands = new List<(ShortcutAction, string, LucideIconKind)>
+        {
+            (ShortcutAction.Up, "返回上一级", LucideIconKind.ArrowUp),
+            (ShortcutAction.Refresh, "刷新", LucideIconKind.RefreshCw),
+            (ShortcutAction.DuplicateTab, "在新标签页打开当前文件夹", LucideIconKind.ExternalLink),
+            (ShortcutAction.ToggleDualPane, dualPane ? "关闭双栏视图" : "开启双栏视图", LucideIconKind.Columns2),
+        };
+        if (dualPane)
+        {
+            commands.Add((ShortcutAction.TogglePaneSync, paneSync ? "关闭双栏联动" : "开启双栏联动", LucideIconKind.ArrowLeftRight));
+        }
+        return commands;
+    }
+
+    /// <summary>快速预览要先选中文件，双击空白处时没有选中项。</summary>
+    public static bool ShowExtension(string id) => id != "quick-look";
+
+    /// <summary>
+    /// 鼠标是否正斜着移向已打开的子菜单：落在「上一个位置」与子菜单近侧
+    /// 上下两角围成的三角形里。
+    /// </summary>
+    public static bool IsHeadingToSubmenu(
+        (double X, double Y) from, (double X, double Y) to,
+        double edgeX, double top, double bottom)
+    {
+        var toward = edgeX >= from.X ? to.X - from.X : from.X - to.X;
+        if (toward <= 0) return false;
+        static double Side((double X, double Y) p, (double X, double Y) a, (double X, double Y) b)
+            => (p.X - b.X) * (a.Y - b.Y) - (a.X - b.X) * (p.Y - b.Y);
+        (double, double) upper = (edgeX, top - 8), lower = (edgeX, bottom + 8);
+        var d1 = Side(to, from, upper);
+        var d2 = Side(to, upper, lower);
+        var d3 = Side(to, lower, from);
+        return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+    }
+
+    /// <summary>方向键移动后的下标，首尾相接；还没选中时向下取第一项、向上取最后一项。</summary>
+    public static int Step(int index, int delta, int count)
+    {
+        if (count <= 0) return -1;
+        if (index < 0 || index >= count) return delta > 0 ? 0 : count - 1;
+        return ((index + delta) % count + count) % count;
+    }
+
+    /// <summary>
+    /// 常用位置：常见已知文件夹，前三个直接显示在面板上。downloads 由调用方
+    /// 通过系统接口取得，用户把下载目录移到别处也能找对。
     /// 只返回存在且去重后的目录；不存在/取不到路径的项不显示，避免点了没反应。
     /// </summary>
     public static IReadOnlyList<FavoriteMenuTarget> BuildKnownFolderEntries(
         Func<Environment.SpecialFolder, string> getFolder,
-        string userProfile,
+        string? downloads,
         Func<string, bool> directoryExists)
     {
         var candidates = new List<FavoriteMenuTarget>(6);
@@ -187,11 +289,8 @@ public static class FavoriteMenuLogic
         }
 
         Add("桌面", getFolder(Environment.SpecialFolder.DesktopDirectory));
+        Add("下载", downloads);
         Add("文档", getFolder(Environment.SpecialFolder.MyDocuments));
-        if (!string.IsNullOrWhiteSpace(userProfile))
-        {
-            Add("下载", Path.Combine(userProfile, "Downloads"));
-        }
         Add("图片", getFolder(Environment.SpecialFolder.MyPictures));
         Add("音乐", getFolder(Environment.SpecialFolder.MyMusic));
         Add("视频", getFolder(Environment.SpecialFolder.MyVideos));
@@ -206,21 +305,39 @@ public static class FavoriteMenuLogic
         return string.IsNullOrWhiteSpace(volumeLabel) ? drive : $"{volumeLabel.Trim()} ({drive})";
     }
 
-    // 子菜单 Popup 的卡片四周留 10 像素给阴影（与 XAML 里的 Margin 一致），
-    // 定位偏移要扣掉这部分，否则可视卡片会离一级卡片/悬停行多出一截。
-    private const double SubmenuShadowMargin = 10;
-    private const double SubmenuGap = 8;
-    private const double SubmenuRowOverlap = 4;
-
     /// <summary>
-    /// 二级子菜单 Popup 以悬停行 Button 为 PlacementTarget、Placement=Right 时的
-    /// 偏移量。目标：子菜单可视卡片左缘贴一级卡片右缘外 8 像素，顶缘比悬停行
-    /// 顶边高 4 像素（视觉上贴着这一行）。rowRightInCard 是悬停行右缘在一级
-    /// 卡片坐标里的 X（卡片边框+内边距之外，通常等于 cardWidth - 5）。
+    /// 子菜单卡片左上角相对主卡片左上角的位置。优先放右侧，放不下放左侧；
+    /// 首行与触发行对齐，并整体留在工作区内。
     /// </summary>
-    public static (double HorizontalOffset, double VerticalOffset) ComputeSubmenuOffsets(
-        double cardWidth,
-        double rowRightInCard)
-        => (SubmenuGap + (cardWidth - rowRightInCard) - SubmenuShadowMargin,
-            -SubmenuRowOverlap - SubmenuShadowMargin);
+    public static (double X, double Y) PlaceSubmenu(
+        (double Left, double Top, double Width, double Height) card,
+        double rowTop,
+        (double Width, double Height) submenu,
+        (double Left, double Top, double Right, double Bottom) work)
+    {
+        const double gap = 4, overlap = 5;
+        var x = card.Left + card.Width + gap;
+        if (x + submenu.Width > work.Right)
+        {
+            var left = card.Left - gap - submenu.Width;
+            x = left >= work.Left ? left : Math.Max(work.Left, work.Right - submenu.Width);
+        }
+        var y = Math.Max(work.Top, Math.Min(card.Top + rowTop - overlap, work.Bottom - submenu.Height));
+        return (x - card.Left, y - card.Top);
+    }
+
+    /// <summary>主卡片左上角：默认在鼠标右下方，放不下就翻到另一侧。</summary>
+    public static (double X, double Y) PlaceCard(
+        (double X, double Y) anchor,
+        (double Width, double Height) card,
+        (double Left, double Top, double Right, double Bottom) work)
+    {
+        const double gap = 4;
+        var x = anchor.X + gap;
+        if (x + card.Width > work.Right) x = anchor.X - gap - card.Width;
+        var y = anchor.Y + gap;
+        if (y + card.Height > work.Bottom) y = anchor.Y - gap - card.Height;
+        return (Math.Max(work.Left, Math.Min(x, work.Right - card.Width)),
+            Math.Max(work.Top, Math.Min(y, work.Bottom - card.Height)));
+    }
 }

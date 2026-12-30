@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace FileTabs;
 
@@ -70,6 +71,41 @@ internal static class BackgroundPathProbe
 
             return (IReadOnlyList<DriveSnapshot>)drives;
         });
+
+    /// <summary>桌面、下载、文档等常用文件夹的实际位置。</summary>
+    public static Task<IReadOnlyList<FavoriteMenuTarget>> GetKnownFoldersAsync()
+        => Task.Run(() =>
+        {
+            try
+            {
+                return FavoriteMenuLogic.BuildKnownFolderEntries(
+                    folder => Environment.GetFolderPath(folder), DownloadsPath(), Directory.Exists);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or ArgumentException or System.Security.SecurityException)
+            {
+                return (IReadOnlyList<FavoriteMenuTarget>)[];
+            }
+        });
+
+    /// <summary>下载目录可以被用户移到别的盘，.NET 的 SpecialFolder 里也没有它。</summary>
+    internal static string? DownloadsPath()
+    {
+        var id = new Guid("374DE290-123F-4565-9164-39C4925E467B");
+        const uint DontVerify = 0x4000;
+        var result = SHGetKnownFolderPath(in id, DontVerify, IntPtr.Zero, out var buffer);
+        try
+        {
+            return result == 0 ? Marshal.PtrToStringUni(buffer) : null;
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(buffer);
+        }
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath(in Guid id, uint flags, IntPtr token, out IntPtr path);
 }
 
 internal readonly record struct DriveSnapshot(string Name, string RootPath, string VolumeLabel);

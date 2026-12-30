@@ -585,14 +585,20 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="在文件列表空白处双击弹出收藏夹菜单"
+                                <TextBlock Text="在文件列表空白处双击"
                                            Style="{StaticResource SettingsRowTitle}"/>
-                                <TextBlock Text="在文件列表的空白区域双击弹出「快速访问 / 此电脑 / 历史记录」等入口；文件项、列头和分组标题上的双击保持原生行为。"
+                                <TextBlock Text="书签面板列出书签、最近访问和常用位置，也可以用快捷键打开。"
                                            Style="{StaticResource SettingsRowHint}"/>
                             </StackPanel>
-                            <ui:ToggleSwitch x:Name="FavoritesMenuCheckBox" Grid.Column="1"
-                                             Margin="16,0,0,0" VerticalAlignment="Center"
-                                             AutomationProperties.Name="在文件列表空白处双击弹出收藏夹菜单"/>
+                            <ComboBox x:Name="FavoritesMenuCombo" Grid.Column="1" Width="180"
+                                      Margin="16,0,0,0" VerticalAlignment="Center"
+                                      Style="{StaticResource SettingsComboBox}"
+                                      AutomationProperties.Name="在文件列表空白处双击"
+                                      SelectedIndex="0">
+                                <ComboBoxItem Content="打开书签面板" Tag="ShowPanel"/>
+                                <ComboBoxItem Content="返回上一级" Tag="GoUp"/>
+                                <ComboBoxItem Content="关闭" Tag="None"/>
+                            </ComboBox>
                         </Grid>
                     </Border>
                 </StackPanel>
@@ -1094,7 +1100,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="禁用弹窗动画与阴影" Style="{StaticResource SettingsRowTitle}"/>
-                                <TextBlock Text="移除收藏夹菜单的 DropShadowEffect 阴影、弹窗淡入动画与 DropPoint 计数动画。"
+                                <TextBlock Text="移除书签面板的 DropShadowEffect 阴影、弹窗淡入动画与 DropPoint 计数动画。"
                                            Style="{StaticResource SettingsRowHint}"/>
                             </StackPanel>
                             <ui:ToggleSwitch x:Name="DisableEffectsCheckBox" Grid.Column="1"

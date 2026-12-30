@@ -104,6 +104,7 @@ Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常�
 | `F6` | 在地址栏、搜索框和文件列表间切换焦点 |
 | `Ctrl+D` / `Ctrl+Shift+D` | 将当前文件夹 / 所有标签加入书签 |
 | `Ctrl+Shift+B` / `Ctrl+Shift+O` | 显示或隐藏书签栏 / 搜索书签 |
+| `Alt+B` | 打开 / 关闭书签面板（也可在文件列表空白处双击） |
 | `Ctrl+Shift+P` | 打开命令面板 |
 | `Ctrl+S` / `Ctrl+O` | 保存 / 切换命名工作区 |
 | `Ctrl+H` | 打开 / 关闭浏览历史（`Enter` 打开，`Ctrl+Enter` 新标签，`Shift+Delete` 移除） |

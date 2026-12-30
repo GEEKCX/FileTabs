@@ -67,23 +67,28 @@ public sealed partial class SourceGuardTests
 
         var controller = ReadSource("Controllers", "FavoritesMenuController.cs");
         Assert.Contains("FavoriteMenuLogic.IsBlankHit", ReadSource("Services", "ShellPointHitTest.cs"));
-        Assert.Contains("FavoriteMenuLogic.BuildPrimaryEntries", controller);
         Assert.Contains("FavoritesMenuPopup", controller);
-        Assert.Contains("OpenPowerShellAt(", controller);
-        Assert.Contains("OpenSettings(", controller);
-        Assert.Contains("OpenCommandPalette(", controller);
+        var content = ReadSource("Controllers", "FavoritesMenuController.Content.cs");
+        Assert.Contains("FavoriteMenuLogic.BuildContent(", content);
+        Assert.Contains("OpenTerminalAt(", content);
+        Assert.Contains("OpenSettings(", content);
+        Assert.Contains("OpenCommandPalette(", content);
 
         var xaml = ReadSource("Views", "MainWindow.xaml");
         Assert.Contains("x:Name=\"FavoritesMenuPopup\"", xaml);
-        Assert.Contains("x:Name=\"FavoritesMenuItems\"", xaml);
         Assert.Contains("x:Name=\"FavoritesMenuCard\"", xaml);
-        var window = ReadSource("Views", "MainWindow.xaml.cs");
-        Assert.Contains("FavoritesMenuController", window);
-        Assert.Contains("FavoritesMenuItem_Click", window);
+        Assert.Contains("FavoritesMenuController", ReadSource("Views", "MainWindow.xaml.cs"));
 
-        // 设置页开关与持久化字段必须接上，否则用户关不掉这个行为。
-        Assert.Contains("FavoritesMenuCheckBox", ReadSource("Views", "SettingsWindow.xaml"));
-        Assert.Contains("EnableFavoritesMenu", ReadSource("Views", "SettingsWindow.xaml.cs"));
+        // 焦点在原生列表里时，面板的按键只能从消息过滤器进来。
+        var router = ReadSource("Controllers", "ShortcutRouter.cs");
+        Assert.Contains("FavoritesMenuController.HandleKey(", router);
+        Assert.Contains("FavoritesMenuController.ShowFromKeyboard(", router);
+
+        // 设置页选项与持久化字段必须接上，否则用户改不了这个行为。
+        Assert.Contains("FavoritesMenuCombo", ReadSource("Views", "SettingsWindow.xaml"));
+        var settings = ReadSource("Views", "SettingsWindow.xaml.cs");
+        Assert.Contains("EnableFavoritesMenu", settings);
+        Assert.Contains("BlankDoubleClickGoesUp", settings);
         Assert.Contains("AppSettings.Current.EnableFavoritesMenu", controller);
     }
 

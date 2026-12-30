@@ -84,6 +84,8 @@ public enum ShortcutAction
     OpenNekoDrop,
     OpenDropPoint,
     OpenFastTransfer,
+
+    OpenFavoritesMenu,
 }
 
 /// <summary>可序列化的组合键：修饰键位掩码 + WPF Key 名。无 WPF 依赖的部分由 ShortcutDescriber 处理。</summary>
@@ -185,6 +187,7 @@ public static class ShortcutDescriber
         new(ShortcutAction.BookmarkAllTabs, BookmarkGroup, "将所有标签页加入书签", CtrlShift, Key.D),
         new(ShortcutAction.ToggleBookmarkBar, BookmarkGroup, "显示 / 隐藏书签栏", CtrlShift, Key.B),
         new(ShortcutAction.SearchBookmarks, BookmarkGroup, "搜索书签", CtrlShift, Key.O),
+        new(ShortcutAction.OpenFavoritesMenu, BookmarkGroup, "打开 / 关闭书签面板", Alt, Key.B),
         new(ShortcutAction.SaveWorkspace, BookmarkGroup, "保存当前标签组为工作区", Ctrl, Key.S),
         new(ShortcutAction.OpenWorkspace, BookmarkGroup, "打开 / 切换工作区", Ctrl, Key.O),
 
@@ -532,6 +535,9 @@ public static class ShortcutDescriber
         new("Ctrl+A", "全选"),
         new("Ctrl+Z / Y", "撤销 / 重做"),
         new("Ctrl+Enter", "在搜索结果中：打开所在文件夹"),
+        new("1…9", "在书签面板中：打开对应编号的书签"),
+        new("Ctrl+Enter", "在书签面板中：在新标签页打开"),
+        new("Shift+Enter", "在书签面板中：在另一窗格打开"),
         new("Ctrl+Enter", "在历史记录中：用新标签页打开"),
         new("Shift+Delete", "在历史记录中：移除选中的记录"),
         new("Esc", "退出地址栏编辑，或关闭搜索、历史记录"),

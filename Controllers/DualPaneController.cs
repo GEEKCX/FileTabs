@@ -308,8 +308,8 @@ internal sealed class DualPaneController
         };
         tab.ViewModeChanged += (mode, size) => _window.RememberFolderView(tab, mode, size);
         tab.ShellFocusEntered += (_, _) => OnSecondaryShellFocusEntered();
-        // 副窗格的空白双击同样弹收藏夹菜单，触发窗格就是副窗格自己。
-        tab.BlankAreaDoubleClicked += (_, _) => _window.FavoritesMenuController.ShowFor(tab);
+        // 副窗格的空白双击同样弹书签面板，触发窗格就是副窗格自己。
+        tab.BlankAreaDoubleClicked += (_, _) => _window.FavoritesMenuController.OnBlankDoubleClick(tab);
         tab.ShellPointerPressed += (_, _) => _window.FavoritesMenuController.CloseIfOpen();
         _window.FileCommandCoordinator.AttachQuickLookKeys(tab);
         // 副窗格的选中变化同样要刷状态栏与文件按钮（焦点在副窗格时）。

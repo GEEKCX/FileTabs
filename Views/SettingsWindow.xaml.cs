@@ -69,7 +69,7 @@ public partial class SettingsWindow : Window
         ShowBookmarkBarCheckBox.IsChecked = AppSettings.Current.ShowBookmarkBar;
         ShowNativeSidebarCheckBox.IsChecked = AppSettings.Current.ShowNativeSidebar;
         HideBookmarkBarInDualPaneCheckBox.IsChecked = AppSettings.Current.HideBookmarkBarInDualPane;
-        FavoritesMenuCheckBox.IsChecked = AppSettings.Current.EnableFavoritesMenu;
+        FavoritesMenuCombo.SelectedIndex = (int)SavedDoubleClickAction();
         ShowNativeCommandBarCheckBox.IsChecked = AppSettings.Current.ShowNativeCommandBar;
         SearchSortByNameCheckBox.IsChecked = AppSettings.Current.SearchSortByName;
         FastRecycleEnabledCheckBox.IsChecked = AppSettings.Current.FastRecycleEnabled;
@@ -202,7 +202,7 @@ public partial class SettingsWindow : Window
         if ((ShowNativeSidebarCheckBox.IsChecked == true) != AppSettings.Current.ShowNativeSidebar) return true;
         if ((ShowNativeCommandBarCheckBox.IsChecked == true) != AppSettings.Current.ShowNativeCommandBar) return true;
         if ((HideBookmarkBarInDualPaneCheckBox.IsChecked == true) != AppSettings.Current.HideBookmarkBarInDualPane) return true;
-        if ((FavoritesMenuCheckBox.IsChecked == true) != AppSettings.Current.EnableFavoritesMenu) return true;
+        if (SelectedDoubleClickAction() != SavedDoubleClickAction()) return true;
         if ((StartWithWindowsCheckBox.IsChecked == true) != _startWithWindowsOnOpen) return true;
         if ((RestoreLastSessionCheckBox.IsChecked == true) != AppSettings.Current.RestoreLastSession) return true;
         if ((CloseToTrayCheckBox.IsChecked == true) != AppSettings.Current.CloseToTray) return true;
@@ -240,6 +240,16 @@ public partial class SettingsWindow : Window
         1 => AppTheme.Dark,
         _ => AppTheme.FollowSystem,
     };
+
+    private static BlankDoubleClickAction SavedDoubleClickAction()
+        => FavoriteMenuLogic.ResolveDoubleClick(
+            AppSettings.Current.EnableFavoritesMenu, AppSettings.Current.BlankDoubleClickGoesUp);
+
+    private BlankDoubleClickAction SelectedDoubleClickAction()
+        => Enum.TryParse<BlankDoubleClickAction>(
+            (FavoritesMenuCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string, out var action)
+            ? action
+            : BlankDoubleClickAction.ShowPanel;
 
     private string SelectedTerminal()
         => (TerminalCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string
@@ -405,7 +415,7 @@ public partial class SettingsWindow : Window
         if (!AppSettings.Current.DisableEffects) return;
         foreach (var combo in new System.Windows.Controls.ComboBox[]
                  {
-                     ThemeCombo, TerminalCombo,
+                     ThemeCombo, TerminalCombo, FavoritesMenuCombo,
                      MaxLiveViewsCombo, IdleThresholdCombo,
                      LocalSearchMaxResultsCombo, LocalSearchTimeBudgetCombo,
                      LocalSearchProgressIntervalCombo,
@@ -1052,7 +1062,8 @@ public partial class SettingsWindow : Window
         AppSettings.Current.ShowNativeSidebar = ShowNativeSidebarCheckBox.IsChecked == true;
         AppSettings.Current.HideBookmarkBarInDualPane =
             HideBookmarkBarInDualPaneCheckBox.IsChecked == true;
-        AppSettings.Current.EnableFavoritesMenu = FavoritesMenuCheckBox.IsChecked == true;
+        (AppSettings.Current.EnableFavoritesMenu, AppSettings.Current.BlankDoubleClickGoesUp)
+            = FavoriteMenuLogic.StoreDoubleClick(SelectedDoubleClickAction());
         AppSettings.Current.ShowNativeCommandBar = ShowNativeCommandBarCheckBox.IsChecked == true;
         AppSettings.Current.SearchSortByName = SearchSortByNameCheckBox.IsChecked == true;
         AppSettings.Current.CaptureExplorer = CaptureExplorerCheckBox.IsChecked == true;

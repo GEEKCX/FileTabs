@@ -120,6 +120,15 @@ internal sealed class ShortcutRouter
         if (IsKeyDown(0x10)) modifiers |= ModifierKeys.Shift;
         var isRepeat = (msg.lParam.ToInt64() & (1L << 30)) != 0;
 
+        // 书签面板开着时，不论焦点在原生列表还是 WPF 上，按键都先交给它。
+        if (_window.FavoritesMenuController.IsOpen
+            && !IsKeyDown(0x5B) && !IsKeyDown(0x5C)
+            && _window.FavoritesMenuController.HandleKey(
+                modifiers, ShellShortcutRouting.KeyFromVirtualKey(vk), isRepeat))
+        {
+            handled = true;
+            return;
+        }
         if (_keyboardMenuOpen && _window.ToolbarMenu.IsOpen
             && HandleKeyboardMenuKey(modifiers, ShellShortcutRouting.KeyFromVirtualKey(vk), isRepeat))
         {
@@ -238,7 +247,8 @@ internal sealed class ShortcutRouter
                     return () => CycleFocus(backward);
                 case ShortcutAction.OpenSettings or ShortcutAction.ShowShortcuts
                     or ShortcutAction.OpenMenu or ShortcutAction.CloseWindow
-                    or ShortcutAction.SaveWorkspace or ShortcutAction.OpenWorkspace:
+                    or ShortcutAction.SaveWorkspace or ShortcutAction.OpenWorkspace
+                    or ShortcutAction.OpenFavoritesMenu:
                     // 菜单和模态窗口等这次按键处理完再打开。
                     return () => _window.Dispatcher.BeginInvoke(new Action(() =>
                     {
@@ -259,6 +269,9 @@ internal sealed class ShortcutRouter
         }
         return null;
     }
+
+    /// <summary>书签面板里的命令与快捷键走同一段实现。</summary>
+    internal void Run(ShortcutAction action) => Execute(action);
 
     /// <summary>快捷键与命令面板共用的执行入口。</summary>
     private void Execute(ShortcutAction action)
@@ -353,6 +366,9 @@ internal sealed class ShortcutRouter
                 ToggleMenuItem(_window.ShowBookmarkBarMenuItem);
                 if (AppSettings.Current.ShowBookmarkBar && _window.BookmarkBar.Visibility != Visibility.Visible)
                     _window.ShowStatusHint("书签栏已开启，退出双栏后显示");
+                break;
+            case ShortcutAction.OpenFavoritesMenu:
+                if (FocusedTab is { } pane) _window.FavoritesMenuController.ShowFromKeyboard(pane);
                 break;
             case ShortcutAction.SaveWorkspace: _window.SessionCoordinator.SaveWorkspace_Click(_window, args); break;
             case ShortcutAction.OpenWorkspace: _window.SessionCoordinator.OpenWorkspace_Click(_window, args); break;
@@ -857,7 +873,7 @@ internal sealed class ShortcutRouter
                 $"工作区 · {workspace.Tabs.Count} 个标签", workspace.Name));
         }
 
-        // 其余动作排在扩展和工作区之后，收藏夹子菜单截断时不会把它们挤掉。
+        // 其余动作排在扩展和工作区之后。
         var dualPane = _window.DualPaneController.IsSecondPaneVisible;
         foreach (var action in ShortcutDescriber.DisplayOrder)
         {

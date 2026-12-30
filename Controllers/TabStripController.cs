@@ -253,8 +253,8 @@ internal sealed class TabStripController
         // 主窗格的 shell 视图拿到键盘焦点（WM_SETFOCUS）时清掉副窗格焦点
         // 标记；双栏下焦点来回移动靠这条路径保持 FocusedTab 正确。
         tab.ShellFocusEntered += (_, _) => _window.DualPaneController.OnPrimaryShellFocusEntered();
-        // 文件列表空白处双击：按触发窗格（本标签）弹收藏夹菜单。
-        tab.BlankAreaDoubleClicked += (_, _) => _window.FavoritesMenuController.ShowFor(tab);
+        // 文件列表空白处双击：按触发窗格（本标签）弹书签面板或返回上一级。
+        tab.BlankAreaDoubleClicked += (_, _) => _window.FavoritesMenuController.OnBlankDoubleClick(tab);
         tab.ShellPointerPressed += (_, _) => _window.FavoritesMenuController.CloseIfOpen();
         _tabs.Add(tab);
         return tab;

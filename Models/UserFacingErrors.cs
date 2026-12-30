@@ -45,4 +45,5 @@ public enum NavigateFailureAction
     Close,
     Retry,
     OpenThisPc,
+    Remove,
 }

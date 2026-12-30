@@ -82,6 +82,7 @@ Windows 多标签文件管理器——直接承载 **Windows 原生 Explorer 视
 | `Ctrl+Shift+D` | 将所有标签页加入书签 |
 | `Ctrl+Shift+B` | 显示 / 隐藏书签栏 |
 | `Ctrl+Shift+O` | 搜索书签 |
+| `Alt+B` | 打开 / 关闭书签面板（也可在文件列表空白处双击） |
 | `Ctrl+S` | 保存当前标签组为工作区 |
 | `Ctrl+O` | 打开 / 切换工作区 |
 

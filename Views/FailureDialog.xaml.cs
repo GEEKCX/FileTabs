@@ -50,6 +50,27 @@ public partial class FailureDialog : Window
         return dialog.Action;
     }
 
+    /// <summary>书签或历史记录指向的位置打不开时，可以直接移除这一项。</summary>
+    internal static NavigateFailureAction ShowNavigateRemovable(
+        Window owner, string path, string? details, string removeLabel)
+    {
+        var dialog = new FailureDialog(
+            UserFacingErrors.NavigateFailedTitle,
+            UserFacingErrors.NavigateFailedBody(path),
+            details,
+            showRetry: true,
+            showThisPc: true)
+        {
+            Owner = owner,
+            _removable = true,
+        };
+        dialog.ThisPcButton.Content = removeLabel;
+        dialog.ShowDialog();
+        return dialog.Action;
+    }
+
+    private bool _removable;
+
     internal static bool ShowOpenSearchResultRetry(Window owner, string path, string? details)
     {
         var dialog = new FailureDialog(
@@ -73,7 +94,7 @@ public partial class FailureDialog : Window
 
     private void ThisPc_Click(object sender, RoutedEventArgs e)
     {
-        Action = NavigateFailureAction.OpenThisPc;
+        Action = _removable ? NavigateFailureAction.Remove : NavigateFailureAction.OpenThisPc;
         DialogResult = true;
     }
 

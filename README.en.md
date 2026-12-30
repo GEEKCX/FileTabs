@@ -104,6 +104,7 @@ Tab, address bar, and bookmark shortcuts follow Chrome; file and view shortcuts 
 | `F6` | Cycle focus between omnibox, search, and file list |
 | `Ctrl+D` / `Ctrl+Shift+D` | Bookmark current folder / all tabs |
 | `Ctrl+Shift+B` / `Ctrl+Shift+O` | Toggle bookmarks bar / search bookmarks |
+| `Alt+B` | Toggle bookmarks panel (or double-click empty space in the file list) |
 | `Ctrl+Shift+P` | Open command palette |
 | `Ctrl+S` / `Ctrl+O` | Save / switch named workspace |
 | `Ctrl+H` | Toggle navigation history (`Enter` opens, `Ctrl+Enter` opens in a new tab, `Shift+Delete` removes) |

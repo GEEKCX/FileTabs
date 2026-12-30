@@ -865,6 +865,21 @@ internal sealed class FileCommandCoordinator
         FocusFocusedShellView();
     }
 
+    /// <summary>查看指定文件夹的属性，不受当前选中项影响。</summary>
+    internal void ShowFolderProperties(string path)
+    {
+        try
+        {
+            ShowShellProperties(path);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException
+            or System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(_window, ex.Message, "无法打开属性",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void ShowShellProperties(string path)
     {
         // SEE_MASK_INVOKEIDLIST is required for shell verbs that need a PIDL,
@@ -1097,9 +1112,11 @@ internal sealed class FileCommandCoordinator
         }
     }
 
-    internal void OpenTerminal_Click(object sender, RoutedEventArgs e)
+    internal void OpenTerminal_Click(object sender, RoutedEventArgs e) => OpenTerminalAt(FocusedTab?.CurrentPath);
+
+    /// <summary>用设置里选的终端打开指定目录。</summary>
+    internal void OpenTerminalAt(string? path)
     {
-        var path = FocusedTab?.CurrentPath;
         if (string.IsNullOrWhiteSpace(path)) return;
         var directory = ResolveTerminalDirectory(path);
         if (string.IsNullOrWhiteSpace(directory)) return;
@@ -1140,18 +1157,6 @@ internal sealed class FileCommandCoordinator
     {
         if (path.StartsWith(@"\\", StringComparison.Ordinal)) return path;
         return Directory.Exists(path) ? path : Path.GetDirectoryName(path);
-    }
-
-    /// <summary>
-    /// 在指定目录启动 PowerShell（收藏夹菜单「PowerShell」项）。与工具栏
-    /// 「打开终端」不同，这里固定用 PowerShell，不受设置里的终端类型影响。
-    /// </summary>
-    internal void OpenPowerShellAt(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        var directory = ResolveTerminalDirectory(path);
-        if (string.IsNullOrWhiteSpace(directory)) return;
-        StartProcess("powershell.exe", "-NoExit", directory);
     }
 
     private static bool TryStartWarp(string directory)

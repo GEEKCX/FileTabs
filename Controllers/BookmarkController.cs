@@ -269,9 +269,28 @@ internal sealed class BookmarkController
         if (!string.IsNullOrEmpty(directory)) _window.AddressOmniboxController.NavigateActive(directory);
     }
 
+    /// <summary>移除一个书签，返回把它放回原位置的操作。</summary>
+    internal Action RemoveBookmark(Bookmark bookmark)
+    {
+        var index = _bookmarks.IndexOf(bookmark);
+        if (index < 0) return () => { };
+        _bookmarks.RemoveAt(index);
+        SaveBookmarks();
+        return () =>
+        {
+            if (_bookmarks.Any(b => BreadcrumbCollapse.IsSameFolder(b.Path ?? string.Empty, bookmark.Path))) return;
+            _bookmarks.Insert(Math.Min(index, _bookmarks.Count), bookmark);
+            SaveBookmarks();
+        };
+    }
+
     internal void BookmarkRename_Click(object sender, RoutedEventArgs e)
     {
-        if (MenuBookmark(sender) is not { } b) return;
+        if (MenuBookmark(sender) is { } b) BeginRename(b);
+    }
+
+    internal void BeginRename(Bookmark b)
+    {
         // 书签重命名必须走书签分支；清掉可能残留的工具栏文件重命名目标，
         // 否则 CommitRename 会把书签名字当成文件名去改文件。
         _window.FileCommandCoordinator.ShellRenameTarget = null;
