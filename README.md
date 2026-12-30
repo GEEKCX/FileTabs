@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">下载（v1.8.0）</a> · <a href="#快速上手">快速上手</a> · <a href="#常见问题">常见问题</a> · <a href="./CHANGELOG.md">更新日志</a>
+    <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">下载（v1.8.1）</a> · <a href="#快速上手">快速上手</a> · <a href="#常见问题">常见问题</a> · <a href="./CHANGELOG.md">更新日志</a>
   </p>
 </div>
 
@@ -61,13 +61,13 @@ FileTabs 是一款 Windows 10/11 多标签文件管理器。文件列表直接�
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases/latest) 下载最新版本（v1.8.0），支持 Windows 10 / 11 x64。
+从 [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases/latest) 下载最新版本（v1.8.1），支持 Windows 10 / 11 x64。
 
 | 版本 | 下载 | 说明 |
 |---|---|---|
-| **安装版（推荐）** | [`FileTabs-1.8.0-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-setup.exe) | 安装到当前用户目录，不弹 UAC，启动更快。卸载时自动还原文件夹打开方式 |
-| 便携版 | [`FileTabs-1.8.0-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-win-x64.exe) | 单个 exe，自带运行时，下载后直接运行 |
-| 校验文件 | [`FileTabs-1.8.0-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-checksums.sha256) | 用于核对下载文件的 SHA-256 |
+| **安装版（推荐）** | [`FileTabs-1.8.1-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.1/FileTabs-1.8.1-setup.exe) | 安装到当前用户目录，不弹 UAC，启动更快。卸载时自动还原文件夹打开方式 |
+| 便携版 | [`FileTabs-1.8.1-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.1/FileTabs-1.8.1-win-x64.exe) | 单个 exe，自带运行时，下载后直接运行 |
+| 校验文件 | [`FileTabs-1.8.1-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.1/FileTabs-1.8.1-checksums.sha256) | 用于核对下载文件的 SHA-256 |
 
 首次运行时如果出现「Windows 已保护你的电脑」，点**「更多信息」→「仍要运行」**。这是因为项目暂未购买代码签名证书。之后可以在 **设置 → 关于** 里检查更新，更新包会先校验 SHA-256 再安装。
 

@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">Download (v1.8.0)</a> · <a href="#getting-started">Getting started</a> · <a href="#faq">FAQ</a> · <a href="./CHANGELOG.md">Changelog</a>
+    <a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/GEEKCX/FileTabs/releases/latest">Download (v1.8.1)</a> · <a href="#getting-started">Getting started</a> · <a href="#faq">FAQ</a> · <a href="./CHANGELOG.md">Changelog</a>
   </p>
 </div>
 
@@ -63,13 +63,13 @@ FileTabs is a multi-tab file manager for Windows 10/11. The file list is the bui
 
 ## Download and install
 
-Get the latest release (v1.8.0) for Windows 10/11 x64 from [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases/latest).
+Get the latest release (v1.8.1) for Windows 10/11 x64 from [GitHub Releases](https://github.com/GEEKCX/FileTabs/releases/latest).
 
 | Package | Download | Notes |
 |---|---|---|
-| **Installer (recommended)** | [`FileTabs-1.8.0-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-setup.exe) | Per-user install with no UAC prompt and faster startup. Uninstalling restores folder associations |
-| Portable | [`FileTabs-1.8.0-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-win-x64.exe) | A single self-contained exe. Download and run |
-| Checksums | [`FileTabs-1.8.0-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.0/FileTabs-1.8.0-checksums.sha256) | SHA-256 hashes for verifying downloads |
+| **Installer (recommended)** | [`FileTabs-1.8.1-setup.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.1/FileTabs-1.8.1-setup.exe) | Per-user install with no UAC prompt and faster startup. Uninstalling restores folder associations |
+| Portable | [`FileTabs-1.8.1-win-x64.exe`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.1/FileTabs-1.8.1-win-x64.exe) | A single self-contained exe. Download and run |
+| Checksums | [`FileTabs-1.8.1-checksums.sha256`](https://github.com/GEEKCX/FileTabs/releases/download/v1.8.1/FileTabs-1.8.1-checksums.sha256) | SHA-256 hashes for verifying downloads |
 
 If Windows shows *"Windows protected your PC"* on first launch, click **More info → Run anyway**. The project doesn't have a paid code-signing certificate yet. Later updates are available under **Settings → About (关于)** and are checked against their SHA-256 hash before installing.
 
