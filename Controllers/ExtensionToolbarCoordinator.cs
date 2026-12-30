@@ -139,9 +139,9 @@ internal sealed class ExtensionToolbarCoordinator
             return;
         }
 
-        if (feature.Id == "quick-look" && !enabled && _window.FileCommandCoordinator.QuickLookWindow is { } preview)
+        if (feature.Id == "quick-look" && !enabled)
         {
-            preview.Close();
+            _window.FileCommandCoordinator.CloseQuickLook();
         }
 
         if (!enabled && _extensionWindows.Remove(feature.Id, out var host))

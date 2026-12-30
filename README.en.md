@@ -74,7 +74,7 @@ Open the **Extensions** menu in the top-right toolbar to toggle 7 built-in produ
 - **Folder Inventory**: Export the current directory (optionally recursive) to CSV, Markdown, or JSON in the background.
 - **Folder Cleanup**: Scan for empty folders, the largest N files, and stale files; all deletions go safely to the Recycle Bin.
 - **NekoDrop Send**: Clicking the extension launches your local [NekoDrop](https://github.com/zheznanohana/nekodrop); selected files or folders are handed over via `nekodrop.exe --send`, while with no selection it opens the NekoDrop main window directly. Transfers use AirDrop, Quick Share, Xiaomi / OPPO / Huawei Share, or LocalSend. NekoDrop must be installed separately; a download link is offered when it isn't found.
-- **QuickLook (`Ctrl+Q`)**: Instant overlay preview for images and text files, with OneDrive cloud-placeholder guards so online-only files are never accidentally downloaded.
+- **QuickLook (`Ctrl+Q`)**: Uses the locally running QuickLook app when available (also triggered by `Space`), and otherwise falls back to a built-in overlay for images and text files. OneDrive cloud-placeholder guards keep online-only files from being accidentally downloaded.
 - **DropPoint (`Shift+CapsLock`)**: Summon a temporary drag-and-drop shelf on the active monitor to stage files across apps (browsers, chat clients, etc.).
 
 ### Performance, Theme & Polish
@@ -97,6 +97,7 @@ Open the **Extensions** menu in the top-right toolbar to toggle 7 built-in produ
 | `Ctrl+H` | Navigation history |
 | `Ctrl+Shift+C` / `Ctrl+Shift+M` | Copy / move selection to the other pane (dual pane) |
 | `Ctrl+Q` | QuickLook preview (when enabled) |
+| `Space` | Preview with the local QuickLook app (when enabled and QuickLook is running) |
 | `Shift+CapsLock` | Summon DropPoint shelf (when enabled) |
 | `Ctrl+R` / `F5` | Native refresh on the focused pane |
 

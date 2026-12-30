@@ -51,7 +51,11 @@ internal sealed class FileCommandCoordinator
     /// <summary>焦点窗格：副窗格的 shell 视图持焦点时是副窗格，否则是激活标签。</summary>
     private BrowserTab? FocusedTab => _window.DualPaneController.FocusedTab;
 
-    internal FileCommandCoordinator(MainWindow window) => _window = window;
+    internal FileCommandCoordinator(MainWindow window)
+    {
+        _window = window;
+        window.Closed += (_, _) => CloseExternalQuickLook();
+    }
 
     /// <summary>当前打开的快速预览窗；关闭 QuickLook 扩展时要顺手关掉它。</summary>
     internal QuickLookWindow? QuickLookWindow => _quickLookWindow;
@@ -89,6 +93,7 @@ internal sealed class FileCommandCoordinator
         var snapshot = CaptureFocusedSelectionSnapshot();
         ApplySelectionButtons(snapshot);
         ApplyStatusBarSnapshot(snapshot);
+        FollowSelectionInExternalQuickLook(snapshot);
     }
 
     private void ApplySelectionButtons(ShellSelectionSnapshot snapshot)
@@ -571,10 +576,16 @@ internal sealed class FileCommandCoordinator
         => TransferFocusedSelectionToOtherPane(move: true);
 
     private QuickLookWindow? _quickLookWindow;
+    // 最近一次交给本机 QuickLook 的路径与所在目录。管道是单向的，
+    // 用户在 QuickLook 里自行关闭后这里仍有值，此时 Switch/Close 都是空操作。
+    private string? _externalQuickLookPath;
+    private string? _externalQuickLookFolder;
+    private bool _quickLookHandoffPending;
 
     /// <summary>
     /// 快速预览只处理单选的真实文件系统项；多选或虚拟项直接不响应，
-    /// 避免预览了一个用户没预期的对象。
+    /// 避免预览了一个用户没预期的对象。本机 QuickLook 在运行时交给它，
+    /// 否则回退到内置预览。
     /// </summary>
     internal void ShowQuickLookForFocusedSelection(bool showHint = false)
     {
@@ -593,7 +604,108 @@ internal sealed class FileCommandCoordinator
             return;
         }
 
-        var window = new QuickLookWindow(paths[0]) { Owner = _window };
+        _ = ShowQuickLookAsync(paths[0]);
+    }
+
+    private async Task ShowQuickLookAsync(string path)
+    {
+        if (_quickLookHandoffPending) return;
+        _quickLookHandoffPending = true;
+        var folder = FocusedTab?.CurrentPath;
+        QuickLookHandoff handoff;
+        try
+        {
+            handoff = await QuickLookClient.ToggleAsync(path);
+        }
+        catch (Exception ex)
+        {
+            AppStorage.Log($"QuickLook handoff failed, falling back to built-in: {ex.GetType().Name}: {ex.Message}");
+            handoff = QuickLookHandoff.Unavailable;
+        }
+        finally
+        {
+            _quickLookHandoffPending = false;
+        }
+
+        if (_isClosing || !AppSettings.Current.IsExtensionEnabled("quick-look"))
+        {
+            if (handoff == QuickLookHandoff.Sent) QuickLookClient.ClosePreview();
+            return;
+        }
+
+        if (handoff == QuickLookHandoff.Sent)
+        {
+            _externalQuickLookPath = path;
+            _externalQuickLookFolder = folder;
+            return;
+        }
+
+        CloseExternalQuickLook();
+        ShowBuiltInQuickLook(path, externalMissing: handoff == QuickLookHandoff.Unavailable);
+    }
+
+    internal void CloseQuickLook()
+    {
+        _quickLookWindow?.Close();
+        CloseExternalQuickLook();
+    }
+
+    private void CloseExternalQuickLook()
+    {
+        if (_externalQuickLookPath is null) return;
+        _externalQuickLookPath = null;
+        _externalQuickLookFolder = null;
+        QuickLookClient.ClosePreview();
+    }
+
+    /// <summary>QuickLook 不认识 FileTabs 窗口，选中跟随要由这里转发。</summary>
+    private void FollowSelectionInExternalQuickLook(ShellSelectionSnapshot snapshot)
+    {
+        if (_externalQuickLookPath is null || FocusedTab is not { } tab) return;
+        if (!string.Equals(tab.CurrentPath, _externalQuickLookFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            CloseExternalQuickLook();
+            return;
+        }
+        if (snapshot.SelectedCount != 1 || !snapshot.HasAnyFileSystemItem) return;
+        var paths = SelectedShellPaths();
+        if (paths.Count != 1 || paths[0] == _externalQuickLookPath) return;
+        _externalQuickLookPath = paths[0];
+        QuickLookClient.SwitchTo(paths[0]);
+    }
+
+    internal void AttachQuickLookKeys(BrowserTab tab)
+    {
+        tab.FileListKeyHandler = vk => HandleQuickLookKey(tab, vk);
+    }
+
+    /// <summary>
+    /// 在 shell 子类过程里同步调用，返回 true 表示吞掉这个键。
+    /// 只有本机 QuickLook 在运行时才接管空格；Esc 与回车只顺带关闭预览。
+    /// </summary>
+    private bool HandleQuickLookKey(BrowserTab tab, int vk)
+    {
+        if (vk != QuickLookClient.VkSpace)
+        {
+            if (_externalQuickLookPath is not null) CloseExternalQuickLook();
+            return false;
+        }
+
+        if (!ReferenceEquals(tab, FocusedTab)
+            || !AppSettings.Current.IsExtensionEnabled("quick-look")
+            || !QuickLookClient.IsAvailable())
+        {
+            return false;
+        }
+        var snapshot = CaptureFocusedSelectionSnapshot();
+        if (snapshot.SelectedCount != 1 || !snapshot.HasAnyFileSystemItem) return false;
+        _window.Dispatcher.BeginInvoke(new Action(() => ShowQuickLookForFocusedSelection()));
+        return true;
+    }
+
+    private void ShowBuiltInQuickLook(string path, bool externalMissing)
+    {
+        var window = new QuickLookWindow(path, externalMissing) { Owner = _window };
         _quickLookWindow = window;
         window.Closed += (_, _) =>
         {

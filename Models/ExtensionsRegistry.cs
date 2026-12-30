@@ -135,7 +135,7 @@ public static class ExtensionsRegistry
         Register(new ExtensionFeature(
             "quick-look",
             "QuickLook 快速预览",
-            "单选文件一键预览图片与文本（Ctrl+Q）。",
+            "优先调用本机 QuickLook 预览（空格 / Ctrl+Q），未运行时用内置预览。",
             LucideIconKind.Eye,
             ExtensionPresentation.Custom));
     }

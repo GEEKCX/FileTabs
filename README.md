@@ -74,7 +74,7 @@ Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常�
 - **目录清单**：后台扫描当前目录并导出为 CSV、Markdown 或 JSON。
 - **目录清理**：一键找出空文件夹、体积最大的 N 个文件与长期未修改文件，删除统一进回收站。
 - **NekoDrop 互传**：点击即启动本机 [NekoDrop](https://github.com/zheznanohana/nekodrop)；当前有选中的文件或文件夹时通过 `nekodrop.exe --send` 交给它发送，没有选中项时直接打开 NekoDrop 主界面，传输通过 AirDrop、Quick Share、小米 / OPPO / 华为互传或 LocalSend 完成；需先安装 NekoDrop，未安装时提供下载页入口。
-- **QuickLook（`Ctrl+Q`）**：浮层预览图片与文本，自动识别 OneDrive 云端占位文件，不会误触发按需下载。
+- **QuickLook（`Ctrl+Q`）**：优先调用本机运行中的 QuickLook（也可用空格触发），未运行时用内置浮层预览图片与文本；自动识别 OneDrive 云端占位文件，不会误触发按需下载。
 - **DropPoint（`Shift+CapsLock`）**：在光标所在屏幕唤起临时拖放中转点，方便跨窗口拖拽到微信、浏览器上传框等目标。
 
 ### 性能、视觉与系统细节
@@ -97,6 +97,7 @@ Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常�
 | `Ctrl+H` | 浏览历史 |
 | `Ctrl+Shift+C` / `Ctrl+Shift+M` | 复制 / 移动选中项到另一窗格（双栏） |
 | `Ctrl+Q` | QuickLook 快速预览（开启扩展后） |
+| `Space` | 用本机 QuickLook 预览（开启扩展且 QuickLook 运行中） |
 | `Shift+CapsLock` | 唤起 DropPoint 拖放中转（开启扩展后） |
 | `Ctrl+R` / `F5` | 原生刷新当前焦点窗格 |
 

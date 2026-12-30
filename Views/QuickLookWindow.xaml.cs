@@ -20,10 +20,14 @@ public partial class QuickLookWindow : Window
     private readonly CancellationTokenSource _cts = new();
     private bool _closed;
 
-    public QuickLookWindow(string path)
+    public QuickLookWindow(string path, bool externalMissing = false)
     {
         InitializeComponent();
         _path = path;
+        if (externalMissing)
+        {
+            FooterText.Text = "未检测到本机 QuickLook，当前使用内置预览 · Esc 或 Ctrl+Q 关闭";
+        }
         var workArea = SystemParameters.WorkArea;
         Width = Math.Min(960, workArea.Width * 0.9);
         Height = Math.Min(680, workArea.Height * 0.9);

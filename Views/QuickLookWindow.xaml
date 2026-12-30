@@ -109,6 +109,7 @@
             </Border>
 
             <TextBlock Grid.Row="2"
+                       x:Name="FooterText"
                        Text="Esc 或 Ctrl+Q 关闭"
                        Foreground="#66FFFFFF"
                        FontSize="11"

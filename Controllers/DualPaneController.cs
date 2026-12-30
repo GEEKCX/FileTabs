@@ -318,6 +318,7 @@ internal sealed class DualPaneController
         tab.ShortcutRequested += _window.ShortcutRouter.HandleShellDirectionShortcut;
         // Ctrl+T/W/F/L… 是窗口级动作，与主窗格共用同一入口。
         tab.ShellShortcutRequested += _window.ShortcutRouter.HandleShellShortcut;
+        _window.FileCommandCoordinator.AttachQuickLookKeys(tab);
         // 副窗格的选中变化同样要刷状态栏与文件按钮（焦点在副窗格时）。
         tab.SelectionStateChanged += (_, _) =>
         {

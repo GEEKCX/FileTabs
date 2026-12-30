@@ -243,6 +243,7 @@ internal sealed class TabStripController
         // Ctrl shortcuts have the same problem, one step worse: the shell also
         // binds most of the same chords, so BrowserTab reports and swallows.
         tab.ShellShortcutRequested += _window.ShortcutRouter.HandleShellShortcut;
+        _window.FileCommandCoordinator.AttachQuickLookKeys(tab);
         // 主窗格的 shell 视图拿到键盘焦点（WM_SETFOCUS）时清掉副窗格焦点
         // 标记；双栏下焦点来回移动靠这条路径保持 FocusedTab 正确。
         tab.ShellFocusEntered += (_, _) => _window.DualPaneController.OnPrimaryShellFocusEntered();

@@ -143,6 +143,27 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public event Action<int, bool>? ShellShortcutRequested;
 
     /// <summary>
+    /// 文件列表里无修饰键的空格、Esc、回车，在消息预处理阶段同步询问；
+    /// 返回 true 时吞掉该键。
+    /// </summary>
+    internal Func<int, bool>? FileListKeyHandler
+    {
+        get => _fileListKeyHandler;
+        set
+        {
+            _fileListKeyHandler = value;
+            if (_fileListKeyHookInstalled) return;
+            _fileListKeyHookInstalled = true;
+            // shell 会在 TranslateAccelerator 里先吃掉部分按键，子类过程看不到，
+            // 所以在消息预处理阶段观察。
+            System.Windows.Interop.ComponentDispatcher.ThreadPreprocessMessage += PreprocessFileListKey;
+        }
+    }
+
+    private Func<int, bool>? _fileListKeyHandler;
+    private static bool _fileListKeyHookInstalled;
+
+    /// <summary>
     /// 视图模式被显式设置时上报（菜单、Ctrl+滚轮、按文件夹恢复都走这里）。
     /// MainWindow 用它把「这个文件夹用哪种视图」写进 settings，实现按文件夹记忆。
     /// </summary>
@@ -1343,6 +1364,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private const uint WmMouseWheel = 0x020A;
     private const uint WmSysKeyDown = 0x0104;
     private const uint WmKeyDown = 0x0100;
+    private const uint WmKeyUp = 0x0101;
+    private long _lastTypingAt = long.MinValue / 2;
+    private bool _spaceSwallowed;
     private const uint WmSetFocus = 0x0007;
     private const int VkControl = 0x11;
     private const int VkLeft = 0x25;
@@ -1637,6 +1661,54 @@ public sealed class BrowserTab : INotifyPropertyChanged
         }
 
         return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    private static void PreprocessFileListKey(ref System.Windows.Interop.MSG msg, ref bool handled)
+    {
+        if (handled || msg.message is not ((int)WmKeyDown or (int)WmKeyUp)) return;
+        if (!ShellSubclassOwners.TryGetValue(msg.hwnd, out var tab) || tab._fileListKeyHandler is null) return;
+        // 预处理阶段吞掉 WM_KEYDOWN 后不会再生成 WM_CHAR。
+        handled = tab.HandleFileListKey(msg.hwnd, (uint)msg.message, (int)msg.wParam.ToInt64(),
+            (GetKeyState(VkControl) & 0x8000) != 0, (msg.lParam.ToInt64() & (1L << 30)) != 0);
+    }
+
+    private bool HandleFileListKey(IntPtr hwnd, uint msg, int vk, bool ctrlHeld, bool isRepeat)
+    {
+        if (msg == WmKeyUp)
+        {
+            if (vk != QuickLookClient.VkSpace || !_spaceSwallowed) return false;
+            _spaceSwallowed = false;
+            return true;
+        }
+
+        if (ctrlHeld) return false;
+        if (QuickLookClient.IsTypingKey(vk))
+        {
+            _lastTypingAt = Environment.TickCount64;
+            return false;
+        }
+        if (vk is not (QuickLookClient.VkSpace or QuickLookClient.VkEscape or QuickLookClient.VkReturn)) return false;
+
+        if (vk == QuickLookClient.VkSpace)
+        {
+            if (isRepeat) return _spaceSwallowed;
+            _spaceSwallowed = false;
+            var now = Environment.TickCount64;
+            if (!QuickLookClient.IsPreviewSpace(now, _lastTypingAt))
+            {
+                _lastTypingAt = now;
+                return false;
+            }
+        }
+        else if (isRepeat)
+        {
+            return false;
+        }
+
+        if ((GetKeyState(VkShift) & 0x8000) != 0 || !IsFileListWindowHandle(hwnd)) return false;
+        var swallow = FileListKeyHandler?.Invoke(vk) == true;
+        if (vk == QuickLookClient.VkSpace) _spaceSwallowed = swallow;
+        return swallow;
     }
 
     /// <summary>
