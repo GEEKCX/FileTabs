@@ -1,49 +1,18 @@
-using System.Collections.ObjectModel;
-using System.Globalization;
-using System.IO;
-using System.IO.Enumeration;
-using System.Runtime.InteropServices;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Shell;
 using System.Windows.Threading;
-using System.Diagnostics;
-using Microsoft.WindowsAPICodePack.Controls;
 using Microsoft.WindowsAPICodePack.Shell;
-// WinForms (UseWindowsForms) and WPF both define these names; WPF wins here.
-using DataFormats = System.Windows.DataFormats;
-using DragDropEffects = System.Windows.DragDropEffects;
-using DragEventArgs = System.Windows.DragEventArgs;
-using KeyEventArgs = System.Windows.Input.KeyEventArgs;
-using MessageBox = System.Windows.MessageBox;
-using Point = System.Windows.Point;
-using Button = System.Windows.Controls.Button;
-using MenuItem = System.Windows.Controls.MenuItem;
-using TextBlock = System.Windows.Controls.TextBlock;
-using StackPanel = System.Windows.Controls.StackPanel;
-using Clipboard = System.Windows.Clipboard;
-using ContextMenu = System.Windows.Controls.ContextMenu;
-using MessageBoxButton = System.Windows.MessageBoxButton;
-using MessageBoxResult = System.Windows.MessageBoxResult;
-using Wpf.Ui.Controls;
 
 namespace FileTabs;
 
 /// <summary>
-/// 导航历史：history.json 的加载、记录与节流落盘，"最近访问"下拉与历史记录
-/// 抽屉。新的在前；地址栏补全、命令面板与集成 API 都只读这份列表。
+/// 导航历史：history.json 的加载、记录与节流落盘，以及历史记录浮层。
+/// 新的在前；地址栏补全、命令面板与集成 API 都只读这份列表。
 /// </summary>
-internal sealed class NavigationHistory
+internal sealed class NavigationHistory : IHistoryHost
 {
     private readonly MainWindow _window;
 
-    // 只读别名：激活标签由标签条持有；关掉历史抽屉时若没有激活标签要回到第一个。
     private BrowserTab? _active => _window.TabStripController.Active;
-    private ObservableCollection<BrowserTab> _tabs => _window.TabStripController.Tabs;
     private bool _isClosing => _window.IsClosing;
 
     internal NavigationHistory(MainWindow window)
@@ -54,6 +23,9 @@ internal sealed class NavigationHistory
 
     /// <summary>导航历史（新的在前）；其它领域只读它，记录一律走 RecordRecentLocation。</summary>
     internal List<RecentLocation> RecentLocations => _recentLocations;
+
+    /// <summary>按常用度排序的历史，给地址栏补全和命令面板用。</summary>
+    internal List<RecentLocation> RankedLocations => HistoryLogic.RankByUsage(_recentLocations, DateTime.Now);
 
     /// <summary>
     /// 退出/崩溃前把 1 秒节流里挂着的最后一次历史写入落盘。
@@ -108,29 +80,20 @@ internal sealed class NavigationHistory
                 _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                 {
                     if (_isClosing) return;
-                    // 启动期间用户可能已经导航并记录了新的位置，保留较新的记录。
-                    if (_recentLocations.Count == 0)
-                    {
-                        _recentLocations.AddRange(loaded);
-                    }
-                    else
-                    {
-                        var existing = new HashSet<string>(
-                            _recentLocations.Select(r => r.Path),
-                            StringComparer.OrdinalIgnoreCase);
-                        foreach (var item in loaded)
-                        {
-                            if (existing.Add(item.Path)) _recentLocations.Add(item);
-                        }
-                        _recentLocations.Sort((a, b) => b.VisitedAt.CompareTo(a.VisitedAt));
-                    }
+                    // 启动期间用户可能已经导航并记录了新的位置，保留较新的记录并累加次数。
+                    HistoryLogic.Merge(_recentLocations, loaded, DateTime.Now);
                     _historyLoaded = true;
                     if (_dirtyBeforeLoad)
                     {
                         _dirtyBeforeLoad = false;
                         FlushRecentLocations();
                     }
-                    RefreshRecentLocationsDropdown();
+                    if (_panel is not null)
+                    {
+                        RebuildEntries();
+                        _panel.Refresh();
+                        ProbeInBackground();
+                    }
                 }));
             }, TaskScheduler.Default);
     }
@@ -141,26 +104,23 @@ internal sealed class NavigationHistory
     {
         var path = location?.ParsingName;
         if (string.IsNullOrWhiteSpace(path)) return;
+        if (!BreadcrumbCollapse.IsFileSystemPath(path))
+            AddressOmniboxController.RememberShellName(path, location!.Name);
+        Record(path);
+    }
 
-        if (_recentLocations.Count > 0 &&
-            string.Equals(_recentLocations[0].Path, path, StringComparison.OrdinalIgnoreCase) &&
-            DateTime.Now - _recentLocations[0].VisitedAt < TimeSpan.FromSeconds(2))
-        {
-            _recentLocations[0] = new RecentLocation { Path = path, VisitedAt = DateTime.Now };
-            // 时间戳变了也要落盘，否则重启后这条记录的排序时间还是旧的。
-            if (!_historySaveTimer.IsEnabled) _historySaveTimer.Start();
-            return;
-        }
-
-        _recentLocations.RemoveAll(item =>
-            string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
-        _recentLocations.Insert(0, new RecentLocation { Path = path, VisitedAt = DateTime.Now });
-        if (_recentLocations.Count > 500) _recentLocations.RemoveRange(500, _recentLocations.Count - 500);
-        // At most one write per second; the popup rebuilds on open instead of
+    private void Record(string path)
+    {
+        HistoryLogic.Record(_recentLocations, path, DateTime.Now);
+        _missing.Remove(HistoryLogic.Key(path));
+        // At most one write per second; the panel rebuilds on open instead of
         // on every navigation.
         if (!_historySaveTimer.IsEnabled) _historySaveTimer.Start();
-        if (_window.RecentLocationsPopup.IsOpen) RefreshRecentLocationsDropdown();
-        if (_window.HistoryPanel.Visibility == Visibility.Visible) RefreshHistoryPage();
+        if (_panel is not null)
+        {
+            RebuildEntries();
+            _panel.Refresh(keepSelection: true);
+        }
     }
 
     private void FlushRecentLocations()
@@ -174,187 +134,254 @@ internal sealed class NavigationHistory
         AppStorage.SaveRecentLocationsAsync(_recentLocations);
     }
 
-    // Chrome-style access-history window: matches the recent-items dropdown,
-    // but exposes the whole local list with a simple path filter.
-    private void RefreshRecentLocationsDropdown()
-    {
-        _window.RecentLocationsList.ItemsSource = _recentLocations
-            .Take(10)
-            .Select(item => new RecentLocationDisplay(item))
-            .ToList();
-    }
+    // ---------- 浮层 ----------
+
+    private HistoryWindow? _panel;
+    private CancellationTokenSource? _probe;
+    private long _dismissedAt;
+    private bool _secondary;
+    private List<HistoryEntry> _entries = new();
+    private List<HistoryEntry> _closed = new();
+    private HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _bookmarks = new(StringComparer.OrdinalIgnoreCase);
+    // 上次检查的结果留着，再次打开时不必等后台检查。
+    private HashSet<string> _missing = new(StringComparer.OrdinalIgnoreCase);
+
+    internal bool IsPanelOpen => _panel is not null;
 
     internal void RecentLocationsButton_Click(object sender, RoutedEventArgs e)
     {
-        RefreshRecentLocationsDropdown();
-        _window.RecentLocationsPopup.IsOpen = true;
+        // 点按钮时面板已经因失去焦点而关闭，这一下就是“收起”。
+        if (sender is not System.Windows.Controls.MenuItem
+            && Environment.TickCount64 - _dismissedAt < 400) return;
+        ToggleHistoryPage();
     }
 
-    private void OpenSelectedRecentLocation()
+    internal void ShowHistoryPage(BrowserTab? source = null)
     {
-        if (_window.RecentLocationsList.SelectedItem is not RecentLocationDisplay item) return;
-        _window.RecentLocationsPopup.IsOpen = false;
-        _window.TabStripController.OpenFolderTab(item.Path);
-        // 弹层关闭后焦点还留在列表/按钮上，文件视图收不到快捷键；归还。
-        _window.FileCommandCoordinator.FocusActiveShellView();
-    }
-
-    internal void RecentLocationsList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton != MouseButton.Left) return;
-        OpenSelectedRecentLocation();
-    }
-
-    internal void RecentLocationsList_PreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        switch (e.Key)
+        if (_isClosing || !_window.IsVisible) return;
+        if (_panel is not null)
         {
-            case Key.Enter:
-                OpenSelectedRecentLocation();
-                e.Handled = true;
-                break;
-            case Key.Escape:
-                _window.RecentLocationsPopup.IsOpen = false;
-                e.Handled = true;
-                break;
+            _panel.Activate();
+            return;
         }
-    }
+        var panes = _window.DualPaneController;
+        _secondary = source is not null
+            ? panes.IsSecondPaneDisplayed && ReferenceEquals(source, panes.Secondary)
+            : panes.IsSecondaryFocused;
 
-    internal void RecentLocationsOpenFullPage_Click(object sender, RoutedEventArgs e)
-    {
-        _window.RecentLocationsPopup.IsOpen = false;
-        ShowHistoryPage();
-    }
+        _open = new HashSet<string>(
+            _window.TabStripController.Tabs.Select(tab => HistoryLogic.Key(tab.CurrentPath)),
+            StringComparer.OrdinalIgnoreCase);
+        if (!_secondary && panes.IsSecondPaneDisplayed && panes.Secondary is { } side)
+            _open.Add(HistoryLogic.Key(side.CurrentPath));
+        _bookmarks = new HashSet<string>(
+            _window.BookmarkController.Items.Select(b => HistoryLogic.Key(b.Path)),
+            StringComparer.OrdinalIgnoreCase);
+        _closed = _window.SessionCoordinator.RecentlyClosed
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .DistinctBy(HistoryLogic.Key, StringComparer.OrdinalIgnoreCase)
+            .Take(3)
+            .Select(path => Describe(path, default))
+            .ToList();
+        RebuildEntries();
 
-    internal void ShowHistoryPage()
-    {
-        _window.RecentLocationsPopup.IsOpen = false;
-        // Keep the file view mounted; the drawer takes the bottom 45%.
-        _window.HistoryRow.Height = new GridLength(45, GridUnitType.Star);
-        _window.BodyRow.Height = new GridLength(55, GridUnitType.Star);
-        _window.EnsureHistoryPanel();
-        _window.HistoryPanel.Visibility = Visibility.Visible;
-        RefreshHistoryPage();
-        // 首次打开时面板刚创建，模板还没展开，不先布局就拿不到焦点。
-        _window.HistoryPanel.UpdateLayout();
-        _window.HistorySearchBox.Focus();
+        var panel = new HistoryWindow(this)
+        {
+            Owner = _window,
+            IsToggleKey = (modifiers, key) => _window.ShortcutRouter.IsShortcut(ShortcutAction.History, modifiers, key),
+        };
+        panel.PlaceOver(_window.BodyGrid);
+        panel.Closed += (_, _) => OnPanelClosed(panel);
+        _panel = panel;
+        panel.Show();
+        panel.Activate();
+        ProbeInBackground();
     }
 
     /// <summary>Ctrl+H 再按一次收起历史记录。</summary>
     internal void ToggleHistoryPage()
     {
-        if (_window.HistoryPanel.Visibility == Visibility.Visible) CloseHistoryPage();
+        if (_panel is not null) _panel.Dismiss();
         else ShowHistoryPage();
     }
 
-    private void CloseHistoryPage()
+    internal void CloseHistoryPage() => _panel?.Dismiss();
+
+    private void OnPanelClosed(HistoryWindow panel)
     {
-        var hadFocus = _window.HistoryPanel.IsKeyboardFocusWithin;
-        _window.BodyRow.Height = new GridLength(1, GridUnitType.Star);
-        _window.HistoryRow.Height = new GridLength(0);
-        _window.HistoryPanel.Visibility = Visibility.Collapsed;
-        if (_window.HistoryPanelCreated)
+        if (ReferenceEquals(_panel, panel)) _panel = null;
+        _probe?.Cancel();
+        _probe = null;
+        _entries = new();
+        _closed = new();
+        if (_isClosing) return;
+
+        if (panel.PendingUndo is { } undo)
+            _window.ShowStatusHint(undo.Message, "撤销", () => ((IHistoryHost)this).Restore(undo.Removed));
+
+        if (panel.ClosedByDeactivation)
         {
-            _window.HistorySearchBox.Clear();
-            _window.HistoryItems.ItemsSource = null;
+            _dismissedAt = Environment.TickCount64;
+            return;
         }
-        if (_active is null && _tabs.Count > 0) _window.TabStripController.ActivateTab(_tabs[0]);
-        if (hadFocus) _window.FileCommandCoordinator.FocusFocusedShellView();
+        _window.Activate();
+        _window.DualPaneController.FocusPane(_secondary);
     }
 
-    internal void HistoryPageClose_Click(object sender, RoutedEventArgs e) => CloseHistoryPage();
+    private BrowserTab? TargetTab => _secondary ? _window.DualPaneController.Secondary ?? _active : _active;
 
-    private static string RecentLocationTimeText(DateTime visitedAt)
+    private static HistoryEntry Describe(string path, DateTime visitedAt)
+        => HistoryLogic.Describe(path, visitedAt,
+            BreadcrumbCollapse.IsFileSystemPath(path) ? null : AddressOmniboxController.KnownShellName(path));
+
+    private void RebuildEntries()
     {
-        var today = DateTime.Today;
-        if (visitedAt.Date == today) return visitedAt.ToString("HH:mm");
-        if (visitedAt.Date == today.AddDays(-1)) return $"昨天 {visitedAt:HH:mm}";
-        return visitedAt.ToString("yyyy-MM-dd HH:mm");
+        var current = TargetTab?.CurrentPath;
+        _entries = _recentLocations
+            .Where(item => !HistoryLogic.SamePath(item.Path, current))
+            .Select(item => Describe(item.Path, item.VisitedAt))
+            .ToList();
     }
 
-    private void RefreshHistoryPage()
+    private async void ProbeInBackground()
     {
-        var query = _window.HistorySearchBox.Text.Trim();
-        var matches = string.IsNullOrEmpty(query)
-            ? _recentLocations.ToList()
-            : _recentLocations.Where(item =>
-                item.Path.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
-        _window.HistoryItems.ItemsSource = matches.Select(item => new RecentLocationDisplay(item)).ToList();
-        _window.HistoryEmptyHint.Visibility = matches.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    internal void HistorySearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
-    {
-        RefreshHistoryPage();
-    }
-
-    internal void HistorySearchBox_KeyDown(object sender, KeyEventArgs e)
-    {
-        switch (e.Key)
+        _probe?.Cancel();
+        var probe = _probe = new CancellationTokenSource();
+        var panel = _panel;
+        var paths = _entries.Select(entry => entry.Path).ToList();
+        var unnamed = _entries.Concat(_closed)
+            .Where(entry => !entry.IsFileSystem && entry.Name == entry.Path)
+            .Select(entry => entry.Path).Distinct().ToList();
+        try
         {
-            case Key.Down when _window.HistoryItems.Items.Count > 0:
-                _window.HistoryItems.Focus();
-                _window.HistoryItems.SelectedIndex = 0;
-                e.Handled = true;
-                break;
-            case Key.Enter when _window.HistoryItems.Items.Count > 0:
-                _window.HistoryItems.SelectedIndex = 0;
-                OpenSelectedHistoryItem();
-                e.Handled = true;
-                break;
-            case Key.Escape:
-                CloseHistoryPage();
-                e.Handled = true;
-                break;
+            var missing = await Task.Run(() => HistoryLogic.FindMissing(paths, probe.Token));
+            if (probe.IsCancellationRequested || panel is null || !ReferenceEquals(panel, _panel)) return;
+            _missing = missing;
+            panel.RefreshMissing();
+
+            if (unnamed.Count == 0) return;
+            var resolved = await Task.Run(() => unnamed.Count(path =>
+                !probe.IsCancellationRequested && AddressOmniboxController.ResolveCachedShellName(path) is not null));
+            if (resolved == 0 || probe.IsCancellationRequested || !ReferenceEquals(panel, _panel)) return;
+            RebuildEntries();
+            panel.Refresh(keepSelection: true);
         }
-    }
-
-    private void OpenSelectedHistoryItem()
-    {
-        if (_window.HistoryItems.SelectedItem is not RecentLocationDisplay item) return;
-        CloseHistoryPage();
-        _window.TabStripController.OpenFolderTab(item.Path);
-    }
-
-    internal void HistoryItems_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton != MouseButton.Left) return;
-        OpenSelectedHistoryItem();
-    }
-
-    internal void HistoryItems_PreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        switch (e.Key)
+        catch (Exception ex)
         {
-            case Key.Enter:
-                OpenSelectedHistoryItem();
-                e.Handled = true;
-                break;
-            case Key.Escape:
-                CloseHistoryPage();
-                e.Handled = true;
-                break;
+            AppStorage.Log($"History probe failed: {ex.Message}");
         }
     }
 
-    private sealed record RecentLocationDisplay
+    // ---------- IHistoryHost ----------
+
+    IReadOnlyList<HistoryEntry> IHistoryHost.Entries => _entries;
+    IReadOnlyList<HistoryEntry> IHistoryHost.RecentlyClosed => _closed;
+    bool IHistoryHost.HasHistory => _recentLocations.Count > 0;
+    bool IHistoryHost.InSecondaryPane => _secondary;
+    bool IHistoryHost.IsOpen(string path) => _open.Contains(HistoryLogic.Key(path));
+    bool IHistoryHost.IsBookmarked(string path) => _bookmarks.Contains(HistoryLogic.Key(path));
+    bool IHistoryHost.IsMissing(string path) => _missing.Contains(HistoryLogic.Key(path));
+
+    void IHistoryHost.Open(HistoryEntry entry, HistoryOpenMode mode)
     {
-        public RecentLocationDisplay(RecentLocation location)
+        if (_isClosing) return;
+        var path = entry.Path;
+        var tabs = _window.TabStripController;
+        var panes = _window.DualPaneController;
+        switch (mode)
         {
-            Path = location.Path;
-            VisitedAt = location.VisitedAt;
+            case HistoryOpenMode.NewTab:
+                OpenNewTab(path);
+                return;
+            case HistoryOpenMode.OtherPane:
+                if (_secondary)
+                {
+                    if (!HistoryLogic.SamePath(_active?.CurrentPath, path)) panes.HoldSecondaryOnce();
+                    NavigatePrimary(path);
+                }
+                else
+                {
+                    panes.OpenInSecondary(path);
+                    if (panes.IsSecondPaneDisplayed) Record(path);
+                }
+                return;
+            case HistoryOpenMode.Default:
+                if (tabs.Tabs.FirstOrDefault(tab => HistoryLogic.SamePath(tab.CurrentPath, path)) is { } existing)
+                {
+                    panes.FocusPane(false);
+                    tabs.ActivateTabFromKeyboard(existing);
+                    Record(path);
+                    return;
+                }
+                if (!_secondary && panes.IsSecondPaneDisplayed
+                    && HistoryLogic.SamePath(panes.Secondary?.CurrentPath, path))
+                {
+                    panes.FocusPane(true);
+                    Record(path);
+                    return;
+                }
+                break;
         }
 
-        public string Path { get; }
-        public DateTime VisitedAt { get; }
-        public string DisplayTitle => AddressOmniboxController.ShellDisplayName(Path, TryShellName(Path));
-        public string VisitedAtText => RecentLocationTimeText(VisitedAt);
-
-        private static string? TryShellName(string path)
+        if (_secondary && panes.IsSecondPaneDisplayed)
         {
-            if (path.Length >= 2 && char.IsLetter(path[0]) && path[1] == ':') return null;
-            return AddressOmniboxController.ResolveCachedShellName(path);
+            panes.NavigateSecondaryTo(path);
+            panes.FocusPane(true);
         }
+        else NavigatePrimary(path);
+    }
+
+    private void NavigatePrimary(string path)
+    {
+        if (_active is null)
+        {
+            OpenNewTab(path);
+            return;
+        }
+        _window.DualPaneController.FocusPane(false);
+        _window.AddressOmniboxController.NavigateActive(path);
+        _window.TabStripController.FocusActiveWhenReady();
+    }
+
+    private void OpenNewTab(string path)
+    {
+        _window.DualPaneController.OnPrimaryShellFocusEntered();
+        _window.TabStripController.OpenTabsBesideActive([path]);
+    }
+
+    void IHistoryHost.Reopen(HistoryEntry entry)
+    {
+        if (_isClosing) return;
+        _window.DualPaneController.OnPrimaryShellFocusEntered();
+        _window.SessionCoordinator.ReopenClosedTab(entry.Path);
+        _window.TabStripController.FocusActiveWhenReady();
+    }
+
+    bool IHistoryHost.ToggleBookmark(HistoryEntry entry)
+    {
+        var added = _window.BookmarkController.ToggleBookmark(entry.Path, entry.Name);
+        if (added) _bookmarks.Add(HistoryLogic.Key(entry.Path));
+        else _bookmarks.Remove(HistoryLogic.Key(entry.Path));
+        return added;
+    }
+
+    List<RecentLocation> IHistoryHost.Remove(Func<RecentLocation, bool> match)
+    {
+        var removed = HistoryLogic.Remove(_recentLocations, match);
+        if (removed.Count > 0) AfterEdit();
+        return removed;
+    }
+
+    void IHistoryHost.Restore(IReadOnlyList<RecentLocation> removed)
+    {
+        HistoryLogic.Restore(_recentLocations, removed, DateTime.Now);
+        AfterEdit();
+    }
+
+    private void AfterEdit()
+    {
+        FlushRecentLocations();
+        if (_panel is not null) RebuildEntries();
     }
 }
-

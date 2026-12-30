@@ -48,7 +48,6 @@ internal sealed class AddressOmniboxController
     private BrowserTab? _active => _window.TabStripController.Active;
     private ObservableCollection<BrowserTab> _tabs => _window.TabStripController.Tabs;
     private bool _isClosing => _window.IsClosing;
-    private List<RecentLocation> _recentLocations => _window.NavigationHistory.RecentLocations;
 
     internal AddressOmniboxController(MainWindow window)
     {
@@ -883,6 +882,16 @@ internal sealed class AddressOmniboxController
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> ShellNameCache =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>只查已知名称，不访问 shell。</summary>
+    internal static string? KnownShellName(string path)
+        => ShellFallbackNames.TryGetValue(path, out var known) ? known
+            : ShellNameCache.TryGetValue(path, out var cached) ? cached : null;
+
+    internal static void RememberShellName(string path, string? name)
+    {
+        if (!string.IsNullOrWhiteSpace(name)) ShellNameCache[path] = name;
+    }
+
     internal static string? ResolveCachedShellName(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
@@ -915,7 +924,7 @@ internal sealed class AddressOmniboxController
         var cts = new CancellationTokenSource();
         _addressSuggestionsCts = cts;
         var query = _window.AddressBox.Text;
-        var recentPaths = _recentLocations.Select(item => item.Path).ToList();
+        var recentPaths = _window.NavigationHistory.RankedLocations.Select(item => item.Path).ToList();
         var currentPath = _active?.CurrentPath;
         _ = RefreshAddressSuggestionsAsync(query, recentPaths, currentPath, cts, immediate);
     }

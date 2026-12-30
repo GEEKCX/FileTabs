@@ -669,30 +669,6 @@
                 <StackPanel x:Name="AddressRightExtensions" DockPanel.Dock="Right"
                             Orientation="Horizontal" VerticalAlignment="Center"/>
 
-                <Popup x:Name="RecentLocationsPopup" PlacementTarget="{Binding ElementName=RecentLocationsButton}"
-                       Placement="Bottom" VerticalOffset="4" StaysOpen="False" AllowsTransparency="True">
-                    <Border Style="{StaticResource FileTabs.PopupCard}" Width="360" Padding="6">
-                        <StackPanel>
-                            <ListBox x:Name="RecentLocationsList" BorderThickness="0" Background="Transparent"
-                                     PreviewMouseLeftButtonUp="RecentLocationsList_PreviewMouseLeftButtonUp"
-                                     PreviewKeyDown="RecentLocationsList_PreviewKeyDown">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <StackPanel Margin="6,4" ToolTip="{Binding Path}">
-                                            <TextBlock Text="{Binding DisplayTitle}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{DynamicResource FileTabs.ChromeTextBrush}"/>
-                                            <TextBlock Text="{Binding VisitedAtText}" FontSize="12"
-                                                       Foreground="{DynamicResource FileTabs.ChromeMutedTextBrush}"/>
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                            </ListBox>
-                            <ui:Button Content="打开历史记录" HorizontalAlignment="Stretch" Margin="6,6,0,0"
-                                       Click="RecentLocationsOpenFullPage_Click"/>
-                        </StackPanel>
-                    </Border>
-                </Popup>
                 <Popup x:Name="SearchHintPopup" PlacementTarget="{Binding ElementName=SearchBox}" Placement="Bottom"
                        StaysOpen="False" AllowsTransparency="True">
                     <Border Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
@@ -1050,8 +1026,8 @@
                         <Border x:Name="UtilitySeparator" Style="{StaticResource FileTabs.CommandSeparator}"/>
                         <Button x:Name="RecentLocationsButton" Style="{StaticResource FileTabs.CommandButton}"
                                 Click="RecentLocationsButton_Click"
-                                ToolTip="最近访问 (Ctrl+H)"
-                                AutomationProperties.Name="最近访问">
+                                ToolTip="历史记录 (Ctrl+H)"
+                                AutomationProperties.Name="历史记录">
                             <local:LucideIcon Kind="History" Width="16" Height="16"/>
                         </Button>
                         <Button x:Name="ExtensionsButton"
@@ -1075,7 +1051,7 @@
                                 <MenuItem x:Name="OverflowPropertiesMenuItem" Header="属性"
                                           Visibility="Collapsed" Click="PropertiesButton_Click"
                                           Padding="10,4" MinWidth="180"/>
-                                <MenuItem x:Name="OverflowRecentMenuItem" Header="最近访问"
+                                <MenuItem x:Name="OverflowRecentMenuItem" Header="历史记录"
                                           Visibility="Collapsed" Click="RecentLocationsButton_Click"
                                           Padding="10,4" MinWidth="180"/>
                                 <MenuItem x:Name="OverflowExtensionsMenuItem" Header="扩展"
@@ -1222,11 +1198,6 @@
                 <ColumnDefinition Width="5"/>
                 <ColumnDefinition x:Name="SearchResultsColumn" Width="0" MinWidth="0"/>
             </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition x:Name="BodyRow" Height="*"/>
-                <RowDefinition x:Name="HistoryRow" Height="0"/>
-            </Grid.RowDefinitions>
-
             <!-- one WindowsFormsHost per tab, stacked here; only active is visible -->
             <Grid x:Name="ViewContainer" Grid.Column="0"/>
 
@@ -1279,17 +1250,7 @@
                 </Grid>
             </Border>
 
-            <!-- Access history drawer: takes the bottom 20% of the body,
-                 leaving the active file view visible above it. -->
-            <!-- 历史抽屉内容在首次打开时创建，见 MainWindow.EnsureHistoryPanel。 -->
-            <Border x:Name="HistoryPanel" Grid.Row="1" Grid.Column="0"
-                    Background="{DynamicResource FileTabs.SurfaceBrush}"
-                    BorderBrush="{DynamicResource FileTabs.DividerBrush}"
-                    BorderThickness="0,1,0,0"
-                    Visibility="Collapsed"/>
-
             <GridSplitter x:Name="SearchPanelSplitter" Grid.Column="1"
-                          Grid.RowSpan="2"
                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                           Background="Transparent" ShowsPreview="True"
                           ResizeBehavior="PreviousAndNext" ResizeDirection="Columns"
@@ -1297,7 +1258,6 @@
 
             <!-- 搜索结果内容在首次打开时创建，见 MainWindow.EnsureSearchPanel。 -->
             <Border x:Name="SearchResultsPanel" Grid.Column="2"
-                    Grid.RowSpan="2"
                     MinWidth="220"
                     Background="{DynamicResource SolidBackgroundFillColorQuarternaryBrush}"
                     BorderBrush="{DynamicResource FileTabs.DividerBrush}"

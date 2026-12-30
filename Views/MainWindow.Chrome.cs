@@ -63,7 +63,6 @@ public partial class MainWindow
         OverflowMenuSeparator.Visibility = Show(!plan.ShowTools || !plan.ShowUtilities);
 
         // 按钮被收起后，弹窗改挂在「更多」下面。
-        RecentLocationsPopup.PlacementTarget = plan.ShowUtilities ? RecentLocationsButton : ToolbarMenuButton;
         ExtensionSwitchPopup.PlacementTarget = plan.ShowUtilities ? ExtensionsButton : ToolbarMenuButton;
         ExtensionSwitchPopup.HorizontalOffset = plan.ShowUtilities ? -258 : -290;
         return plan;
@@ -105,7 +104,7 @@ public partial class MainWindow
 
         SetShortcutToolTip(NewTabButton, "新建标签页", ShortcutAction.NewTab);
         SetShortcutToolTip(SearchToggleButton, "搜索", ShortcutAction.Search);
-        SetShortcutToolTip(RecentLocationsButton, "最近访问", ShortcutAction.History);
+        SetShortcutToolTip(RecentLocationsButton, "历史记录", ShortcutAction.History);
         SetShortcutToolTip(BackButton, "后退", ShortcutAction.Back);
         SetShortcutToolTip(ForwardButton, "前进", ShortcutAction.Forward);
     }

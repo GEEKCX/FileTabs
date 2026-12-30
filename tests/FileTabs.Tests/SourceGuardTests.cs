@@ -213,10 +213,13 @@ public sealed partial class SourceGuardTests
         Assert.DoesNotContain("x:Name=\"HistoryItems\"", xaml);
         Assert.DoesNotContain("x:Name=\"SplitLeftPane\"", xaml);
         Assert.Contains("x:Name=\"SearchResultsPanel\"", xaml);
-        Assert.Contains("x:Name=\"HistoryPanel\"", xaml);
+        Assert.DoesNotContain("HistoryWindow", xaml);
         Assert.Contains("x:Name=\"SplitPaneHost\"", xaml);
         Assert.Contains("EnsureSearchPanel", ReadSource("Views", "MainWindow.DeferredPanels.cs"));
-        Assert.Contains("EnsureHistoryPanel", ReadSource("Controllers", "NavigationHistory.cs"));
+        // 历史浮层只在打开时创建。
+        var history = ReadSource("Controllers", "NavigationHistory.cs");
+        Assert.True(history.IndexOf("new HistoryWindow(", StringComparison.Ordinal)
+            > history.IndexOf("internal void ShowHistoryPage(", StringComparison.Ordinal));
         Assert.Contains("EnsureSplitPane", ReadSource("Controllers", "DualPaneController.cs"));
     }
 

@@ -1347,11 +1347,6 @@ public partial class MainWindow : FluentWindow
     private void BreadcrumbChevron_Click(object sender, MouseButtonEventArgs e) => AddressOmniboxController.BreadcrumbChevron_Click(sender, e);
     private void HiddenBreadcrumb_Click(object sender, RoutedEventArgs e) => AddressOmniboxController.HiddenBreadcrumb_Click(sender, e);
 
-    // NavigationHistory：最近访问与历史记录抽屉
-    private void RecentLocationsList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => NavigationHistory.RecentLocationsList_PreviewMouseLeftButtonUp(sender, e);
-    private void RecentLocationsList_PreviewKeyDown(object sender, KeyEventArgs e) => NavigationHistory.RecentLocationsList_PreviewKeyDown(sender, e);
-    private void RecentLocationsOpenFullPage_Click(object sender, RoutedEventArgs e) => NavigationHistory.RecentLocationsOpenFullPage_Click(sender, e);
-
     // OmniboxSearchCoordinator
     private void SearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => OmniboxSearchCoordinator.SearchBox_TextChanged(sender, e);
     private void SearchBox_KeyDown(object sender, KeyEventArgs e) => OmniboxSearchCoordinator.SearchBox_KeyDown(sender, e);

@@ -532,6 +532,8 @@ public static class ShortcutDescriber
         new("Ctrl+A", "全选"),
         new("Ctrl+Z / Y", "撤销 / 重做"),
         new("Ctrl+Enter", "在搜索结果中：打开所在文件夹"),
+        new("Ctrl+Enter", "在历史记录中：用新标签页打开"),
+        new("Shift+Delete", "在历史记录中：移除选中的记录"),
         new("Esc", "退出地址栏编辑，或关闭搜索、历史记录"),
         new("Ctrl+Enter", "在扩展窗口中：执行主操作"),
         new("Esc", "在扩展窗口中：关闭窗口"),

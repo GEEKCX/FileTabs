@@ -154,6 +154,24 @@ internal sealed class BookmarkController
         return added;
     }
 
+    /// <summary>有这个文件夹的书签就移除，没有就添加；返回操作后是否已收藏。</summary>
+    internal bool ToggleBookmark(string path, string name)
+    {
+        var existing = _bookmarks.Where(b => BreadcrumbCollapse.IsSameFolder(b.Path ?? string.Empty, path)).ToList();
+        foreach (var bookmark in existing) _bookmarks.Remove(bookmark);
+        if (existing.Count == 0)
+        {
+            _bookmarks.Add(new Bookmark
+            {
+                Name = string.IsNullOrWhiteSpace(name) ? path : name,
+                Path = path,
+                IsFolder = true,
+            });
+        }
+        SaveBookmarks();
+        return existing.Count == 0;
+    }
+
     internal void BookmarkBar_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop)

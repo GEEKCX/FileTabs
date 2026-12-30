@@ -13,11 +13,9 @@ namespace FileTabs;
 public partial class MainWindow
 {
     private SplitPaneView? _splitPaneView;
-    private HistoryPanelView? _historyPanelView;
     private SearchResultsPanelView? _searchResultsPanelView;
 
     internal bool SplitPaneCreated => _splitPaneView is not null;
-    internal bool HistoryPanelCreated => _historyPanelView is not null;
     internal bool SearchPanelCreated => _searchResultsPanelView is not null;
 
     internal SplitPaneView EnsureSplitPane()
@@ -27,15 +25,6 @@ public partial class MainWindow
         SplitPaneHost.Children.Add(_splitPaneView);
         AppStorage.Log("deferred-ui split created");
         return _splitPaneView;
-    }
-
-    internal HistoryPanelView EnsureHistoryPanel()
-    {
-        if (_historyPanelView is not null) return _historyPanelView;
-        _historyPanelView = new HistoryPanelView();
-        HistoryPanel.Child = _historyPanelView;
-        AppStorage.Log("deferred-ui history created");
-        return _historyPanelView;
     }
 
     internal SearchResultsPanelView EnsureSearchPanel()
@@ -60,10 +49,6 @@ public partial class MainWindow
     internal Border SecondaryPathArea => EnsureSplitPane().SecondaryPathArea;
     internal System.Windows.Controls.TextBox SecondaryPathBox => EnsureSplitPane().SecondaryPathBox;
     internal Grid SplitRightPane => EnsureSplitPane().SplitRightPane;
-
-    internal Wpf.Ui.Controls.TextBox HistorySearchBox => EnsureHistoryPanel().HistorySearchBox;
-    internal ListBox HistoryItems => EnsureHistoryPanel().HistoryItems;
-    internal TextBlock HistoryEmptyHint => EnsureHistoryPanel().HistoryEmptyHint;
 
     internal TextBlock SearchResultCount => EnsureSearchPanel().SearchResultCount;
     internal TextBlock OpenEverythingLink => EnsureSearchPanel().OpenEverythingLink;
@@ -97,17 +82,6 @@ public partial class MainWindow
         => DualPaneController.SecondaryPathBox_KeyDown(sender, e);
     internal void SecondaryPathBox_LostFocus(object sender, RoutedEventArgs e)
         => DualPaneController.SecondaryPathBox_LostFocus(sender, e);
-
-    internal void HistoryPageClose_Click(object sender, RoutedEventArgs e)
-        => NavigationHistory.HistoryPageClose_Click(sender, e);
-    internal void HistorySearchBox_TextChanged(object sender, TextChangedEventArgs e)
-        => NavigationHistory.HistorySearchBox_TextChanged(sender, e);
-    internal void HistorySearchBox_KeyDown(object sender, KeyEventArgs e)
-        => NavigationHistory.HistorySearchBox_KeyDown(sender, e);
-    internal void HistoryItems_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-        => NavigationHistory.HistoryItems_PreviewMouseLeftButtonUp(sender, e);
-    internal void HistoryItems_PreviewKeyDown(object sender, KeyEventArgs e)
-        => NavigationHistory.HistoryItems_PreviewKeyDown(sender, e);
 
     internal void SearchPanelClose_Click(object sender, RoutedEventArgs e)
         => OmniboxSearchCoordinator.SearchPanelClose_Click(sender, e);

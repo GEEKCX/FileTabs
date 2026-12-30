@@ -107,7 +107,7 @@ internal static class AddressSuggestionBuilder
             AddSuggestion(results, expandedQuery);
         }
 
-        AddDirectoryMatches(results, expandedQuery, token);
+        AddDirectoryMatches(results, expandedQuery, recentPaths, token);
 
         foreach (var recent in recentPaths)
         {
@@ -151,6 +151,7 @@ internal static class AddressSuggestionBuilder
     private static void AddDirectoryMatches(
         List<AddressSuggestion> results,
         string query,
+        IReadOnlyList<string> recentPaths,
         CancellationToken token)
     {
         if (query.Length == 0) return;
@@ -179,6 +180,10 @@ internal static class AddressSuggestionBuilder
         var entries = GetAddressDirectoryEntries(directory, token);
         var directories = new List<string>();
         var files = new List<string>();
+        // recentPaths 已按常用度排好；去过的子文件夹排在字母序之前。
+        var usage = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < recentPaths.Count; i++) usage.TryAdd(HistoryLogic.Key(recentPaths[i]), i);
+        var visited = new List<string>();
         // One pass over the listing: prefix filtering is cheap, and the
         // entries came from a single directory scan that already proved they
         // exist.
@@ -189,19 +194,26 @@ internal static class AddressSuggestionBuilder
             if (!entry.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
             if (entry.IsFolder)
             {
-                if (directories.Count < MaxAddressSuggestions) directories.Add(entry.FullName);
+                if (usage.Count > 0 && usage.ContainsKey(HistoryLogic.Key(entry.FullName))) visited.Add(entry.FullName);
+                else if (directories.Count < MaxAddressSuggestions) directories.Add(entry.FullName);
             }
             else if (files.Count < MaxAddressSuggestions)
             {
                 files.Add(entry.FullName);
             }
-            if (directories.Count >= MaxAddressSuggestions
+            if (usage.Count == 0
+                && directories.Count >= MaxAddressSuggestions
                 && (directoriesOnly || files.Count >= MaxAddressSuggestions))
             {
                 break;
             }
         }
 
+        foreach (var path in visited.OrderBy(path => usage[HistoryLogic.Key(path)]))
+        {
+            if (results.Count >= MaxAddressSuggestions) return;
+            AddExistingSuggestion(results, path, isFolder: true);
+        }
         foreach (var path in directories.OrderBy(
                      path => Path.GetFileName(path),
                      StringComparer.OrdinalIgnoreCase))

@@ -151,6 +151,12 @@ internal sealed class DualPaneController
     internal void FollowPaneNavigation(BrowserTab navigated)
     {
         if (!AppSettings.Current.SyncSecondPane || !_secondPaneVisible) return;
+        if (_skipFollowOnce)
+        {
+            _skipFollowOnce = false;
+            if (ReferenceEquals(navigated, _secondary)) _secondaryInitialNavigationDone = true;
+            return;
+        }
         var path = navigated.CurrentPath;
         if (string.IsNullOrWhiteSpace(path)) return;
         // 切换详细信息 / 预览窗格时 shell 会先跳到临时位置再回来；那一趟
@@ -281,6 +287,7 @@ internal sealed class DualPaneController
     {
         if (_secondary is not null) return true;
         _secondaryInitialNavigationDone = false;
+        _secondaryRestored = false;
         var tab = new BrowserTab(AppSettings.Current.SecondPanePath);
         // 副窗格不再重复一棵原生导航树：窗口不宽时主窗格那棵已经够用，
         // 两栏里各来一棵会把内容区挤成四栏。导航树只留主窗格那一棵。
@@ -295,6 +302,7 @@ internal sealed class DualPaneController
             SyncSecondaryNavigationBar();
             // 副窗格位置只在导航真正落地后记录，恢复时才不会拿半途路径。
             SaveSecondPanePath();
+            RecordSecondaryVisit(tab);
             // 反向同理：副窗格导航时主窗格跟随（仍是同一套回环保护）。
             FollowPaneNavigation(tab);
         };
@@ -350,6 +358,7 @@ internal sealed class DualPaneController
         if (tab.Host is { } oldHost) _window.SplitRightPane.Children.Remove(oldHost);
         tab.Hibernate();
         _secondaryInitialNavigationDone = false;
+        _secondaryRestored = false;
         _expectedSecondarySyncPath = null;
         try
         {
@@ -718,6 +727,46 @@ internal sealed class DualPaneController
     }
 
     internal void NavigateSecondaryTo(string path) => NavigateSecondary(path);
+
+    // 副窗格建好后的第一趟导航只是恢复位置，不算访问。
+    private bool _secondaryRestored;
+    // 用户明确要在另一窗格看别的文件夹，这一次不联动。
+    private bool _skipFollowOnce;
+
+    private void RecordSecondaryVisit(BrowserTab tab)
+    {
+        if (!_secondaryRestored)
+        {
+            _secondaryRestored = true;
+            return;
+        }
+        if (tab.IsPaneRebuildNavigation) return;
+        // 联动跟随的那一次由发起的一侧记录。
+        if (AppSettings.Current.SyncSecondPane && _expectedSecondarySyncPath is not null
+            && DualPaneSyncLogic.SamePath(_expectedSecondarySyncPath, tab.CurrentPath)) return;
+        _window.NavigationHistory.RecordRecentLocation(tab.CurrentLocation);
+    }
+
+    /// <summary>在副窗格打开指定文件夹，双栏没开就先打开。</summary>
+    internal void OpenInSecondary(string path)
+    {
+        _skipFollowOnce = AppSettings.Current.SyncSecondPane;
+        if (!_secondPaneVisible)
+        {
+            AppSettings.Current.SecondPanePath = path;
+            SetSecondPaneVisible(true);
+        }
+        else if (!DualPaneSyncLogic.SamePath(_secondary?.CurrentPath, path))
+        {
+            NavigateSecondary(path);
+        }
+        else _skipFollowOnce = false;
+        if (_secondary is null) _skipFollowOnce = false;
+        if (IsSecondPaneDisplayed) FocusPane(true);
+    }
+
+    /// <summary>从历史记录在主窗格打开另一侧要看的文件夹时，副窗格保持不动。</summary>
+    internal void HoldSecondaryOnce() => _skipFollowOnce = AppSettings.Current.SyncSecondPane && _secondPaneVisible;
 
     internal void BeginSecondaryPathEdit()
     {

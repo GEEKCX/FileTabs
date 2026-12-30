@@ -106,7 +106,7 @@ Tab, address bar, and bookmark shortcuts follow Chrome; file and view shortcuts 
 | `Ctrl+Shift+B` / `Ctrl+Shift+O` | Toggle bookmarks bar / search bookmarks |
 | `Ctrl+Shift+P` | Open command palette |
 | `Ctrl+S` / `Ctrl+O` | Save / switch named workspace |
-| `Ctrl+H` | Toggle navigation history |
+| `Ctrl+H` | Toggle navigation history (`Enter` opens, `Ctrl+Enter` opens in a new tab, `Shift+Delete` removes) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Larger / smaller icons / back to Details view |
 | `Ctrl+Shift+1…8` | Switch view mode (same as File Explorer) |
 | `Alt+P` / `Alt+Shift+P` / `Ctrl+B` | Toggle preview pane / details pane / sidebar |

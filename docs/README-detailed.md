@@ -129,6 +129,7 @@ Windows 多标签文件管理器——直接承载 **Windows 原生 Explorer 视
 | `Ctrl+Shift+N` / `F2` / `Delete` | 新建文件夹 / 重命名 / 删除到回收站 |
 | `Ctrl+C` / `X` / `V` / `A` / `Z` / `Y` | 复制、剪切、粘贴、全选、撤销、重做 |
 | `Ctrl+Enter` | 在搜索结果中打开所在文件夹 |
+| `Ctrl+Enter` / `Shift+Delete` | 在历史记录中用新标签页打开 / 移除选中的记录 |
 | `Esc` | 退出地址栏编辑，或关闭搜索、历史记录 |
 | `Space` | 用本机 QuickLook 预览选中项（QuickLook 运行中） |
 | `Shift+CapsLock` | 唤起拖放中转托盘点（可在设置关闭） |

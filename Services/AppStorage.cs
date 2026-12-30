@@ -74,6 +74,8 @@ public sealed class RecentLocation
 {
     public string Path { get; set; } = "";
     public DateTime VisitedAt { get; set; }
+    /// <summary>访问次数。旧版 history.json 没有这个字段，读取时按 1 次算。</summary>
+    public int VisitCount { get; set; } = 1;
 }
 
 /// <summary>

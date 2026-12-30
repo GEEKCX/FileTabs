@@ -61,7 +61,6 @@ public partial class MainWindow
             FavoritesSubmenuPopup,
             MenuPopup,
             ExtensionSwitchPopup,
-            RecentLocationsPopup,
             SearchHintPopup,
             AddressSuggestPopup,
         };

@@ -21,6 +21,9 @@ public sealed record CommandPaletteItem(
     string Subtitle,
     string Target)
 {
+    /// <summary>最近访问的常用度，同类同档时高的在前。</summary>
+    public double Weight { get; init; }
+
     public string KindLabel => Kind switch
     {
         CommandPaletteKind.WindowCommand => "命令",
@@ -73,6 +76,12 @@ public static class CommandPaletteLogic
         // 标签搜索、书签搜索沿用标签栏和书签栏里的顺序。
         if (keepOrder) return matches;
 
+        // 最近访问之间按常用度排。先把它们排好，再依次填回按标题排出的位置，
+        // 这样比较规则保持一致，其它条目的相对顺序也不变。
+        var recent = new Queue<CommandPaletteItem>(matches
+            .Where(item => item.Kind == CommandPaletteKind.Recent)
+            .OrderByDescending(item => item.Weight));
+
         matches.Sort((left, right) =>
         {
             var rank = Rank(left, normalized) - Rank(right, normalized);
@@ -83,6 +92,17 @@ public static class CommandPaletteLogic
             if (byKind != 0) return byKind;
             return string.Compare(left.Subtitle, right.Subtitle, StringComparison.OrdinalIgnoreCase);
         });
+
+        if (recent.Count > 1)
+        {
+            var byRank = recent.GroupBy(item => Rank(item, normalized))
+                .ToDictionary(group => group.Key, group => new Queue<CommandPaletteItem>(group));
+            for (var i = 0; i < matches.Count; i++)
+            {
+                if (matches[i].Kind == CommandPaletteKind.Recent)
+                    matches[i] = byRank[Rank(matches[i], normalized)].Dequeue();
+            }
+        }
 
         return matches.Count <= MaxResults
             ? matches

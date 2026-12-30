@@ -45,7 +45,6 @@ internal sealed class ShortcutRouter
     // 只读别名：标签与最近访问由各自领域持有，这里只用来构建面板条目。
     private BrowserTab? _active => _window.TabStripController.Active;
     private ObservableCollection<BrowserTab> _tabs => _window.TabStripController.Tabs;
-    private List<RecentLocation> _recentLocations => _window.NavigationHistory.RecentLocations;
     // 导航、视图与文件动作作用于焦点窗格。
     private BrowserTab? FocusedTab => _window.DualPaneController.FocusedTab;
 
@@ -64,6 +63,9 @@ internal sealed class ShortcutRouter
         SyncHints();
         _window.ExtensionToolbarCoordinator.SyncShortcutHints();
     }
+
+    internal bool IsShortcut(ShortcutAction action, ModifierKeys modifiers, Key key)
+        => ShortcutDescriber.Resolve(_shortcuts, modifiers, key) == action;
 
     /// <summary>界面上提示用的快捷键文字；未绑定时返回空串。</summary>
     internal string DescribeShortcut(ShortcutAction action)
@@ -550,7 +552,7 @@ internal sealed class ShortcutRouter
             // 菜单命令自己打开了面板、弹窗或编辑模式时不抢焦点。
             if (_window.IsClosing || !_window.IsActive || _commandPalette is not null
                 || _window.ChromeLayout.IsEditing || _window.ToolbarMenu.IsOpen
-                || _window.RecentLocationsPopup.IsOpen || _window.ExtensionSwitchPopup.IsOpen
+                || _window.NavigationHistory.IsPanelOpen || _window.ExtensionSwitchPopup.IsOpen
                 || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase
                     or System.Windows.Controls.ListBox or System.Windows.Controls.ListBoxItem) return;
             _window.FileCommandCoordinator.FocusFocusedShellView();
@@ -879,11 +881,15 @@ internal sealed class ShortcutRouter
                 CommandPaletteKind.Tab, tab.Title, tab.CurrentPath, tab.CurrentPath));
         }
 
-        foreach (var location in _recentLocations)
+        var now = DateTime.Now;
+        foreach (var location in _window.NavigationHistory.RankedLocations)
         {
             if (string.IsNullOrWhiteSpace(location.Path)) continue;
             items.Add(new CommandPaletteItem(
-                CommandPaletteKind.Recent, location.Path, "最近访问", location.Path));
+                CommandPaletteKind.Recent, location.Path, "最近访问", location.Path)
+            {
+                Weight = HistoryLogic.Score(location, now),
+            });
             if (items.Count >= CommandPaletteLogic.MaxResults + 16) break;
         }
 
@@ -956,7 +962,9 @@ internal sealed class ShortcutRouter
         }
         else if (command == nameof(ShortcutAction.History))
         {
-            _window.NavigationHistory.ShowHistoryPage();
+            _window.Dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() => _window.NavigationHistory.ShowHistoryPage()));
         }
         else if (Enum.TryParse<ShortcutAction>(command, out var action))
         {

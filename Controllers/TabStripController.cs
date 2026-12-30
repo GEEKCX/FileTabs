@@ -210,7 +210,8 @@ internal sealed class TabStripController
                 // 等列表出现内容或确认空目录后再揭开，避免空白列表露出来。
                 _window.AddressOmniboxController.SyncNavigationBar();
                 TryRevealLoadedTab(tab);
-                _window.NavigationHistory.RecordRecentLocation(tab.CurrentLocation);
+                if (!tab.IsPaneRebuildNavigation)
+                    _window.NavigationHistory.RecordRecentLocation(tab.CurrentLocation);
             }
             _window.ApplySavedFolderView(tab);
             // 双栏联动：主窗格导航落地后让副窗格跟随（带预期导航防回环）。
@@ -522,9 +523,7 @@ internal sealed class TabStripController
         DispatcherPriority navigationPriority = DispatcherPriority.Background)
     {
         _window.AddressOmniboxController.CancelBreadcrumbInteraction();
-        _window.BodyRow.Height = new GridLength(1, GridUnitType.Star);
-        _window.HistoryRow.Height = new GridLength(0);
-        _window.HistoryPanel.Visibility = Visibility.Collapsed;
+        _window.NavigationHistory.CloseHistoryPage();
         foreach (var t in _tabs)
         {
             t.IsActive = ReferenceEquals(t, tab);

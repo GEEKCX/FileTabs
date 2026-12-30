@@ -237,12 +237,14 @@ internal sealed class SessionCoordinator
         MarkSessionDirty();
     }
 
-    internal void ReopenClosedTab()
+    internal void ReopenClosedTab(string? target = null)
     {
         if (_recentlyClosed.Count == 0) return;
 
-        var path = _recentlyClosed[0];
-        _recentlyClosed.RemoveAt(0);
+        var index = target is null ? 0 : _recentlyClosed.IndexOf(target);
+        if (index < 0) return;
+        var path = _recentlyClosed[index];
+        _recentlyClosed.RemoveAt(index);
         _window.TabStripController.AddTab(path);
         MarkSessionDirty();
     }

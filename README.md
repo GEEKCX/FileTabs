@@ -106,7 +106,7 @@ Windows 11 资源管理器虽然已自带基础标签页，但依然缺少**常�
 | `Ctrl+Shift+B` / `Ctrl+Shift+O` | 显示或隐藏书签栏 / 搜索书签 |
 | `Ctrl+Shift+P` | 打开命令面板 |
 | `Ctrl+S` / `Ctrl+O` | 保存 / 切换命名工作区 |
-| `Ctrl+H` | 打开 / 关闭浏览历史 |
+| `Ctrl+H` | 打开 / 关闭浏览历史（`Enter` 打开，`Ctrl+Enter` 新标签，`Shift+Delete` 移除） |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | 放大 / 缩小图标 / 恢复详细信息视图 |
 | `Ctrl+Shift+1…8` | 切换视图模式（同资源管理器） |
 | `Alt+P` / `Alt+Shift+P` / `Ctrl+B` | 显示或隐藏预览窗格 / 详细信息窗格 / 侧边栏 |
