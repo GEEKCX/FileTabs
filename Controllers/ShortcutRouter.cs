@@ -94,6 +94,38 @@ internal sealed class ShortcutRouter
         return true;
     }
 
+    /// <summary>
+    /// 主窗口 WPF 一侧的按键也在消息过滤阶段先判断。WindowsFormsHost 的过滤器
+    /// 会把 F6 这类键截走，等不到 WndProc 钩子。
+    /// </summary>
+    private void FilterWindowKey(ref MSG msg, ref bool handled)
+    {
+        if (handled || msg.message is not ((int)WmKeyDown or (int)WmSysKeyDown)) return;
+        if (_window.IsClosing || _windowHandle == IntPtr.Zero) return;
+
+        var vk = (int)msg.wParam.ToInt64();
+        if (vk is 0x10 or 0x11 or 0x12) return;
+        var modifiers = ModifierKeys.None;
+        if (IsKeyDown(0x11)) modifiers |= ModifierKeys.Control;
+        if (IsKeyDown(0x12)) modifiers |= ModifierKeys.Alt;
+        if (IsKeyDown(0x10)) modifiers |= ModifierKeys.Shift;
+        var isRepeat = (msg.lParam.ToInt64() & (1L << 30)) != 0;
+
+        if (_keyboardMenuOpen && _window.ToolbarMenu.IsOpen
+            && HandleKeyboardMenuKey(modifiers, ShellShortcutRouting.KeyFromVirtualKey(vk), isRepeat))
+        {
+            handled = true;
+            return;
+        }
+        if (msg.hwnd != _windowHandle) return;
+        if (IsKeyDown(0x5B) || IsKeyDown(0x5C)) return;
+        if (HandleWindowKey(vk, modifiers, isRepeat)) handled = true;
+    }
+
+    private IntPtr _windowHandle;
+
+    private static bool IsKeyDown(int virtualKey) => (GetKeyState(virtualKey) & 0x8000) != 0;
+
     /// <summary>顶层窗口钩子。比 WPF 输入系统更早拿到按键。</summary>
     internal bool HandleWindowKey(int virtualKey, ModifierKeys modifiers, bool isRepeat)
         => HandleWpfKey(modifiers, ShellShortcutRouting.KeyFromVirtualKey(virtualKey), isRepeat);
@@ -386,35 +418,120 @@ internal sealed class ShortcutRouter
             return;
         }
         _window.SyncToolbarMenuState();
-        // 菜单的弹出窗口不接收 Win32 焦点。焦点留在 shell 视图里时，方向键和
-        // Esc 都会进文件列表，所以先把焦点收回主窗口。
-        SetFocus(new WindowInteropHelper(_window).Handle);
         menu.PlacementTarget = _window.ToolbarMenuButton.IsVisible
             ? _window.ToolbarMenuButton
             : _window;
-        menu.Closed -= RestoreFocusAfterMenu;
-        menu.Closed += RestoreFocusAfterMenu;
         menu.IsOpen = true;
-        // 选中第一项，方向键和回车可以直接用。
-        _window.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        if (!menu.IsOpen) return;
+        _keyboardMenuOpen = true;
+        menu.Closed += OnKeyboardMenuClosed;
+        _menuCursor = KeyboardMenuItems().FirstOrDefault();
+        // 等菜单项套上模板再上色。
+        _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            if (!menu.IsOpen) return;
-            menu.Items.OfType<MenuItem>()
-                .FirstOrDefault(item => item.IsEnabled && item.Visibility == Visibility.Visible)
-                ?.Focus();
+            if (_keyboardMenuOpen) HighlightMenuItem(_menuCursor);
         }));
     }
 
-    private void RestoreFocusAfterMenu(object sender, RoutedEventArgs e)
+    // 焦点在原生 shell 视图里时，WPF 菜单拿不到键盘。用快捷键打开的菜单由
+    // 消息过滤器接管方向键、回车和 Esc，并用底色标出当前项。
+    private bool _keyboardMenuOpen;
+    private MenuItem? _menuCursor;
+
+    private List<MenuItem> KeyboardMenuItems()
+        => _window.ToolbarMenu.Items.OfType<MenuItem>()
+            .Where(item => item.IsEnabled && item.Visibility == Visibility.Visible)
+            .ToList();
+
+    private System.Windows.Controls.Border? _menuCursorFill;
+
+    private void HighlightMenuItem(MenuItem? item)
     {
-        _window.ToolbarMenu.Closed -= RestoreFocusAfterMenu;
+        _menuCursorFill?.ClearValue(System.Windows.Controls.Border.BackgroundProperty);
+        _menuCursorFill = null;
+        _menuCursor = item;
+        if (item is null) return;
+        // 菜单项模板不读取 Background，直接给模板里的底板着色。
+        item.ApplyTemplate();
+        _menuCursorFill = FindTemplateBorder(item);
+        _menuCursorFill?.SetResourceReference(
+            System.Windows.Controls.Border.BackgroundProperty, "FileTabs.AccentSoftHoverBrush");
+    }
+
+    private static System.Windows.Controls.Border? FindTemplateBorder(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is System.Windows.Controls.Border border) return border;
+            if (FindTemplateBorder(child) is { } nested) return nested;
+        }
+        return null;
+    }
+
+    private bool HandleKeyboardMenuKey(ModifierKeys modifiers, Key key, bool isRepeat)
+    {
+        var menu = _window.ToolbarMenu;
+        if (ShortcutDescriber.Resolve(_shortcuts, modifiers, key) == ShortcutAction.OpenMenu)
+        {
+            if (!isRepeat) menu.IsOpen = false;
+            return true;
+        }
+        if (ResolveKey(modifiers, key, FocusedTab, textEditing: false, out _) is { } run)
+        {
+            menu.IsOpen = false;
+            if (!isRepeat) _window.Dispatcher.BeginInvoke(run);
+            return true;
+        }
+        if (modifiers == ModifierKeys.Alt && key == Key.F4) return false;
+        if ((modifiers & ~ModifierKeys.Shift) != ModifierKeys.None) return true;
+
+        var items = KeyboardMenuItems();
+        var index = _menuCursor is null ? -1 : items.IndexOf(_menuCursor);
+        switch (key)
+        {
+            case Key.Escape:
+                menu.IsOpen = false;
+                break;
+            case Key.Down or Key.Up or Key.Tab when items.Count > 0:
+                var step = key == Key.Up || modifiers == ModifierKeys.Shift ? -1 : 1;
+                var next = index < 0 ? (step > 0 ? 0 : items.Count - 1) : (index + step + items.Count) % items.Count;
+                HighlightMenuItem(items[next]);
+                break;
+            case Key.Home when items.Count > 0:
+                HighlightMenuItem(items[0]);
+                break;
+            case Key.End when items.Count > 0:
+                HighlightMenuItem(items[^1]);
+                break;
+            case Key.Enter or Key.Space when index >= 0 && !isRepeat:
+                var chosen = items[index];
+                menu.IsOpen = false;
+                _window.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_window.IsClosing) return;
+                    if (chosen.IsCheckable) chosen.IsChecked = !chosen.IsChecked;
+                    chosen.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, chosen));
+                }));
+                break;
+        }
+        // 菜单开着时，其余普通按键不落进背后的文件列表。
+        return true;
+    }
+
+    private void OnKeyboardMenuClosed(object sender, RoutedEventArgs e)
+    {
+        _window.ToolbarMenu.Closed -= OnKeyboardMenuClosed;
+        _keyboardMenuOpen = false;
+        HighlightMenuItem(null);
         _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
             // 菜单命令自己打开了面板、弹窗或编辑模式时不抢焦点。
             if (_window.IsClosing || !_window.IsActive || _commandPalette is not null
-                || _window.ChromeLayout.IsEditing
+                || _window.ChromeLayout.IsEditing || _window.ToolbarMenu.IsOpen
                 || _window.RecentLocationsPopup.IsOpen || _window.ExtensionSwitchPopup.IsOpen
-                || WpfFocusClaimsFileShortcuts(Keyboard.FocusedElement)) return;
+                || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase
+                    or System.Windows.Controls.ListBox or System.Windows.Controls.ListBoxItem) return;
             _window.FileCommandCoordinator.FocusFocusedShellView();
         }));
     }
@@ -482,6 +599,7 @@ internal sealed class ShortcutRouter
 
     private const uint WmKeyDown = 0x0100;
     private const uint WmKeyUp = 0x0101;
+    private const uint WmSysKeyDown = 0x0104;
     // MAPVK_VK_TO_VSC
     private const int MapVirtualKeyVkToVsc = 0;
 
@@ -489,7 +607,7 @@ internal sealed class ShortcutRouter
     private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr SetFocus(IntPtr hwnd);
+    private static extern short GetKeyState(int virtualKey);
 
     [DllImport("user32.dll")]
     private static extern int MapVirtualKey(int virtualKey, int mapType);
@@ -521,6 +639,13 @@ internal sealed class ShortcutRouter
     /// <summary>菜单打开时挂上当前绑定的提示。</summary>
     internal void AttachHints()
     {
+        _window.SourceInitialized += (_, _) =>
+        {
+            _windowHandle = new WindowInteropHelper(_window).Handle;
+            ComponentDispatcher.ThreadFilterMessage += FilterWindowKey;
+        };
+        _window.Closed += (_, _) => ComponentDispatcher.ThreadFilterMessage -= FilterWindowKey;
+
         _window.ToolbarMenu.Opened += (_, _) => SyncMenuHints(_window.ToolbarMenu.Items);
         _window.ViewMenu.Opened += (_, _) => SyncMenuHints(_window.ViewMenu.Items);
         _window.MenuPopup.Opened += (_, _) =>

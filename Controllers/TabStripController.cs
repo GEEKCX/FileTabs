@@ -599,11 +599,16 @@ internal sealed class TabStripController
         if (ReferenceEquals(_focusWhenRevealed, tab))
         {
             _focusWhenRevealed = null;
+            var origin = _focusOrigin;
+            _focusOrigin = null;
             _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                // 加载期间用户去了地址栏或搜索框，就不抢焦点。
+                // 加载期间用户去了地址栏或搜索框，就不抢焦点；按键本来就是在
+                // 那个输入框里按下的，则照常把焦点交给文件列表。
+                var focused = Keyboard.FocusedElement;
                 if (ReferenceEquals(_active, tab) && !_isClosing
-                    && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+                    && (focused is not System.Windows.Controls.Primitives.TextBoxBase
+                        || ReferenceEquals(focused, origin)))
                 {
                     tab.FocusShellView();
                 }
@@ -612,6 +617,7 @@ internal sealed class TabStripController
     }
 
     private BrowserTab? _focusWhenRevealed;
+    private IInputElement? _focusOrigin;
 
     /// <summary>
     /// 键盘切换或新建标签后，把焦点交给新标签的文件列表。原标签的宿主被隐藏
@@ -620,6 +626,7 @@ internal sealed class TabStripController
     internal void FocusActiveWhenReady()
     {
         _focusWhenRevealed = null;
+        _focusOrigin = Keyboard.FocusedElement;
         if (_active is not { } tab) return;
         if (tab.HasCompletedNavigation && tab.HasViewContentReady) tab.FocusShellView();
         else _focusWhenRevealed = tab;

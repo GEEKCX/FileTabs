@@ -34,6 +34,30 @@
                  MouseDoubleClick="ResultList_MouseDoubleClick"
                  KeyDown="ResultList_KeyDown"
                  AutomationProperties.Name="命令面板结果">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Foreground" Value="{DynamicResource FileTabs.ChromeTextBrush}"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <Border x:Name="row" Background="Transparent" CornerRadius="4" Padding="8,3">
+                                    <ContentPresenter/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="row" Property="Background"
+                                                Value="{DynamicResource FileTabs.AccentSoftBrush}"/>
+                                    </Trigger>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter TargetName="row" Property="Background"
+                                                Value="{DynamicResource FileTabs.AccentSoftHoverBrush}"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <Grid Margin="2,3,12,3">
