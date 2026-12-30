@@ -83,7 +83,8 @@ internal sealed class TabStripController
     private bool _isDraggingTab;
     private System.Windows.Point _titleBarDragStart;
     private bool _isTitleBarDragArmed;
-    private readonly DispatcherTimer _tabLoadingWatchdog = new() { Interval = TimeSpan.FromSeconds(3) };
+    private static readonly TimeSpan TabLoadingTimeout = TimeSpan.FromSeconds(3);
+    private readonly DispatcherTimer _tabLoadingWatchdog = new() { Interval = TabLoadingTimeout };
     // 后台标签休眠：每 30 秒扫一次，活跃视图超过配额（最近使用的 8 个之外）
     // 且空闲满 2 分钟的标签才释放原生 shell 视图（每个标签数 MB），下次激活时
     // 重建。配额以内的标签永远不拆视图，切回零等待。
@@ -219,12 +220,13 @@ internal sealed class TabStripController
         tab.NavigationFailed += (_, _) =>
         {
             if (!ReferenceEquals(_active, tab)) return;
+            if (tab.HasCompletedNavigation) tab.StopWaitingForViewContent();
             if (tab.Host is { } host) host.Visibility = Visibility.Visible;
             HideTabLoadingOverlay(tab);
         };
         tab.UnavailableFallbackApplied += (_, _) =>
         {
-            if (ReferenceEquals(_active, tab)) ShowUnavailablePathHint(tab);
+            if (ReferenceEquals(_active, tab)) _window.FileCommandCoordinator.UpdateStatusBar();
         };
         tab.ViewModeChanged += (mode, size) => _window.RememberFolderView(tab, mode, size);
         tab.NavigationStateChanged += (_, _) =>
@@ -352,7 +354,13 @@ internal sealed class TabStripController
         }
         _window.TabLoadingOverlay.Visibility = Visibility.Visible;
         StartupTiming.Mark($"overlay-show {tab.Title}");
+        RestartTabLoadingWatchdog(TabLoadingTimeout);
+    }
+
+    private void RestartTabLoadingWatchdog(TimeSpan interval)
+    {
         _tabLoadingWatchdog.Stop();
+        _tabLoadingWatchdog.Interval = interval;
         _tabLoadingWatchdog.Start();
     }
 
@@ -378,9 +386,20 @@ internal sealed class TabStripController
         if (tab.HasCompletedNavigation)
         {
             // 地址已经切过去，但列表可能还在枚举。内容就绪才收遮罩；
-            // 否则继续等，避免大目录在 3 秒时露出空白列表。
-            if (tab.HasViewContentReady) TryRevealLoadedTab(tab);
-            else _tabLoadingWatchdog.Start();
+            // 否则继续等，避免大目录在 3 秒时露出空白列表。等待有上限：
+            // 有些位置不会报告枚举完成，超时后直接显示。
+            var remaining = tab.RemainingViewContentWait;
+            if (remaining > TimeSpan.Zero)
+            {
+                RestartTabLoadingWatchdog(remaining);
+                return;
+            }
+            if (!tab.HasViewContentReady)
+            {
+                AppStorage.Log($"View enumeration wait timed out for {tab.CurrentPath}");
+                tab.StopWaitingForViewContent();
+            }
+            TryRevealLoadedTab(tab);
             return;
         }
         if (_loadingFallbackApplied)
@@ -412,7 +431,7 @@ internal sealed class TabStripController
             HideTabLoadingOverlay();
             return;
         }
-        _tabLoadingWatchdog.Start();
+        RestartTabLoadingWatchdog(TabLoadingTimeout);
     }
 
     /// <summary>
@@ -558,7 +577,6 @@ internal sealed class TabStripController
         else
         {
             HideTabLoadingOverlay();
-            ShowUnavailablePathHint(tab);
         }
         // 激活的标签若在标签条可视区外（标签多、窗口窄），把它滚进来。
         // 布局先刷新再取容器，否则 ItemContainerGenerator 还没生成对应项。
@@ -574,13 +592,6 @@ internal sealed class TabStripController
         if (!tab.HasViewContentReady) return;
         if (tab.Host is { } host) host.Visibility = Visibility.Visible;
         HideTabLoadingOverlay(tab);
-        ShowUnavailablePathHint(tab);
-    }
-
-    private void ShowUnavailablePathHint(BrowserTab tab)
-    {
-        if (tab.UnavailablePath is not { } path) return;
-        _window.FileCommandCoordinator.ShowUnavailablePathHint(path);
     }
 
     /// <summary>

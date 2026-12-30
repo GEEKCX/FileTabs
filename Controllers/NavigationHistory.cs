@@ -235,6 +235,8 @@ internal sealed class NavigationHistory
         _window.EnsureHistoryPanel();
         _window.HistoryPanel.Visibility = Visibility.Visible;
         RefreshHistoryPage();
+        // 首次打开时面板刚创建，模板还没展开，不先布局就拿不到焦点。
+        _window.HistoryPanel.UpdateLayout();
         _window.HistorySearchBox.Focus();
     }
 

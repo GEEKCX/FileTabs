@@ -57,7 +57,6 @@ internal sealed class FileCommandCoordinator
     internal QuickLookWindow? QuickLookWindow => _quickLookWindow;
 
     private bool _statusBarUpdateQueued;
-    private string? _unavailablePathHint;
     // Reading the OLE clipboard can stall while another process owns it;
     // only open it again after the clipboard sequence number changes.
     private static uint _lastClipboardSequence;
@@ -711,31 +710,17 @@ internal sealed class FileCommandCoordinator
         return snapshot.TotalItemCount;
     }
 
-    internal void ShowUnavailablePathHint(string path)
-    {
-        _unavailablePathHint = UserFacingErrors.UnavailablePathHint(path);
-        if (_window.StatusText.Text.StartsWith("已选择", StringComparison.Ordinal)) return;
-        _window.StatusBarContent.Opacity = 1;
-        _window.StatusBarContent.IsHitTestVisible = true;
-        _window.StatusText.Text = _unavailablePathHint;
-        _window.StatusHintText.Text = string.Empty;
-    }
-
-    internal void ClearUnavailablePathHint()
-    {
-        _unavailablePathHint = null;
-    }
-
     private void HideStatusBar()
     {
         CancelFolderSizeSummary();
         // 状态栏是常驻占位（高度固定），显隐只切内容的 Opacity，
         // 不触发布局重排——否则文件列表会因选中状态跳动 26px。
-        if (_unavailablePathHint is { } hint)
+        // 不可用提示直接取自焦点标签：切标签或导航离开兜底位置后自然消失。
+        if (FocusedTab?.UnavailablePath is { } unavailablePath)
         {
             _window.StatusBarContent.Opacity = 1;
             _window.StatusBarContent.IsHitTestVisible = true;
-            _window.StatusText.Text = hint;
+            _window.StatusText.Text = UserFacingErrors.UnavailablePathHint(unavailablePath);
             _window.StatusHintText.Text = string.Empty;
             return;
         }

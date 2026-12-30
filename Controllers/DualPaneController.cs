@@ -423,7 +423,8 @@ internal sealed class DualPaneController
     {
         if (tab.Host is not { } host) return;
         _window.ViewContainer.Children.Remove(host);
-        _window.SplitLeftPane.Children.Remove(host);
+        // 单栏下关闭或休眠标签也会走到这里，不能为此提前创建双栏控件。
+        if (_window.SplitPaneCreated) _window.SplitLeftPane.Children.Remove(host);
         _window.PrefetchStage.Children.Remove(host);
     }
 

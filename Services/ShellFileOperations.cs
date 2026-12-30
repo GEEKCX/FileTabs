@@ -35,6 +35,11 @@ public static class ShellFileOperations
         DirectoryListingCache.Invalidate(null);
     }
 
+    internal static FileOperationTracker Tracker { get; } = new();
+
+    // 后台 STA 线程自己没有活动窗口，所属窗口由发起操作的线程传入。
+    [ThreadStatic] private static IntPtr? _ownerOverride;
+
     public static void Copy(IReadOnlyList<string> sources, string destinationFolder)
         => Run(sources, destinationFolder, delete: false, move: false);
 
@@ -58,8 +63,8 @@ public static class ShellFileOperations
     /// 已经搬走的项再当原路径删除。
     ///
     /// 快速回收的目录统计/回收站配额扫描放在后台线程（TryRecycleAsync），
-    /// 删除大目录时 UI 线程不会被阻塞；回退的 IFileOperation 仍在调用线程
-    /// 上执行，保持 shell 进度与撤销栈的原有行为。
+    /// 删除大目录时 UI 线程不会被阻塞；回退的 IFileOperation 在独立 STA
+    /// 线程上执行。
     /// </summary>
     public static async Task DeleteToRecycleBinAsync(
         IReadOnlyList<string> sources, CancellationToken cancellationToken = default)
@@ -71,19 +76,28 @@ public static class ShellFileOperations
             return;
         }
 
-        var remaining = new List<string>(sources.Count);
-        foreach (var source in sources)
+        var owner = CaptureOwnerWindow();
+        Tracker.Begin();
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (await FastRecycleBin.TryRecycleAsync(source, cancellationToken)
-                    .ConfigureAwait(true)) continue;
-            // 写 $I 或搬移失败时 TryRecycle 保证源仍在原位，可以安全回退 shell。
-            if (File.Exists(source) || Directory.Exists(source)) remaining.Add(source);
+            var remaining = new List<string>(sources.Count);
+            foreach (var source in sources)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (await FastRecycleBin.TryRecycleAsync(source, cancellationToken)
+                        .ConfigureAwait(true)) continue;
+                // 写 $I 或搬移失败时 TryRecycle 保证源仍在原位，可以安全回退 shell。
+                if (File.Exists(source) || Directory.Exists(source)) remaining.Add(source);
+            }
+            if (remaining.Count > 0)
+            {
+                await RunOnStaThread(() => Run(remaining, null, delete: true, move: false), owner)
+                    .ConfigureAwait(true);
+            }
         }
-        if (remaining.Count > 0)
+        finally
         {
-            await RunOnStaThread(() => Run(remaining, null, delete: true, move: false))
-                .ConfigureAwait(true);
+            Tracker.End();
         }
     }
 
@@ -120,12 +134,12 @@ public static class ShellFileOperations
         try
         {
             ThrowIfFailed(operation.SetOperationFlags(FOF_ALLOWUNDO));
-            ThrowIfFailed(operation.SetOwnerWindow(GetActiveWindow()));
+            ThrowIfFailed(operation.SetOwnerWindow(_ownerOverride ?? GetActiveWindow()));
             var item = CreateItem(source);
             try
             {
                 ThrowIfFailed(operation.RenameItem(item, newName, IntPtr.Zero));
-                ThrowIfFailed(operation.PerformOperations());
+                ThrowIfPerformFailed(operation.PerformOperations());
                 ThrowIfFailed(operation.GetAnyOperationsAborted(out var aborted));
                 if (aborted) throw new OperationCanceledException();
                 InvalidateReadCaches();
@@ -145,28 +159,55 @@ public static class ShellFileOperations
     /// IFileOperation 需要 STA。放到独立 STA 线程上执行，UI 线程在等待期间
     /// 仍能切换标签、拖动窗口；系统自己的进度框与覆盖确认保持不变。
     /// </summary>
-    private static Task RunOnStaThread(Action action)
+    internal static Task RunOnStaThread(Action action, IntPtr? owner = null)
     {
+        var ownerWindow = owner ?? CaptureOwnerWindow();
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
+            Exception? failure = null;
+            _ownerOverride = ownerWindow;
             try
             {
                 action();
-                completion.SetResult();
             }
             catch (Exception ex)
             {
-                completion.SetException(ex);
+                failure = ex;
             }
+            Tracker.End();
+            if (failure is null) completion.SetResult();
+            else completion.SetException(failure);
         })
         {
+            // 退出前由 MainWindow 根据 Tracker 询问用户，避免静默中断。
             IsBackground = true,
             Name = "FileTabs.ShellFileOperation",
         };
         thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
+        Tracker.Begin();
+        try
+        {
+            thread.Start();
+        }
+        catch
+        {
+            Tracker.End();
+            throw;
+        }
         return completion.Task;
+    }
+
+    /// <summary>在发起操作的线程上取所属窗口；没有活动窗口时退回主窗口。</summary>
+    private static IntPtr CaptureOwnerWindow()
+    {
+        var active = GetActiveWindow();
+        if (active != IntPtr.Zero) return active;
+        var app = System.Windows.Application.Current;
+        if (app is null || !app.Dispatcher.CheckAccess()) return IntPtr.Zero;
+        return app.MainWindow is { IsVisible: true } main
+            ? new System.Windows.Interop.WindowInteropHelper(main).Handle
+            : IntPtr.Zero;
     }
 
     private static void Run(IReadOnlyList<string> sources, string? destinationFolder,
@@ -181,7 +222,7 @@ public static class ShellFileOperations
             var flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
             if (delete) flags |= FOFX_RECYCLEONDELETE;
             ThrowIfFailed(operation.SetOperationFlags(flags));
-            ThrowIfFailed(operation.SetOwnerWindow(GetActiveWindow()));
+            ThrowIfFailed(operation.SetOwnerWindow(_ownerOverride ?? GetActiveWindow()));
 
             var destination = destinationFolder is null ? null : CreateItem(destinationFolder);
             try
@@ -206,7 +247,7 @@ public static class ShellFileOperations
                     }
                 }
 
-                ThrowIfFailed(operation.PerformOperations());
+                ThrowIfPerformFailed(operation.PerformOperations());
                 ThrowIfFailed(operation.GetAnyOperationsAborted(out var aborted));
                 // A dismissed overwrite prompt is a normal outcome, not a
                 // crash: the caller must not claim success.
@@ -222,6 +263,16 @@ public static class ShellFileOperations
         {
             Marshal.ReleaseComObject(operation);
         }
+    }
+
+    private const int CopyEngineUserCancelled = unchecked((int)0x80270000);
+    private const int ErrorCancelled = unchecked((int)0x800704C7);
+
+    /// <summary>用户在覆盖确认或进度框里取消时，PerformOperations 会直接返回取消码。</summary>
+    internal static void ThrowIfPerformFailed(int hr)
+    {
+        if (hr is CopyEngineUserCancelled or ErrorCancelled) throw new OperationCanceledException();
+        ThrowIfFailed(hr);
     }
 
     private static void ThrowIfFailed(int hr)

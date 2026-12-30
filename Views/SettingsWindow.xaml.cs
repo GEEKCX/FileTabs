@@ -767,6 +767,12 @@ public partial class SettingsWindow : Window
                 return;
             }
 
+            if (isInstaller && ShellFileOperations.Tracker.IsBusy)
+            {
+                UpdateStatusText.Text = "还有文件操作正在进行，请等操作完成后再安装更新。";
+                return;
+            }
+
             if (!UpdateService.TryLaunch(download.Path))
             {
                 UpdateStatusText.Text = $"校验通过，但无法启动 {download.Path}，请手动运行。";

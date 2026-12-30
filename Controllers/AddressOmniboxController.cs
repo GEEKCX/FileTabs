@@ -578,7 +578,6 @@ internal sealed class AddressOmniboxController
     {
         if (_active is not { } tab) return;
         CloseAddressSuggestions();
-        _window.FileCommandCoordinator.ClearUnavailablePathHint();
         try
         {
             if (!tab.IsMaterialized)
@@ -648,62 +647,52 @@ internal sealed class AddressOmniboxController
 
         var generation = ++_addressSubmitGeneration;
         // 已知 Shell 位置先按友好名解析："此电脑"这类文字不是路径，交给
-            // 意图分类只会被当成搜索词。
-            var shellTarget = ShellFallbackNames.FirstOrDefault(
-                pair => string.Equals(pair.Value, typed, StringComparison.OrdinalIgnoreCase)).Key;
-            if (shellTarget is not null)
-            {
-                NavigateActive(shellTarget);
-                return;
-            }
+        // 意图分类只会被当成搜索词。
+        var shellTarget = ShellFallbackNames.FirstOrDefault(
+            pair => string.Equals(pair.Value, typed, StringComparison.OrdinalIgnoreCase)).Key;
+        if (shellTarget is not null)
+        {
+            NavigateActive(shellTarget);
+            return;
+        }
 
-            var currentDirectory = _window.FileCommandCoordinator.FocusedFolderPath();
-            var preview = OmniboxInputClassifier.Classify(typed, currentDirectory, pathExists: null);
-            var exists = false;
-            if (preview.Intent == OmniboxIntent.Search)
-            {
-                var expanded = typed.Trim().Trim('"');
-                if (!string.IsNullOrWhiteSpace(currentDirectory))
-                {
-                    try
-                    {
-                        var candidate = Path.GetFullPath(Path.Combine(currentDirectory, expanded));
-                        exists = await BackgroundPathProbe.PathExistsAsync(candidate);
-                    }
-                    catch (Exception ex) when (ex is ArgumentException or IOException
-                        or NotSupportedException or System.Security.SecurityException)
-                    {
-                        exists = false;
-                    }
-                }
-            }
-
-            if (generation != _addressSubmitGeneration) return;
+        // 统一 Omnibox 路由（PRD 3.2）：路径 → 导航；> 前缀 → 命令面板；
+        // 其余 → Everything / 本地递归搜索。
+        var currentDirectory = _window.FileCommandCoordinator.FocusedFolderPath();
+        string? candidate = null;
+        var decision = OmniboxInputClassifier.Classify(typed, currentDirectory, path =>
+        {
+            candidate = path;
+            return false;
+        });
+        if (candidate is not null)
+        {
+            var submittedTab = _active;
+            var exists = await BackgroundPathProbe.PathExistsAsync(candidate);
+            // 探测期间又提交了一次、切换了标签或改了输入，这次结果作废。
+            if (generation != _addressSubmitGeneration || _isClosing) return;
+            if (!ReferenceEquals(submittedTab, _active)) return;
             if (!string.Equals(_window.AddressBox.Text.Trim(), typed, StringComparison.Ordinal)) return;
-            if (_active is null) return;
-
-            var decision = OmniboxInputClassifier.Classify(
-                typed,
-                currentDirectory,
-                path => exists && preview.Intent == OmniboxIntent.Search);
-            switch (decision.Intent)
-            {
-                case OmniboxIntent.None:
-                    return;
-                case OmniboxIntent.Command:
-                    CloseAddressSuggestions();
-                    ShowBreadcrumb(shouldEdit: false);
-                    _window.ShortcutRouter.OpenCommandPalette(decision.Argument);
-                    return;
-                case OmniboxIntent.Search:
-                    CloseAddressSuggestions();
-                    ShowBreadcrumb(shouldEdit: false);
-                    _window.OmniboxSearchCoordinator.SearchFromOmnibox(decision.Argument);
-                    return;
-                default:
-                    NavigateActive(decision.Argument);
-                    return;
-            }
+            if (exists) decision = OmniboxInputClassifier.Classify(typed, currentDirectory, _ => true);
+        }
+        switch (decision.Intent)
+        {
+            case OmniboxIntent.None:
+                return;
+            case OmniboxIntent.Command:
+                CloseAddressSuggestions();
+                ShowBreadcrumb(shouldEdit: false);
+                _window.ShortcutRouter.OpenCommandPalette(decision.Argument);
+                return;
+            case OmniboxIntent.Search:
+                CloseAddressSuggestions();
+                ShowBreadcrumb(shouldEdit: false);
+                _window.OmniboxSearchCoordinator.SearchFromOmnibox(decision.Argument);
+                return;
+            default:
+                NavigateActive(decision.Argument);
+                return;
+        }
     }
 
     internal void AddressBox_KeyDown(object sender, KeyEventArgs e)

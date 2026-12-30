@@ -736,7 +736,8 @@ internal sealed class OmniboxSearchCoordinator
         }
         _window.SearchResults.ItemsSource = _localVisibleResults;
         _window.SearchResultCount.Text = $"{results.Count} 个结果";
-        if (results.Count > 0) _window.SearchResults.SelectedIndex = 0;
+        // 扫描中用户已经选过的项保留，只在没有选中项时默认选第一项。
+        if (results.Count > 0 && _window.SearchResults.SelectedIndex < 0) _window.SearchResults.SelectedIndex = 0;
 
         // 状态行文案（PRD 7.4）：截断必须明示，受限目录要报数。
         var status = result.Reason switch
@@ -788,7 +789,13 @@ internal sealed class OmniboxSearchCoordinator
     private void SetBackend(SearchBackend backend, string? notice)
     {
         _searchBackend = backend;
-        if (!_window.SearchPanelCreated) return;
+        if (!_window.SearchPanelCreated)
+        {
+            // 关闭面板时不必为了复位界面去创建它；开始搜索时则要先建好，
+            // 否则首次搜索的引导条、链接和范围文字会停在 XAML 默认值。
+            if (backend == SearchBackend.None) return;
+            _window.EnsureSearchPanel();
+        }
         var local = backend == SearchBackend.Local;
         _window.OpenEverythingLink.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
         if (local)

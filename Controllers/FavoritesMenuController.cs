@@ -233,9 +233,10 @@ internal sealed class FavoritesMenuController
         _submenuRow = row;
         _submenuAction = entry.Action;
         _window.FavoritesSubmenuItems.ItemsSource = BuildSubmenuRows(entry.Action, tab);
+        var submenuGeneration = ++_submenuGeneration;
         if (entry.Action == FavoriteMenuAction.ThisPc)
         {
-            _ = FillThisPcRowsAsync(tab);
+            _ = FillThisPcRowsAsync(tab, submenuGeneration);
         }
         _window.FavoritesSubmenuScroll.ScrollToTop();
         // 换行时 WPF 不会因为 PlacementTarget 变化就重新定位已打开的 Popup，
@@ -292,17 +293,13 @@ internal sealed class FavoritesMenuController
         return rows;
     }
 
+    // 只缓存驱动器数据；菜单行每次按当前触发的标签重建，避免导航到旧标签。
+    private IReadOnlyList<DriveSnapshot>? _cachedDrives;
+    private int _submenuGeneration;
+
     private List<SubmenuRow> BuildThisPcRows(BrowserTab? tab)
     {
-        if (_cachedThisPcRows.Count > 0) return new List<SubmenuRow>(_cachedThisPcRows);
-        return [SubmenuRow.Disabled("正在读取驱动器…")];
-    }
-
-    private List<SubmenuRow> _cachedThisPcRows = new();
-
-    private async Task FillThisPcRowsAsync(BrowserTab? tab)
-    {
-        var drives = await BackgroundPathProbe.GetReadyDrivesAsync();
+        if (_cachedDrives is not { } drives) return [SubmenuRow.Disabled("正在读取驱动器…")];
         var rows = new List<SubmenuRow>();
         foreach (var drive in drives)
         {
@@ -312,10 +309,17 @@ internal sealed class FavoritesMenuController
             rows.Add(new SubmenuRow(title, target, () => Navigate(tab, target)));
         }
         if (rows.Count == 0) rows.Add(SubmenuRow.Disabled("（没有可用的驱动器）"));
-        _cachedThisPcRows = rows;
-        if (_submenuAction == FavoriteMenuAction.ThisPc && _window.FavoritesSubmenuPopup.IsOpen)
+        return rows;
+    }
+
+    private async Task FillThisPcRowsAsync(BrowserTab? tab, int generation)
+    {
+        _cachedDrives = await BackgroundPathProbe.GetReadyDrivesAsync();
+        if (generation == _submenuGeneration
+            && _submenuAction == FavoriteMenuAction.ThisPc
+            && _window.FavoritesSubmenuPopup.IsOpen)
         {
-            _window.FavoritesSubmenuItems.ItemsSource = rows;
+            _window.FavoritesSubmenuItems.ItemsSource = BuildThisPcRows(tab);
         }
     }
 

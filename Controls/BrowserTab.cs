@@ -60,8 +60,16 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public string? UnavailablePath => _unavailablePath;
 
+    private readonly ViewReadiness _viewReadiness = new();
+
     /// <summary>当前导航周期是否已经确认列表内容（含空目录）。</summary>
-    public bool HasViewContentReady { get; private set; }
+    public bool HasViewContentReady => _viewReadiness.IsReady;
+
+    /// <summary>导航完成后加载遮罩还能再等多久。</summary>
+    public TimeSpan RemainingViewContentWait => _viewReadiness.RemainingWait(Environment.TickCount64);
+
+    /// <summary>等不到枚举完成时放行显示。</summary>
+    public void StopWaitingForViewContent() => _viewReadiness.GiveUpWaiting();
 
     /// <summary>
     /// Raised after navigation or item changes; the handler re-reads
@@ -382,6 +390,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
             _isNavigating = false;
             _currentPath = e.NewLocation?.ParsingName ?? _currentPath;
             HasCompletedNavigation = true;
+            _viewReadiness.CompleteNavigation(_currentPath, Environment.TickCount64);
             if (_unavailablePath is not null &&
                 !string.Equals(_currentPath, ThisPc, StringComparison.OrdinalIgnoreCase))
             {
@@ -428,7 +437,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         browser.NavigationPending += (_, _) =>
         {
             _isNavigating = true;
-            HasViewContentReady = false;
+            _viewReadiness.BeginNavigation();
             // 新一轮导航：重置"已报过项"的标志，否则第二次进目录时不会通知。
             _itemsPresented = false;
             // 待选目标只对当初的文件夹有效；切去别处就作废，别在回来时
@@ -444,6 +453,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         {
             _isNavigating = false;
             ClearPaneRebuild();
+            _viewReadiness.FailNavigation();
             NavigationFailed?.Invoke(this, EventArgs.Empty);
             NavigationStateChanged?.Invoke(this, EventArgs.Empty);
             ResumePendingHistoryNavigation();
@@ -494,8 +504,8 @@ public sealed class BrowserTab : INotifyPropertyChanged
         {
             try
             {
+                _viewReadiness.MarkEnumerated();
                 var count = ShellViewQuery.GetItemCount(browser);
-                HasViewContentReady = true;
                 if (count > 0 && !_itemsPresented)
                 {
                     _itemsPresented = true;
@@ -510,7 +520,6 @@ public sealed class BrowserTab : INotifyPropertyChanged
             }
             catch (Exception ex)
             {
-                HasViewContentReady = true;
                 AppStorage.Log($"ViewEnumerationComplete read failed for {_currentPath}: {ex.GetType().Name}");
                 ViewEnumerationCompleted?.Invoke(this, EventArgs.Empty);
             }
@@ -565,9 +574,8 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
         if (location is null)
         {
-            if (generation != _navigationGeneration) return;
             // 快速解析失败与 3 秒超时走同一套保留规则：会话继续保存原路径。
-            MarkUnavailable();
+            if (!TryMarkUnavailableForGeneration(generation)) return;
             UnavailableFallbackApplied?.Invoke(this, EventArgs.Empty);
             try
             {
@@ -608,7 +616,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 测试钩子：仅当仍是指定代际时标记不可用，过期解析失败不得改会话路径。
+    /// 仅当仍是指定代际时标记不可用，过期解析失败不得改会话路径。
     /// </summary>
     internal bool TryMarkUnavailableForGeneration(int generation)
     {
@@ -988,7 +996,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
         Browser = null;
         _initialNavigationDone = false;
         HasCompletedNavigation = false;
-        HasViewContentReady = false;
+        _viewReadiness.Reset();
     }
 
     /// <summary>

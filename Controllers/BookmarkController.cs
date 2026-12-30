@@ -271,14 +271,21 @@ internal sealed class BookmarkController
         var name = _window.RenameBox.Text.Trim();
         if (_window.FileCommandCoordinator.ShellRenameTarget is { } shellPath && name.Length > 0)
         {
+            // 先收起输入框并清掉目标，等待期间再按回车不会重复提交。
+            _window.FileCommandCoordinator.ShellRenameTarget = null;
+            _renameTarget = null;
+            _window.RenamePopup.IsOpen = false;
             if (!string.Equals(name, Path.GetFileName(shellPath), StringComparison.Ordinal))
             {
                 await _window.FileCommandCoordinator.RunShellOperationAsync(
                     () => ShellFileOperations.RenameAsync(shellPath, name),
                     "重命名失败",
                     Path.GetDirectoryName(shellPath));
+                if (_window.IsClosing) return;
                 _window.FileCommandCoordinator.RefreshFocused();
             }
+            _window.FileCommandCoordinator.FocusFocusedShellView();
+            return;
         }
         else if (_renameTarget is { } b && name.Length > 0)
         {

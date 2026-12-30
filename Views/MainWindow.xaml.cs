@@ -186,15 +186,68 @@ public partial class MainWindow : FluentWindow
 
     private void OnMainWindowClosing(object? sender, CancelEventArgs e)
     {
+        var hideToTray = ShouldHideToTray(AppSettings.Current.CloseToTray, _forceExit, _isSessionEnding);
+        // 必须在落盘之前询问：落盘只执行一次，取消退出后还要能再次保存。
+        if (FileOperationTracker.ShouldConfirmExit(
+                ShellFileOperations.Tracker.IsBusy, hideToTray, _isSessionEnding)
+            && !ConfirmExitDuringFileOperation())
+        {
+            e.Cancel = true;
+            _forceExit = false;
+            return;
+        }
         // 缩托盘期间进程仍存活，但断电/强杀同样会丢数据，所以两条路径都先落盘。
         FlushForShutdown();
-        if (!ShouldHideToTray(AppSettings.Current.CloseToTray, _forceExit, _isSessionEnding))
+        if (!hideToTray)
         {
             return;
         }
         e.Cancel = true;
         (System.Windows.Application.Current as App)?.DropPoints.EnsurePersistentTray();
         Hide();
+    }
+
+    private bool _exitWhenFileOperationsFinish;
+
+    /// <summary>返回 true 表示用户坚持立即退出。</summary>
+    private bool ConfirmExitDuringFileOperation()
+    {
+        const string message =
+            "还有文件操作正在进行。\n\n" +
+            "是：等操作完成后自动退出\n" +
+            "否：立即退出，未完成的操作会被中断\n" +
+            "取消：继续使用 FileTabs";
+        const string title = "文件操作尚未完成";
+        var choice = IsVisible
+            ? MessageBox.Show(this, message, title, MessageBoxButton.YesNoCancel,
+                System.Windows.MessageBoxImage.Warning, MessageBoxResult.Yes)
+            : MessageBox.Show(message, title, MessageBoxButton.YesNoCancel,
+                System.Windows.MessageBoxImage.Warning, MessageBoxResult.Yes);
+        if (choice == MessageBoxResult.No) return true;
+        if (choice != MessageBoxResult.Yes)
+        {
+            _exitWhenFileOperationsFinish = false;
+            return false;
+        }
+        if (!_exitWhenFileOperationsFinish)
+        {
+            _exitWhenFileOperationsFinish = true;
+            _ = ExitWhenFileOperationsFinishAsync();
+        }
+        return false;
+    }
+
+    private async Task ExitWhenFileOperationsFinishAsync()
+    {
+        while (ShellFileOperations.Tracker.IsBusy)
+        {
+            await ShellFileOperations.Tracker.WhenIdleAsync();
+        }
+        // 让出一轮调度，确保已经离开 Closing 事件再发起关闭。
+        await System.Windows.Threading.Dispatcher.Yield();
+        if (!_exitWhenFileOperationsFinish || IsClosing) return;
+        _exitWhenFileOperationsFinish = false;
+        ForceClose();
     }
 
     /// <summary>托盘「退出 FileTabs」等主动退出路径调用：绕过缩托盘，真正关闭窗口。</summary>
