@@ -63,7 +63,6 @@ internal sealed class OmniboxSearchCoordinator
     // 探测结果回来之前按"不可用"处理：最坏情况是启动后的头几毫秒走了
     // 一次本地扫描，而不是在没有 Everything 的机器上抛 DllNotFoundException。
     private bool _everythingAvailable;
-    private int _everythingNativeBusy;
     private long _lastProbeAt = long.MinValue / 2;
     private bool _reprobeInFlight;
 
@@ -369,19 +368,15 @@ internal sealed class OmniboxSearchCoordinator
         var cts = new CancellationTokenSource();
         _searchCts = cts;
 
-        if (!_everythingAvailable || Volatile.Read(ref _everythingNativeBusy) != 0)
+        if (!_everythingAvailable)
         {
             // 不让用户等探测：这次先走本地，探测结果回来后下一次按键自然切回。
-            // 上一次 Everything 原生查询若仍占着 SDK，也先本地出结果，避免后续输入被堵住。
             if (Environment.TickCount64 - _lastProbeAt >= ReprobeIntervalMilliseconds)
             {
                 ProbeEverythingAvailability();
             }
             _localForced = false;
-            _ = QueueLocalSearchAsync(text, cts, delayMilliseconds,
-                notice: Volatile.Read(ref _everythingNativeBusy) != 0
-                    ? "Everything 搜索超时，已改用当前文件夹的本地扫描。"
-                    : null);
+            _ = QueueLocalSearchAsync(text, cts, delayMilliseconds, notice: null);
             return;
         }
 
@@ -481,14 +476,12 @@ internal sealed class OmniboxSearchCoordinator
             EverythingSearchBatch? batch = null;
             string? error = null;
             var timedOut = false;
-            // Two-second ceiling for the display. The native query cannot be
-            // canceled and the SDK is serialized, so after timeout the worker
-            // continues with newer input instead of waiting for this call.
-            Volatile.Write(ref _everythingNativeBusy, 1);
+            // Two-second ceiling for the display; the native query cannot be
+            // canceled, so let it finish to release the SDK gate, then just
+            // report the timeout.
             var searchTask = Task.Run(() => EverythingClient.SearchWithTotal(query, 100, sort: sort));
             if (await Task.WhenAny(searchTask, Task.Delay(2000)).ConfigureAwait(false) == searchTask)
             {
-                Volatile.Write(ref _everythingNativeBusy, 0);
                 try
                 {
                     batch = await searchTask.ConfigureAwait(false);
@@ -501,6 +494,8 @@ internal sealed class OmniboxSearchCoordinator
             else
             {
                 timedOut = true;
+                // 降级提示要立刻上屏；原生查询不能取消、可能还要跑很久，
+                // 先不等它，等回退的本地扫描发起之后再收尾。
                 try
                 {
                     await ShowSearchTimeoutAsync(query, version).ConfigureAwait(false);
@@ -509,26 +504,20 @@ internal sealed class OmniboxSearchCoordinator
                 {
                     return; // The dispatcher is shutting down.
                 }
-
-                _ = searchTask.ContinueWith(completed =>
+                try
                 {
-                    Volatile.Write(ref _everythingNativeBusy, 0);
-                    lock (_searchGate)
-                    {
-                        if (_pendingSearchQuery is not null && !_searchSignaled)
-                        {
-                            _searchSignaled = true;
-                            _searchWake.Release();
-                        }
-                    }
-                    _ = completed.Exception;
-                }, TaskScheduler.Default);
+                    await searchTask.ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // The timeout is the user-visible outcome.
+                }
             }
 
             int currentVersion;
             lock (_searchGate) currentVersion = _searchVersion;
             if (version != currentVersion) continue;
-            if (timedOut) continue; // already shown before the native query finished
+            if (timedOut) continue; // already shown before awaiting the native query
 
             try
             {

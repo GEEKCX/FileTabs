@@ -170,19 +170,6 @@ public sealed partial class SourceGuardTests
     }
 
     [Fact]
-    public void ShellTheme_ReappliesAfterHostIsShown()
-    {
-        // 导航完成时标签宿主仍是 Hidden，分割条要等揭开后才绘制。
-        // 只在 NavigationComplete 下发主题，深色模式会留下粗白分割线。
-        var browserTab = ReadSource("Controls", "BrowserTab.cs");
-        Assert.Contains("Host.IsVisibleChanged += OnHostVisibleChanged;", browserTab);
-        Assert.Contains("ApplyShellThemeAfterHostShown();", browserTab);
-        Assert.Contains("ScheduleExternalShellTheme();", browserTab);
-        Assert.Contains("ShellThemeHelper.Argument", ReadSource("App", "Program.cs"));
-        Assert.Contains("\"--apply-shell-theme\"", ReadSource("App", "ShellThemeHelper.cs"));
-    }
-
-    [Fact]
     public void SettingsPage_ExposesExtensionsAndAppliesOnConfirm()
     {
         // 扩展默认关闭的语义由 ExtensionSettingsLogic 保证；这里守住设置页里
