@@ -43,7 +43,7 @@ FileTabs is a multi-tab file manager for Windows 10/11. The file list is the bui
 - **Works like Chrome.** `Ctrl+T` opens a tab, `Ctrl+Shift+T` brings one back, `Ctrl+D` adds a bookmark, `Ctrl+H` shows history, and `Ctrl+1…9` jumps to a tab.
 - **Fewer clicks to get anywhere.** A bookmarks bar, a bookmarks panel on double-click, searchable history, and a command palette cut down on digging through folders.
 - **Picks up where you left off.** Tabs come back after you quit or after a crash. Save a set of tabs as a workspace and switch to it any time.
-- **Simple until you need more.** Eight extensions, including batch rename, folder cleanup, and fast transfer, stay off until you turn them on.
+- **Simple until you need more.** Fast Transfer is on by default. The other extensions, including batch rename and folder cleanup, stay off until you turn them on.
 - **Free, open source, no admin rights.** No account, data stays on your PC, and uninstalling restores the default way Windows opens folders.
 
 <details>
@@ -140,7 +140,7 @@ These options live under **Settings → System integration (系统集成)** and 
 
 ## Extensions
 
-All eight built-in extensions are off by default. Turn them on from the Extensions menu on the toolbar or under **Settings → Extensions (扩展)**.
+Fast Transfer is on by default. The other seven built-in extensions are off. Turn them on or off from the Extensions menu on the toolbar or under **Settings → Extensions (扩展)**.
 
 - Click a row in the Extensions menu to open it. The pin decides whether it appears on the toolbar.
 - Every extension can have its own shortcut and is available from the command palette.
@@ -149,7 +149,7 @@ All eight built-in extensions are off by default. Turn them on from the Extensio
 | Extension | What it does |
 |---|---|
 | **Batch Rename (批量重命名)** | Find and replace with regex, add a prefix or suffix, or rename by pattern. Changes preview live, conflicts can be skipped, and the result can be undone. Also opens when you select several files and click Rename on the toolbar |
-| **Fast Transfer (快速传输)** | Copies batches of 50 or more items in parallel on SSDs and speeds up bulk moves on the same drive. Progress shows in the status bar, with pause, cancel, and undo |
+| **Fast Transfer (快速传输)** | On by default. Speeds up larger copy and move batches on internal fixed disks, including hard drives and moves across drives. Progress shows in the status bar, with pause, cancel, and undo |
 | **QuickLook (QuickLook 快速预览)** | `Ctrl+Q` previews the selected file. Uses the QuickLook app when it's running, which also enables `Space`, and otherwise the built-in preview. Never triggers downloads of cloud-only files |
 | **Folder Cleanup (目录清理)** | Finds large files, stale files, and empty folders. Preview, locate, and select across categories. Items are rechecked and sent to the Recycle Bin |
 | **Folder Templates (目录模板)** | Save folder structures as templates and generate them in bulk with the `{名称}` (name), `{序号}` (number), `{日期}` (date), and `{月份}` (month) placeholders |
@@ -163,8 +163,8 @@ All eight built-in extensions are off by default. Turn them on from the Extensio
 Fast Transfer only takes over operations it can complete safely. Everything else goes to Windows as a whole batch, and existing files are never overwritten.
 
 - **Covered actions:** `Ctrl+V`, the toolbar Paste button, copying or moving between panes, and dropping files on a tab. Dragging inside the file list and pasting from the context menu still use Windows.
-- **Conditions:** internal NTFS SSDs, and at least 50 items copied (contents of folders count) or at least 50 items moved on the same drive. When moving, a folder counts as one item.
-- **Handed to Windows:** name conflicts, pasting into the same folder, moves across drives, low disk space, links, cloud-synced or encrypted files, system folders, hard drives, USB drives, and network locations.
+- **Conditions:** internal fixed NTFS or ReFS disks. Fast Transfer takes over when a batch has at least 20 items, includes a folder, or totals more than 64 MB. When moving, a folder counts as one item. Hard drives use fewer threads and copy in order.
+- **Handed to Windows:** name conflicts, pasting into the same folder, low disk space, links, cloud-synced or encrypted files, system folders, USB drives, and network locations. A move across drives copies and verifies first, then deletes the source files.
 - **Undo:** `Ctrl+Z` undoes and `Ctrl+Y` redoes. Undoing a copy sends the copies to the Recycle Bin, and undoing a move puts files back.
 
 </details>
@@ -172,7 +172,7 @@ Fast Transfer only takes over operations it can complete safely. Everything else
 ## Performance
 
 - Recently used tabs stay ready so switching back is instant. Tabs left idle for a while release their resources.
-- Local search and folder size calculation run in parallel, and repeated searches reuse recent results.
+- Local search and folder size calculation run in parallel. Without Everything, later searches in the same folder reuse an in-memory index.
 - Bulk deletes take a faster path to the Recycle Bin when possible.
 - Idle memory is released 60 seconds after hiding to the tray.
 - On slower PCs, turn on performance mode (性能优先模式) under **Settings → Performance (性能)**.
@@ -235,7 +235,7 @@ Under **Settings → Shortcuts (快捷键)** you can change or remove individual
 <details>
 <summary>Fast Transfer is on, so why do I still see the Windows copy dialog?</summary>
 
-Usually there are fewer than 50 items, a name conflict, a move across drives, or you used drag and drop inside the file list or Paste from the context menu. Windows handles those cases. See "When Fast Transfer kicks in" above.
+Usually the batch has fewer than 20 items, no folder, and less than 64 MB in total, there is a name conflict, or you used drag and drop inside the file list or Paste from the context menu. Windows handles those cases. See "When Fast Transfer kicks in" above.
 
 </details>
 
