@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Enumeration;
 
 namespace FileTabs;
 
@@ -55,9 +56,21 @@ public sealed record CleanupResult(
 /// 目录清理的一次性扫描：空文件夹、最大的 N 个文件、超过指定天数的旧文件。
 /// 与目录清单不同，这里为了准确判断“空”，始终读取隐藏/系统条目；
 /// 隐藏开关只影响“是否把它们列成可删除项”。
+/// 扫描用并行 FileSystemEnumerator 直接从 FileSystemEntry 读取字段，
+/// 不构造 FileInfo/DirectoryInfo；树节点由枚举本目录的单一工作线程更新，
+/// 目录全部枚举完成后再统一做自底向上的空目录折叠。
 /// </summary>
 public static class DirectoryCleanupService
 {
+    private static readonly EnumerationOptions WalkOptions = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = false,
+        AttributesToSkip = 0,
+        ReturnSpecialDirectories = false,
+        BufferSize = 64 * 1024,
+    };
+
     public static CleanupResult Scan(
         string root,
         CleanupOptions options,
@@ -72,6 +85,11 @@ public static class DirectoryCleanupService
         {
             throw new DirectoryNotFoundException($"目录不存在：{root}");
         }
+        var rootPrefixLength = rootDirectory.FullName.Length;
+        if (!rootDirectory.FullName.EndsWith(Path.DirectorySeparatorChar))
+        {
+            rootPrefixLength++;
+        }
 
         var largestCount = Math.Clamp(options.LargestCount, 1, 500);
         var staleDays = Math.Clamp(options.StaleDays, 1, 36500);
@@ -79,184 +97,484 @@ public static class DirectoryCleanupService
         var scannedAt = DateTime.Now;
         var cutoff = scannedAt.AddDays(-staleDays);
         var sizeThresholds = options.SizeThresholds.Distinct().ToArray();
-        var sizeTotals = new CleanupTotal[sizeThresholds.Length];
         var ageThresholds = options.AgeThresholds.Distinct().ToArray();
         var ageCutoffs = ageThresholds.Select(days => scannedAt.AddDays(-days)).ToArray();
-        var ageTotals = new CleanupTotal[ageThresholds.Length];
-        var tree = options.CollapseEmptyFolders && options.Recursive
-            ? new Dictionary<string, FolderNode>(StringComparer.OrdinalIgnoreCase)
-            : null;
+        var treeActive = options.CollapseEmptyFolders && options.Recursive;
 
-        var emptyFolders = new List<CleanupEntry>();
-        var largestFiles = new List<CleanupEntry>();
-        var staleFiles = new List<CleanupEntry>();
-        var pending = new Stack<DirectoryInfo>();
-        pending.Push(rootDirectory);
+        var state = new ScanState(
+            root, rootPrefixLength, options, cancellationToken, progress, scannedAt, cutoff,
+            sizeThresholds, ageThresholds, ageCutoffs,
+            largestCount, staleLimit, treeActive);
+        var rootWork = new WorkItem(
+            rootDirectory.FullName, null, FileAttributes.Directory,
+            DateTime.MinValue, IsRoot: true);
+        ParallelDirectoryRunner.Run(
+            rootWork,
+            (work, enqueue) => state.ProcessDirectory(work, enqueue),
+            cancellationToken);
 
-        var fileCount = 0;
-        var folderCount = 0;
-        var skippedCount = 0;
-        var staleFileCount = 0;
-        long totalSize = 0;
-        long staleTotalSize = 0;
-        var scannedCount = 0;
+        progress?.Report(state.Scanned);
+        return state.BuildResult();
+    }
 
-        while (pending.Count > 0)
+    private readonly record struct FileCandidate(string FullPath, long Size, DateTime ModifiedAt);
+
+    private sealed record WorkItem(
+        string Path,
+        FolderNode? Node,
+        FileAttributes Attributes,
+        DateTime LastWriteTime,
+        bool IsRoot);
+
+    private enum EmptyCheck
+    {
+        Empty,
+        NotEmpty,
+        Inaccessible,
+    }
+
+    private sealed class ScanState(
+        string root,
+        int rootPrefixLength,
+        CleanupOptions options,
+        CancellationToken token,
+        IProgress<int>? progress,
+        DateTime scannedAt,
+        DateTime cutoff,
+        long[] sizeThresholds,
+        int[] ageThresholds,
+        DateTime[] ageCutoffs,
+        int largestCount,
+        int staleLimit,
+        bool treeActive)
+    {
+        private readonly object _mergeGate = new();
+        private long _largestConsiderThreshold = long.MinValue;
+        private long _staleConsiderThreshold = long.MaxValue;
+
+        private readonly List<CleanupEntry> _emptyFolders = new();
+        private readonly PriorityQueue<FileCandidate, FileCandidate> _largest = new(
+            LargestWorstComparer.Instance);
+        private readonly PriorityQueue<FileCandidate, FileCandidate> _stale = new(
+            StaleWorstComparer.Instance);
+        private readonly List<FolderNode> _nodes = new();
+        private CleanupTotal[] _sizeTotals = new CleanupTotal[sizeThresholds.Length];
+        private CleanupTotal[] _ageTotals = new CleanupTotal[ageThresholds.Length];
+
+        private int _fileCount;
+        private int _folderCount;
+        private int _skippedCount;
+        private int _staleFileCount;
+        private int _scanned;
+        private long _totalSize;
+        private long _staleTotalSize;
+
+        public int Scanned => Volatile.Read(ref _scanned);
+
+        private string RelativePath(string fullPath) => fullPath[rootPrefixLength..];
+
+        public void ProcessDirectory(WorkItem work, Action<WorkItem> enqueue)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var directory = pending.Pop();
-            FolderNode? node = null;
-            tree?.TryGetValue(directory.FullName, out node);
-
-            FileSystemInfo[] items;
+            token.ThrowIfCancellationRequested();
             try
             {
-                items = directory.GetFileSystemInfos();
+                using var reader = new CleanupReader(
+                    work, rootPrefixLength, options, token, enqueue, this,
+                    cutoff, sizeThresholds, ageCutoffs, treeActive);
+                while (reader.MoveNext()) { }
+                reader.FlushScanned();
+
+                if (work.Node is not null) work.Node.Readable = true;
+                if (reader.EntryCount == 0 && !work.IsRoot && !treeActive
+                    && (options.IncludeHidden || !IsHiddenOrSystem(work.Attributes)))
+                {
+                    reader.EmptyEntries.Add(new CleanupEntry(
+                        work.Path,
+                        RelativePath(work.Path),
+                        0,
+                        work.LastWriteTime));
+                }
+
+                lock (_mergeGate)
+                {
+                    _fileCount += reader.Files;
+                    _folderCount += reader.Folders;
+                    _skippedCount += reader.Skipped;
+                    _totalSize += reader.Bytes;
+                    _staleFileCount += reader.StaleFileCount;
+                    _staleTotalSize += reader.StaleBytes;
+                    for (var index = 0; index < _sizeTotals.Length; index++)
+                    {
+                        var add = reader.SizeTotals[index];
+                        var current = _sizeTotals[index];
+                        _sizeTotals[index] = new CleanupTotal(
+                            current.Count + add.Count, current.Size + add.Size);
+                    }
+                    for (var index = 0; index < _ageTotals.Length; index++)
+                    {
+                        var add = reader.AgeTotals[index];
+                        var current = _ageTotals[index];
+                        _ageTotals[index] = new CleanupTotal(
+                            current.Count + add.Count, current.Size + add.Size);
+                    }
+
+                    _emptyFolders.AddRange(reader.EmptyEntries);
+                    for (var index = 0; index < reader.Largest.Count; index++)
+                    {
+                        AddLargestLocked(reader.Largest[index]);
+                    }
+                    for (var index = 0; index < reader.Stale.Count; index++)
+                    {
+                        AddStaleLocked(reader.Stale[index]);
+                    }
+                    if (treeActive) _nodes.AddRange(reader.CreatedNodes);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                 or System.Security.SecurityException)
             {
                 // 读不到就不建议删这里的上级目录：里面可能还有东西。
-                skippedCount++;
-                continue;
-            }
-
-            if (node is not null) node.Readable = true;
-
-            if (items.Length == 0 && !PathsEqual(directory.FullName, root))
-            {
-                var attributes = SafeAttributes(directory);
-                if (options.IncludeHidden || !IsHiddenOrSystem(attributes))
-                {
-                    emptyFolders.Add(new CleanupEntry(
-                        directory.FullName,
-                        Path.GetRelativePath(root, directory.FullName),
-                        0,
-                        SafeLastWriteTime(directory)));
-                }
-            }
-
-            foreach (var info in items)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                scannedCount++;
-                if (scannedCount % 500 == 0) progress?.Report(scannedCount);
-
-                var attributes = SafeAttributes(info);
-                var isReparsePoint = attributes.HasFlag(FileAttributes.ReparsePoint);
-                var isHidden = IsHiddenOrSystem(attributes);
-
-                if (info is DirectoryInfo childDirectory)
-                {
-                    folderCount++;
-                    if (isReparsePoint && node is not null) node.HasContent = true;
-                    if (options.Recursive && !isReparsePoint)
-                    {
-                        pending.Push(childDirectory);
-                        if (tree is not null)
-                        {
-                            var child = new FolderNode(childDirectory, node,
-                                options.IncludeHidden || !IsHiddenOrSystem(attributes));
-                            tree[childDirectory.FullName] = child;
-                            node?.Children.Add(child);
-                        }
-                    }
-                    else if (!options.Recursive && !isReparsePoint)
-                    {
-                        // 不递归时子目录不会被弹出，但顶层空目录仍要能报出来。
-                        AddIfEmpty(emptyFolders, childDirectory, root,
-                            options.IncludeHidden, ref skippedCount);
-                    }
-                    continue;
-                }
-
-                if (node is not null) node.HasContent = true;
-                if (info is not FileInfo file) continue;
-
-                fileCount++;
-                long size;
-                try
-                {
-                    size = file.Length;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    size = 0;
-                    skippedCount++;
-                }
-                totalSize += size;
-
-                var modified = SafeLastWriteTime(file);
-
-                // 隐藏项和联接不可选，也不会出现在超期/大文件列表里，
-                // 所以不计入可清理的超期数量和大小，避免“统计 4 个、列表只有 3 个”。
-                if (isReparsePoint || (isHidden && !options.IncludeHidden)) continue;
-
-                var entry = new CleanupEntry(
-                    file.FullName,
-                    Path.GetRelativePath(root, file.FullName),
-                    size,
-                    modified);
-
-                for (var i = 0; i < sizeThresholds.Length; i++)
-                {
-                    if (size >= sizeThresholds[i]) sizeTotals[i] = sizeTotals[i].Plus(size);
-                }
-                for (var i = 0; i < ageCutoffs.Length; i++)
-                {
-                    if (modified != DateTime.MinValue && modified < ageCutoffs[i])
-                        ageTotals[i] = ageTotals[i].Plus(size);
-                }
-
-                if (modified != DateTime.MinValue && modified < cutoff)
-                {
-                    staleFileCount++;
-                    staleTotalSize += size;
-                    staleFiles.Add(entry);
-                    // 超出上限时留下最旧的。
-                    if (staleFiles.Count > staleLimit * 2) KeepOldest(staleFiles, staleLimit);
-                }
-
-                largestFiles.Add(entry);
-                // 只保留最大的若干项，避免全盘扫描时把每个文件都留在内存里。
-                if (largestFiles.Count > largestCount * 4)
-                {
-                    largestFiles.Sort((left, right) => right.Size.CompareTo(left.Size));
-                    largestFiles.RemoveRange(largestCount, largestFiles.Count - largestCount);
-                }
+                lock (_mergeGate) _skippedCount++;
             }
         }
 
-        progress?.Report(scannedCount);
-        largestFiles.Sort((left, right) => right.Size.CompareTo(left.Size));
-        if (largestFiles.Count > largestCount)
+        internal void AddScanned(int delta)
         {
-            largestFiles.RemoveRange(largestCount, largestFiles.Count - largestCount);
+            if (delta <= 0) return;
+            var total = Interlocked.Add(ref _scanned, delta);
+            var previous = total - delta;
+            for (var mark = (previous / 500 + 1) * 500; mark <= total; mark += 500)
+            {
+                progress?.Report(mark);
+                token.ThrowIfCancellationRequested();
+            }
         }
-        KeepOldest(staleFiles, staleLimit);
-        if (tree is not null) emptyFolders = CollapseEmpty(tree.Values, root);
-        emptyFolders.Sort((left, right) =>
-            StringComparer.OrdinalIgnoreCase.Compare(left.RelativePath, right.RelativePath));
 
-        return new CleanupResult(
-            root, scannedAt, emptyFolders, largestFiles, staleFiles,
-            fileCount, folderCount, totalSize, skippedCount,
-            staleFileCount, staleTotalSize)
+        public bool ShouldConsiderLargest(long size)
+            => size >= Volatile.Read(ref _largestConsiderThreshold);
+
+        public bool ShouldConsiderStale(DateTime modified)
+            => modified.Ticks <= Volatile.Read(ref _staleConsiderThreshold);
+
+        private void AddLargestLocked(FileCandidate candidate)
         {
-            SizeTotals = sizeThresholds.Select((key, i) => (key, i)).ToDictionary(p => p.key, p => sizeTotals[p.i]),
-            AgeTotals = ageThresholds.Select((key, i) => (key, i)).ToDictionary(p => p.key, p => ageTotals[p.i]),
-        };
+            if (_largest.Count < largestCount)
+            {
+                _largest.Enqueue(candidate, candidate);
+            }
+            else
+            {
+                var worst = _largest.Peek();
+                if (LargestWorstComparer.Instance.Compare(candidate, worst) > 0)
+                {
+                    _largest.Dequeue();
+                    _largest.Enqueue(candidate, candidate);
+                }
+            }
+            if (_largest.Count >= largestCount)
+            {
+                Volatile.Write(ref _largestConsiderThreshold, _largest.Peek().Size);
+            }
+        }
+
+        private void AddStaleLocked(FileCandidate candidate)
+        {
+            if (_stale.Count < staleLimit)
+            {
+                _stale.Enqueue(candidate, candidate);
+            }
+            else
+            {
+                var worst = _stale.Peek();
+                if (StaleWorstComparer.Instance.Compare(candidate, worst) > 0)
+                {
+                    _stale.Dequeue();
+                    _stale.Enqueue(candidate, candidate);
+                }
+            }
+            if (_stale.Count >= staleLimit)
+            {
+                Volatile.Write(ref _staleConsiderThreshold, _stale.Peek().ModifiedAt.Ticks);
+            }
+        }
+
+        public CleanupResult BuildResult()
+        {
+            var largest = new FileCandidate[_largest.Count];
+            var largestIndex = 0;
+            foreach (var item in _largest.UnorderedItems)
+            {
+                largest[largestIndex++] = item.Element;
+            }
+            Array.Sort(largest, static (left, right) =>
+            {
+                var compare = right.Size.CompareTo(left.Size);
+                return compare != 0
+                    ? compare
+                    : StringComparer.OrdinalIgnoreCase.Compare(left.FullPath, right.FullPath);
+            });
+            var largestFiles = new List<CleanupEntry>(largest.Length);
+            for (var index = 0; index < largest.Length; index++)
+            {
+                largestFiles.Add(ToEntry(largest[index]));
+            }
+
+            var stale = new FileCandidate[_stale.Count];
+            var staleIndex = 0;
+            foreach (var item in _stale.UnorderedItems)
+            {
+                stale[staleIndex++] = item.Element;
+            }
+            Array.Sort(stale, static (left, right) =>
+            {
+                var compare = left.ModifiedAt.CompareTo(right.ModifiedAt);
+                return compare != 0
+                    ? compare
+                    : StringComparer.OrdinalIgnoreCase.Compare(left.FullPath, right.FullPath);
+            });
+            var staleFiles = new List<CleanupEntry>(stale.Length);
+            for (var index = 0; index < stale.Length; index++)
+            {
+                staleFiles.Add(ToEntry(stale[index]));
+            }
+
+            var emptyFolders = treeActive
+                ? CollapseEmpty(_nodes, rootPrefixLength)
+                : _emptyFolders;
+            emptyFolders.Sort((left, right) =>
+                StringComparer.OrdinalIgnoreCase.Compare(
+                    left.RelativePath, right.RelativePath));
+
+            return new CleanupResult(
+                root, scannedAt, emptyFolders, largestFiles, staleFiles,
+                _fileCount, _folderCount, _totalSize, _skippedCount,
+                _staleFileCount, _staleTotalSize)
+            {
+                SizeTotals = sizeThresholds
+                    .Select((key, index) => (key, index))
+                    .ToDictionary(pair => pair.key, pair => _sizeTotals[pair.index]),
+                AgeTotals = ageThresholds
+                    .Select((key, index) => (key, index))
+                    .ToDictionary(pair => pair.key, pair => _ageTotals[pair.index]),
+            };
+        }
+
+        private CleanupEntry ToEntry(FileCandidate candidate)
+            => new(candidate.FullPath, RelativePath(candidate.FullPath),
+                candidate.Size, candidate.ModifiedAt);
     }
 
-    private static void KeepOldest(List<CleanupEntry> files, int limit)
+    /// <summary>优先队列比较器：越差（越小/越新）的候选优先级越低，先被淘汰。</summary>
+    private sealed class LargestWorstComparer : IComparer<FileCandidate>
     {
-        files.Sort((left, right) => left.ModifiedAt.CompareTo(right.ModifiedAt));
-        if (files.Count > limit) files.RemoveRange(limit, files.Count - limit);
+        public static readonly LargestWorstComparer Instance = new();
+
+        public int Compare(FileCandidate left, FileCandidate right)
+        {
+            var compare = left.Size.CompareTo(right.Size);
+            return compare != 0
+                ? compare
+                : StringComparer.OrdinalIgnoreCase.Compare(right.FullPath, left.FullPath);
+        }
     }
 
-    private sealed class FolderNode(DirectoryInfo directory, FolderNode? parent, bool listable)
+    private sealed class StaleWorstComparer : IComparer<FileCandidate>
     {
-        public DirectoryInfo Directory { get; } = directory;
+        public static readonly StaleWorstComparer Instance = new();
+
+        public int Compare(FileCandidate left, FileCandidate right)
+        {
+            var compare = left.ModifiedAt.CompareTo(right.ModifiedAt);
+            return compare != 0
+                ? -compare
+                : StringComparer.OrdinalIgnoreCase.Compare(right.FullPath, left.FullPath);
+        }
+    }
+
+    /// <summary>直接枚举一个目录的条目，不构造 FileSystemInfo。</summary>
+    private sealed class CleanupReader(
+        WorkItem work,
+        int rootPrefixLength,
+        CleanupOptions options,
+        CancellationToken token,
+        Action<WorkItem> enqueue,
+        ScanState state,
+        DateTime cutoff,
+        long[] sizeThresholds,
+        DateTime[] ageCutoffs,
+        bool treeActive)
+        : FileSystemEnumerator<bool>(work.Path, WalkOptions)
+    {
+        private int _seen;
+        private int _pendingScanned;
+
+        public int EntryCount { get; private set; }
+        public int Files { get; private set; }
+        public int Folders { get; private set; }
+        public int Skipped { get; private set; }
+        public int StaleFileCount { get; private set; }
+        public long Bytes { get; private set; }
+        public long StaleBytes { get; private set; }
+        public CleanupTotal[] SizeTotals { get; } = new CleanupTotal[sizeThresholds.Length];
+        public CleanupTotal[] AgeTotals { get; } = new CleanupTotal[ageCutoffs.Length];
+        public List<CleanupEntry> EmptyEntries { get; } = new();
+        public List<FileCandidate> Largest { get; } = new();
+        public List<FileCandidate> Stale { get; } = new();
+        public List<FolderNode> CreatedNodes { get; } = new();
+
+        public void FlushScanned()
+        {
+            if (_pendingScanned == 0) return;
+            var delta = _pendingScanned;
+            _pendingScanned = 0;
+            state.AddScanned(delta);
+        }
+
+        protected override bool ShouldIncludeEntry(ref FileSystemEntry entry)
+        {
+            if ((++_seen & 0x1F) == 0) token.ThrowIfCancellationRequested();
+            EntryCount++;
+            if (++_pendingScanned >= 128)
+            {
+                var delta = _pendingScanned;
+                _pendingScanned = 0;
+                state.AddScanned(delta);
+            }
+
+            var attributes = entry.Attributes;
+            var isReparsePoint = (attributes & FileAttributes.ReparsePoint) != 0;
+            var isHidden = IsHiddenOrSystem(attributes);
+
+            if (entry.IsDirectory)
+            {
+                Folders++;
+                if (isReparsePoint)
+                {
+                    if (work.Node is not null) work.Node.HasContent = true;
+                    return false;
+                }
+
+                var fullPath = entry.ToFullPath();
+                var lastWrite = entry.LastWriteTimeUtc.LocalDateTime;
+                if (options.Recursive)
+                {
+                    if (treeActive)
+                    {
+                        var child = new FolderNode(
+                            fullPath, work.Node,
+                            options.IncludeHidden || !isHidden, lastWrite);
+                        work.Node?.Children.Add(child);
+                        CreatedNodes.Add(child);
+                        enqueue(new WorkItem(
+                            fullPath, child, attributes, lastWrite, IsRoot: false));
+                    }
+                    else
+                    {
+                        enqueue(new WorkItem(
+                            fullPath, null, attributes, lastWrite, IsRoot: false));
+                    }
+                }
+                else
+                {
+                    // 不递归时子目录不会被弹出，但顶层空目录仍要能报出来。
+                    var empty = CheckDirectoryEmpty(fullPath);
+                    if (empty == EmptyCheck.Inaccessible)
+                    {
+                        Skipped++;
+                    }
+                    else if (empty == EmptyCheck.Empty
+                        && (options.IncludeHidden || !isHidden))
+                    {
+                        EmptyEntries.Add(new CleanupEntry(
+                            fullPath,
+                            RelativePath(fullPath),
+                            0,
+                            lastWrite));
+                    }
+                }
+                return false;
+            }
+
+            if (work.Node is not null) work.Node.HasContent = true;
+            Files++;
+            long size = entry.Length;
+            if (size < 0) size = 0;
+            Bytes += size;
+            var modified = entry.LastWriteTimeUtc.LocalDateTime;
+
+            // 隐藏项和联接不可选，也不会出现在超期/大文件列表里，
+            // 所以不计入可清理的超期数量和大小，避免“统计 4 个、列表只有 3 个”。
+            if (isReparsePoint || (isHidden && !options.IncludeHidden))
+            {
+                return false;
+            }
+
+            for (var index = 0; index < sizeThresholds.Length; index++)
+            {
+                if (size >= sizeThresholds[index])
+                {
+                    SizeTotals[index] = SizeTotals[index].Plus(size);
+                }
+            }
+            for (var index = 0; index < ageCutoffs.Length; index++)
+            {
+                if (modified != DateTime.MinValue && modified < ageCutoffs[index])
+                {
+                    AgeTotals[index] = AgeTotals[index].Plus(size);
+                }
+            }
+
+            var isStale = modified != DateTime.MinValue && modified < cutoff;
+            if (isStale)
+            {
+                StaleFileCount++;
+                StaleBytes += size;
+            }
+            var addStale = isStale && state.ShouldConsiderStale(modified);
+            var addLargest = state.ShouldConsiderLargest(size);
+            if (!addStale && !addLargest) return false;
+
+            var filePath = entry.ToFullPath();
+            if (addStale) Stale.Add(new FileCandidate(filePath, size, modified));
+            if (addLargest) Largest.Add(new FileCandidate(filePath, size, modified));
+            return false;
+        }
+
+        private string RelativePath(string fullPath) => fullPath[rootPrefixLength..];
+
+        protected override bool TransformEntry(ref FileSystemEntry entry) => true;
+    }
+
+    private static EmptyCheck CheckDirectoryEmpty(string path)
+    {
+        try
+        {
+            using var probe = new EmptyProbeEnumerator(path);
+            return probe.MoveNext() ? EmptyCheck.NotEmpty : EmptyCheck.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            return EmptyCheck.Inaccessible;
+        }
+    }
+
+    private sealed class EmptyProbeEnumerator(string directory)
+        : FileSystemEnumerator<bool>(directory, WalkOptions)
+    {
+        protected override bool ShouldIncludeEntry(ref FileSystemEntry entry) => true;
+        protected override bool TransformEntry(ref FileSystemEntry entry) => true;
+    }
+
+    private sealed class FolderNode(
+        string fullPath, FolderNode? parent, bool listable, DateTime lastWrite)
+    {
+        public string FullPath { get; } = fullPath;
+        public DateTime LastWrite { get; } = lastWrite;
         public FolderNode? Parent { get; } = parent;
         public bool Listable { get; } = listable;
         public int Depth { get; } = (parent?.Depth ?? 0) + 1;
@@ -268,22 +586,49 @@ public static class DirectoryCleanupService
     }
 
     /// <summary>自底向上判断子树是否全空。读不到、含联接或含不可列出的隐藏目录都不算空。</summary>
-    private static List<CleanupEntry> CollapseEmpty(IEnumerable<FolderNode> nodes, string root)
+    private static List<CleanupEntry> CollapseEmpty(
+        IEnumerable<FolderNode> nodes, int rootPrefixLength)
     {
         var ordered = nodes.OrderByDescending(node => node.Depth).ToList();
         foreach (var node in ordered)
         {
-            node.Empty = node.Readable && node.Listable && !node.HasContent && node.Children.All(c => c.Empty);
+            node.Empty = node.Readable && node.Listable && !node.HasContent
+                && node.Children.All(c => c.Empty);
             if (node.Empty) node.Nested = node.Children.Sum(c => c.Nested + 1);
         }
         return ordered
             .Where(node => node.Empty && node.Parent is not { Empty: true })
             .Select(node => new CleanupEntry(
-                node.Directory.FullName,
-                Path.GetRelativePath(root, node.Directory.FullName),
+                node.FullPath,
+                node.FullPath[rootPrefixLength..],
                 0,
-                SafeLastWriteTime(node.Directory)) { NestedCount = node.Nested })
+                node.LastWrite) { NestedCount = node.Nested })
             .ToList();
+    }
+
+    private sealed class FolderRecheckReader(
+        string directory, bool includeHidden, List<string> children, int maxSeen)
+        : FileSystemEnumerator<bool>(directory, WalkOptions)
+    {
+        public bool Valid { get; private set; } = true;
+        public int Seen { get; private set; }
+
+        protected override bool ShouldIncludeEntry(ref FileSystemEntry entry)
+        {
+            var attributes = entry.Attributes;
+            if (!entry.IsDirectory
+                || (attributes & FileAttributes.ReparsePoint) != 0
+                || (!includeHidden && IsHiddenOrSystem(attributes))
+                || ++Seen > maxSeen)
+            {
+                Valid = false;
+                return false;
+            }
+            children.Add(entry.ToFullPath());
+            return false;
+        }
+
+        protected override bool TransformEntry(ref FileSystemEntry entry) => true;
     }
 
     /// <summary>删除前复核：文件大小和修改时间没变，文件夹里仍然没有文件。</summary>
@@ -293,24 +638,23 @@ public static class DirectoryCleanupService
         {
             if (isFolder)
             {
-                var pending = new Stack<DirectoryInfo>();
-                var top = new DirectoryInfo(entry.Path);
-                if (!top.Exists || top.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
-                pending.Push(top);
+                if (!Directory.Exists(entry.Path)) return false;
+                if (File.GetAttributes(entry.Path).HasFlag(FileAttributes.ReparsePoint))
+                {
+                    return false;
+                }
+                var pending = new Stack<string>();
+                pending.Push(entry.Path);
                 var seen = 0;
                 while (pending.Count > 0)
                 {
-                    foreach (var info in pending.Pop().GetFileSystemInfos())
-                    {
-                        if (info is not DirectoryInfo child
-                            || info.Attributes.HasFlag(FileAttributes.ReparsePoint)
-                            || (!includeHidden && IsHiddenOrSystem(info.Attributes))
-                            || ++seen > entry.NestedCount)
-                        {
-                            return false;
-                        }
-                        pending.Push(child);
-                    }
+                    var children = new List<string>();
+                    using var reader = new FolderRecheckReader(
+                        pending.Pop(), includeHidden, children, entry.NestedCount - seen);
+                    while (reader.MoveNext()) { }
+                    if (!reader.Valid) return false;
+                    seen += reader.Seen;
+                    foreach (var child in children) pending.Push(child);
                 }
                 return true;
             }
@@ -324,59 +668,6 @@ public static class DirectoryCleanupService
         }
     }
 
-    private static void AddIfEmpty(
-        List<CleanupEntry> emptyFolders,
-        DirectoryInfo directory,
-        string root,
-        bool includeHidden,
-        ref int skippedCount)
-    {
-        FileSystemInfo[] children;
-        try
-        {
-            children = directory.GetFileSystemInfos();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-            or System.Security.SecurityException)
-        {
-            skippedCount++;
-            return;
-        }
-
-        if (children.Length != 0) return;
-        var attributes = SafeAttributes(directory);
-        if (!includeHidden && IsHiddenOrSystem(attributes)) return;
-        emptyFolders.Add(new CleanupEntry(
-            directory.FullName,
-            Path.GetRelativePath(root, directory.FullName),
-            0,
-            SafeLastWriteTime(directory)));
-    }
-
     private static bool IsHiddenOrSystem(FileAttributes attributes)
         => (attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0;
-
-    private static FileAttributes SafeAttributes(FileSystemInfo info)
-    {
-        try { return info.Attributes; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return FileAttributes.Normal;
-        }
-    }
-
-    private static DateTime SafeLastWriteTime(FileSystemInfo info)
-    {
-        try { return info.LastWriteTime; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return DateTime.MinValue;
-        }
-    }
-
-    private static bool PathsEqual(string left, string right)
-        => string.Equals(
-            left.TrimEnd(Path.DirectorySeparatorChar),
-            right.TrimEnd(Path.DirectorySeparatorChar),
-            StringComparison.OrdinalIgnoreCase);
 }

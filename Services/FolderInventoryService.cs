@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.IO;
+using System.IO.Enumeration;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -40,6 +42,8 @@ public sealed record InventoryScanResult(
 /// <summary>
 /// 目录清单的扫描与序列化。扫描不跟随目录联接（reparse point），
 /// 无法读取的子目录计入 SkippedCount 后跳过，不让整次导出失败。
+/// 扫描用 FileSystemEnumerable/FileSystemEnumerator 直接从 FileSystemEntry
+/// 读取属性、大小与时间，并按兄弟目录并行枚举，不再逐项分配 FileSystemInfo。
 /// </summary>
 public static class FolderInventoryService
 {
@@ -51,6 +55,17 @@ public static class FolderInventoryService
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private static readonly EnumerationOptions WalkOptions = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = false,
+        // 隐藏/系统条目也要看到：过滤规则由扫描器按 IncludeHidden 决定，
+        // 默认的 AttributesToSkip 会把它们提前吞掉。
+        AttributesToSkip = 0,
+        ReturnSpecialDirectories = false,
+        BufferSize = 64 * 1024,
     };
 
     public static InventoryScanResult Scan(
@@ -68,117 +83,183 @@ public static class FolderInventoryService
             throw new DirectoryNotFoundException($"目录不存在：{root}");
         }
 
-        var entries = new List<InventoryEntry>();
-        var pending = new Stack<DirectoryInfo>();
-        pending.Push(rootDirectory);
+        var state = new ScanState(root, options, cancellationToken, progress);
+        ParallelDirectoryRunner.Run(
+            rootDirectory.FullName,
+            (directory, enqueue) => state.ProcessDirectory(directory, enqueue),
+            cancellationToken);
 
-        var fileCount = 0;
-        var folderCount = 0;
-        var skippedCount = 0;
-        long totalSize = 0;
-        var scannedCount = 0;
-
-        while (pending.Count > 0)
+        progress?.Report(state.Scanned);
+        state.Entries.Sort(static (left, right) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var directory = pending.Pop();
+            var compare = StringComparer.OrdinalIgnoreCase.Compare(
+                left.RelativePath, right.RelativePath);
+            return compare != 0
+                ? compare
+                : StringComparer.Ordinal.Compare(left.RelativePath, right.RelativePath);
+        });
 
-            FileSystemInfo[] items;
+        return new InventoryScanResult(
+            root, DateTime.Now, state.Entries,
+            state.FileCount, state.FolderCount, state.TotalSize, state.SkippedCount);
+    }
+
+    private sealed class ScanState(
+        string root,
+        InventoryOptions options,
+        CancellationToken token,
+        IProgress<int>? progress)
+    {
+        private readonly object _gate = new();
+        private int _scanned;
+
+        public List<InventoryEntry> Entries { get; } = new();
+        public int FileCount { get; private set; }
+        public int FolderCount { get; private set; }
+        public int SkippedCount { get; private set; }
+        public long TotalSize { get; private set; }
+        public int Scanned => Volatile.Read(ref _scanned);
+
+        public void ProcessDirectory(string directory, Action<string> enqueue)
+        {
+            token.ThrowIfCancellationRequested();
             try
             {
-                items = directory.GetFileSystemInfos();
+                using var reader = new DirectoryReader(
+                    directory, root, options, token, enqueue, this);
+                while (reader.MoveNext()) { }
+                reader.FlushScanned();
+
+                lock (_gate)
+                {
+                    Entries.AddRange(reader.Entries);
+                    FileCount += reader.Files;
+                    FolderCount += reader.Folders;
+                    TotalSize += reader.Bytes;
+                    SkippedCount += reader.Skipped;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                 or System.Security.SecurityException)
             {
-                skippedCount++;
-                continue;
-            }
-
-            foreach (var info in items)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                scannedCount++;
-                if (scannedCount % 200 == 0) progress?.Report(scannedCount);
-
-                FileAttributes attributes;
-                try
-                {
-                    attributes = info.Attributes;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    skippedCount++;
-                    continue;
-                }
-
-                var isReparsePoint = attributes.HasFlag(FileAttributes.ReparsePoint);
-                if (!options.IncludeHidden &&
-                    (attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0)
-                {
-                    continue;
-                }
-
-                string relativePath;
-                try
-                {
-                    relativePath = Path.GetRelativePath(root, info.FullName);
-                }
-                catch (ArgumentException)
-                {
-                    skippedCount++;
-                    continue;
-                }
-
-                if (info is DirectoryInfo childDirectory)
-                {
-                    folderCount++;
-                    if (options.IncludeFolders)
-                    {
-                        entries.Add(new InventoryEntry(
-                            relativePath, info.Name, true, 0,
-                            SafeLastWriteTime(info), SafeCreationTime(info),
-                            ""));
-                    }
-
-                    // 联接/符号链接可以指向父目录，递归进去会无限循环。
-                    if (options.Recursive && !isReparsePoint)
-                    {
-                        pending.Push(childDirectory);
-                    }
-                }
-                else if (info is FileInfo file)
-                {
-                    long size;
-                    try
-                    {
-                        size = file.Length;
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        size = 0;
-                        skippedCount++;
-                    }
-
-                    fileCount++;
-                    totalSize += size;
-                    if (options.IncludeFiles)
-                    {
-                        entries.Add(new InventoryEntry(
-                            relativePath, file.Name, false, size,
-                            SafeLastWriteTime(file), SafeCreationTime(file),
-                            file.Extension));
-                    }
-                }
+                lock (_gate) SkippedCount++;
             }
         }
 
-        progress?.Report(scannedCount);
-        entries.Sort((left, right) =>
-            StringComparer.OrdinalIgnoreCase.Compare(left.RelativePath, right.RelativePath));
+        internal void AddScanned(int delta)
+        {
+            if (delta <= 0) return;
+            var total = Interlocked.Add(ref _scanned, delta);
+            var previous = total - delta;
+            for (var mark = (previous / 200 + 1) * 200; mark <= total; mark += 200)
+            {
+                progress?.Report(mark);
+                token.ThrowIfCancellationRequested();
+            }
+        }
+    }
 
-        return new InventoryScanResult(
-            root, DateTime.Now, entries, fileCount, folderCount, totalSize, skippedCount);
+    /// <summary>
+    /// 直接遍历一个目录：ShouldIncludeEntry 回调里完成属性过滤、计数与子目录入队，
+    /// 不构造任何 FileInfo/DirectoryInfo。
+    /// </summary>
+    private sealed class DirectoryReader(
+        string directory,
+        string root,
+        InventoryOptions options,
+        CancellationToken token,
+        Action<string> enqueue,
+        ScanState state)
+        : FileSystemEnumerator<bool>(directory, WalkOptions)
+    {
+        private int _seen;
+        private int _pendingScanned;
+
+        public List<InventoryEntry> Entries { get; } = new();
+        public int Files { get; private set; }
+        public int Folders { get; private set; }
+        public int Skipped { get; private set; }
+        public long Bytes { get; private set; }
+
+        public void FlushScanned()
+        {
+            if (_pendingScanned == 0) return;
+            var delta = _pendingScanned;
+            _pendingScanned = 0;
+            state.AddScanned(delta);
+        }
+
+        protected override bool ShouldIncludeEntry(ref FileSystemEntry entry)
+        {
+            if ((++_seen & 0x1F) == 0) token.ThrowIfCancellationRequested();
+            if (++_pendingScanned >= 128)
+            {
+                var delta = _pendingScanned;
+                _pendingScanned = 0;
+                state.AddScanned(delta);
+            }
+
+            var attributes = entry.Attributes;
+            var isReparsePoint = (attributes & FileAttributes.ReparsePoint) != 0;
+            if (!options.IncludeHidden &&
+                (attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0)
+            {
+                return false;
+            }
+
+            var fullPath = entry.ToFullPath();
+            string relativePath;
+            try
+            {
+                relativePath = Path.GetRelativePath(root, fullPath);
+            }
+            catch (ArgumentException)
+            {
+                Skipped++;
+                return false;
+            }
+
+            var name = entry.FileName.ToString();
+            if (entry.IsDirectory)
+            {
+                Folders++;
+                if (options.IncludeFolders)
+                {
+                    Entries.Add(new InventoryEntry(
+                        relativePath, name, true, 0,
+                        entry.LastWriteTimeUtc.LocalDateTime,
+                        entry.CreationTimeUtc.LocalDateTime,
+                        ""));
+                }
+
+                // 联接/符号链接可以指向父目录，递归进去会无限循环。
+                if (options.Recursive && !isReparsePoint)
+                {
+                    enqueue(fullPath);
+                }
+            }
+            else
+            {
+                var size = entry.Length;
+                Files++;
+                Bytes += size;
+                if (options.IncludeFiles)
+                {
+                    Entries.Add(new InventoryEntry(
+                        relativePath, name, false, size,
+                        entry.LastWriteTimeUtc.LocalDateTime,
+                        entry.CreationTimeUtc.LocalDateTime,
+                        Path.GetExtension(name)));
+                }
+            }
+            return false;
+        }
+
+        protected override bool TransformEntry(ref FileSystemEntry entry) => true;
     }
 
     public static string Format(InventoryScanResult result, InventoryFormat format)
@@ -275,22 +356,114 @@ public static class FolderInventoryService
 
     private static string MarkdownField(string value)
         => value.Replace("|", "\\|").Replace("\r", "").Replace("\n", " ");
+}
 
-    private static DateTime SafeLastWriteTime(FileSystemInfo info)
-    {
-        try { return info.LastWriteTime; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return DateTime.MinValue;
-        }
-    }
+/// <summary>
+/// 按目录并行遍历的公共骨架，沿用 FolderSizeCache 的同步工作线程模式：
+/// 根目录先在调用线程串行展开，剩余兄弟目录由少量工作线程（每线程用 using
+/// 成对进出 BackgroundIoScope，绝不跨 await）并行消费。遇到取消或异常时
+/// 所有工作线程停止并等待汇合，再把原始异常抛回调用方。
+/// </summary>
+internal static class ParallelDirectoryRunner
+{
+    internal static readonly int MaxWorkers = Math.Clamp(Environment.ProcessorCount, 1, 12);
 
-    private static DateTime SafeCreationTime(FileSystemInfo info)
+    internal static void Run<T>(
+        T root,
+        Action<T, Action<T>> process,
+        CancellationToken token)
     {
-        try { return info.CreationTime; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        token.ThrowIfCancellationRequested();
+        var pending = new Queue<T>();
+        var gate = new object();
+        var active = 0;
+        Exception? failure = null;
+
+        // 根目录串行展开；小目录不必为并行付调度开销。
+        process(root, item => { lock (gate) pending.Enqueue(item); });
+        token.ThrowIfCancellationRequested();
+
+        int initialCount;
+        lock (gate) initialCount = pending.Count;
+        if (initialCount == 0) return;
+
+        var workerCount = Math.Min(
+            MaxWorkers, initialCount >= 8 ? MaxWorkers : initialCount);
+        if (workerCount < 1) workerCount = 1;
+
+        void Worker()
         {
-            return DateTime.MinValue;
+            while (true)
+            {
+                T item;
+                lock (gate)
+                {
+                    while (pending.Count == 0 && active > 0
+                        && failure is null && !token.IsCancellationRequested)
+                    {
+                        Monitor.Wait(gate);
+                    }
+                    if (failure is not null || token.IsCancellationRequested
+                        || pending.Count == 0)
+                    {
+                        return;
+                    }
+                    item = pending.Dequeue();
+                    active++;
+                }
+
+                try
+                {
+                    process(item, child =>
+                    {
+                        lock (gate)
+                        {
+                            pending.Enqueue(child);
+                            Monitor.PulseAll(gate);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    lock (gate)
+                    {
+                        failure ??= ex;
+                        Monitor.PulseAll(gate);
+                    }
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        active--;
+                        Monitor.PulseAll(gate);
+                    }
+                }
+            }
         }
+
+        if (workerCount == 1)
+        {
+            Worker();
+        }
+        else
+        {
+            var helpers = new Task[workerCount - 1];
+            for (var index = 0; index < helpers.Length; index++)
+            {
+                helpers[index] = Task.Run(() =>
+                {
+                    using var background = BackgroundIoScope.Enter();
+                    Worker();
+                });
+            }
+            Worker();
+            Task.WaitAll(helpers);
+        }
+
+        Exception? captured;
+        lock (gate) captured = failure;
+        if (captured is not null) ExceptionDispatchInfo.Capture(captured).Throw();
+        token.ThrowIfCancellationRequested();
     }
 }
