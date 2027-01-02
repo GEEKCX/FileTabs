@@ -236,13 +236,7 @@ public static class LocalDirectorySearchService
         {
             // IgnoreInaccessible=false：无权限的目录要抛出来才能计数，
             // 静默跳过会让状态行少报一个受限目录。
-            Options = new EnumerationOptions
-            {
-                RecurseSubdirectories = false,
-                IgnoreInaccessible = false,
-                AttributesToSkip = includeHidden ? FileAttributes.None : HiddenOrSystem,
-                ReturnSpecialDirectories = false,
-            };
+            Options = CreateEnumerationOptions(includeHidden);
             Directories.Add(new ScanDirectory(root, string.Empty));
         }
     }
@@ -297,6 +291,19 @@ public static class LocalDirectorySearchService
         var lease = settings.ReuseScan
             ? LocalSearchScanCache.Acquire(rootPath, settings.IncludeHidden, cancellationToken)
             : null;
+        if (lease?.Index is { } cached)
+        {
+            try
+            {
+                return SearchIndex(
+                    rootPath, query, settings, cached, cancellationToken, onProgress);
+            }
+            finally
+            {
+                lease.Dispose();
+            }
+        }
+
         var tree = lease?.Tree ?? new ScanTree(rootPath, settings.IncludeHidden);
         var retain = lease is not null;
         var directories = tree.Directories;
@@ -382,6 +389,12 @@ public static class LocalDirectorySearchService
                         lease!.Discard();
                         for (var done = 0; done < index; done++) directories[done].Entries = null;
                     }
+                    if (retain && LocalSearchScanCache.ExceedsByteBudget(tree.LoadedEntries))
+                    {
+                        retain = false;
+                        lease!.Discard();
+                        for (var done = 0; done < index; done++) directories[done].Entries = null;
+                    }
                     if (!retain) directory.Entries = null;
 
                     // 根目录一扫完就推一次：首屏结果不等子目录。
@@ -393,6 +406,10 @@ public static class LocalDirectorySearchService
                 loader.Stop();
                 // 中途停下时已追加的子目录作废，下次续扫从头展开。
                 if (expanding) loader.Rollback();
+                if (retain && reason == LocalSearchStopReason.Completed && lease is not null)
+                {
+                    lease.PublishIndex();
+                }
                 lease?.Dispose();
             }
         }
@@ -429,12 +446,26 @@ public static class LocalDirectorySearchService
     /// <summary>读取单个目录。取消时返回 null，不留下半份列表。</summary>
     private static ScanEntry[]? ReadDirectory(
         ScanDirectory directory, EnumerationOptions options, CancellationToken token, out bool failed)
+        => ReadDirectory(directory.FullPath, options, token, out failed);
+
+    internal static EnumerationOptions CreateEnumerationOptions(bool includeHidden)
+        => new()
+        {
+            RecurseSubdirectories = false,
+            IgnoreInaccessible = false,
+            AttributesToSkip = includeHidden ? FileAttributes.None : HiddenOrSystem,
+            ReturnSpecialDirectories = false,
+        };
+
+    /// <summary>读取单个目录。取消时返回 null，不留下半份列表。</summary>
+    internal static ScanEntry[]? ReadDirectory(
+        string fullPath, EnumerationOptions options, CancellationToken token, out bool failed)
     {
         failed = false;
         var entries = new List<ScanEntry>();
         try
         {
-            using var reader = new DirectoryReader(directory.FullPath, options, entries, token);
+            using var reader = new DirectoryReader(fullPath, options, entries, token);
             reader.ReadAll();
             if (reader.Cancelled) return null;
         }
@@ -447,6 +478,120 @@ public static class LocalDirectorySearchService
             failed = true;
         }
         return entries.Count == 0 ? [] : entries.ToArray();
+    }
+
+    /// <summary>在已完成的紧凑内存表上做与磁盘扫描相同的匹配、上限与进度语义。</summary>
+    private static LocalSearchResult SearchIndex(
+        string rootPath,
+        LocalSearchQuery query,
+        LocalSearchOptions settings,
+        LocalSearchScanCache.CompactIndex index,
+        CancellationToken cancellationToken,
+        Action<LocalSearchProgress>? onProgress)
+    {
+        var maxHits = Math.Max(1, settings.Limits.MaxHits);
+        var maxDurationMs = Math.Max(0d, settings.Limits.MaxDuration.TotalMilliseconds);
+        var progressIntervalMs = Math.Max(0, settings.ProgressIntervalMs);
+        var hits = new List<LocalSearchHit>();
+        var scannedEntries = 0;
+        var skippedDirectories = 0;
+        var linksNotFollowed = 0;
+        var reason = LocalSearchStopReason.Completed;
+        var stopwatch = Stopwatch.StartNew();
+        var nextProgressMs = (long)progressIntervalMs;
+        var sinceCheck = 0;
+
+        var dirCount = index.DirectoryCount;
+        var prefixes = new string[dirCount];
+        var fullPaths = new string[dirCount];
+        prefixes[0] = string.Empty;
+        fullPaths[0] = rootPath;
+        for (var dir = 1; dir < dirCount; dir++)
+        {
+            var parentEntry = index.DirectoryEntryIndex[dir];
+            var parentDir = index.EntryDirectory[parentEntry];
+            ref readonly var parent = ref index.Entries[parentEntry];
+            prefixes[dir] = string.Concat(prefixes[parentDir], parent.Name, "\\");
+            fullPaths[dir] = Path.Join(fullPaths[parentDir], parent.Name);
+        }
+
+        for (var dir = 0; dir < dirCount; dir++)
+        {
+            if (ShouldStop()) break;
+
+            var prefix = prefixes[dir];
+            var remaining = query.RemainingTokens(prefix);
+            var start = index.DirectoryStart[dir];
+            var count = index.DirectoryCountOf(dir);
+            var entries = index.Entries;
+
+            for (var i = 0; i < count; i++)
+            {
+                if (++sinceCheck >= CheckInterval)
+                {
+                    sinceCheck = 0;
+                    if (ShouldStop()) break;
+                    ReportProgress(force: false);
+                }
+
+                scannedEntries++;
+                ref readonly var entry = ref entries[start + i];
+                var isDirectory = entry.IsDirectory;
+                var isHit = query.MatchesEntry(entry.Name, isDirectory, prefix, remaining);
+                if (!isHit && !isDirectory) continue;
+
+                var isLink = (entry.Kind & EntryKind.Link) != 0;
+                if (isLink) linksNotFollowed++;
+
+                if (isHit)
+                {
+                    var fullPath = Path.Join(fullPaths[dir], entry.Name);
+                    var modified = new DateTimeOffset(entry.ModifiedTicks, TimeSpan.Zero);
+                    hits.Add(new LocalSearchHit(
+                        entry.Name, fullPaths[dir], fullPath,
+                        isDirectory,
+                        entry.Size,
+                        modified == DateTimeOffset.UnixEpoch ? null : modified));
+                    if (hits.Count >= maxHits)
+                    {
+                        reason = LocalSearchStopReason.HitLimit;
+                        break;
+                    }
+                }
+            }
+
+            if (reason != LocalSearchStopReason.Completed) break;
+            if (index.DirectoryFailed[dir]) skippedDirectories++;
+            ReportProgress(force: dir == 0);
+        }
+
+        var result = new LocalSearchResult(hits, reason, scannedEntries, skippedDirectories, linksNotFollowed);
+        onProgress?.Invoke(new LocalSearchProgress(hits, scannedEntries, true, result));
+        return result;
+
+        bool ShouldStop()
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                reason = LocalSearchStopReason.Cancelled;
+                return true;
+            }
+            if (stopwatch.ElapsedMilliseconds >= maxDurationMs)
+            {
+                reason = LocalSearchStopReason.Timeout;
+                return true;
+            }
+            return false;
+        }
+
+        void ReportProgress(bool force)
+        {
+            if (onProgress is null || hits.Count == 0) return;
+            var elapsed = stopwatch.ElapsedMilliseconds;
+            if (!force && elapsed < nextProgressMs) return;
+            nextProgressMs = elapsed + progressIntervalMs;
+            onProgress(new LocalSearchProgress(hits.ToArray(), scannedEntries, false, null));
+        }
     }
 
     private sealed class DirectoryReader(

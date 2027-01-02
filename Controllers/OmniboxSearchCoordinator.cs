@@ -667,6 +667,7 @@ internal sealed class OmniboxSearchCoordinator
         long firstResultsAt = -1;
         var failures = 0;
         var searchOptions = PerformanceSettingsLogic.BuildLocalSearchOptions(AppSettings.Current);
+        // ReuseScan 打开后，同一根目录的后续按键与筛选走内存索引，不再重扫磁盘。
         var result = await Task.Run(() => LocalDirectorySearchService.Search(
             root,
             query,

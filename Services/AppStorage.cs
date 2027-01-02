@@ -256,6 +256,15 @@ public sealed class AppSettings
     /// <summary>本地搜索兜底的进度回调最小间隔（毫秒）。</summary>
     public int LocalSearchProgressIntervalMs { get; set; } = PerformanceSettingsLogic.DefaultLocalSearchProgressIntervalMs;
 
+    /// <summary>本地目录内存索引最多保留的条目数。超出后按 LRU 淘汰整棵根目录。</summary>
+    public int LocalSearchIndexMaxEntries { get; set; } = 500_000;
+
+    /// <summary>本地目录内存索引的大约字节上限（默认 64 MB）。</summary>
+    public long LocalSearchIndexMaxBytes { get; set; } = 64L * 1024 * 1024;
+
+    /// <summary>已索引根目录闲置多久后释放内存与监视句柄（分钟）。</summary>
+    public int LocalSearchIndexIdleMinutes { get; set; } = 10;
+
     /// <summary>
     /// 导航完成后是否在 Background 补做第二遍壳层主题下发。首次下发永远是
     /// 深色模式的正确性要求，不受此开关影响。

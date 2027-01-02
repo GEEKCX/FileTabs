@@ -10,6 +10,7 @@ namespace FileTabs.Tests;
 /// 匹配、类型筛选、命中/时间硬上限、取消、符号链接成环、无权限目录、隐藏项。
 /// 每个测试用自己的一次性临时目录，结束后整体删除。
 /// </summary>
+[Collection("LocalSearchCache")]
 public sealed class LocalDirectorySearchServiceTests : IDisposable
 {
     private readonly string _sandbox;
@@ -17,6 +18,7 @@ public sealed class LocalDirectorySearchServiceTests : IDisposable
 
     public LocalDirectorySearchServiceTests()
     {
+        LocalSearchScanCache.Invalidate();
         _sandbox = Path.Combine(
             Path.GetTempPath(), "filetabs-local-search-" + Guid.NewGuid().ToString("N"));
         _root = Path.Combine(_sandbox, "root");
@@ -30,6 +32,7 @@ public sealed class LocalDirectorySearchServiceTests : IDisposable
         var link = Path.Combine(_root, "loop");
         try
         {
+            LocalSearchScanCache.Invalidate();
             if (Directory.Exists(link)) Directory.Delete(link);
             if (Directory.Exists(_sandbox)) Directory.Delete(_sandbox, recursive: true);
         }
