@@ -5,21 +5,48 @@ namespace FileTabs;
 
 internal enum FastTransferKind { Copy, Move }
 
-internal enum FastDiskKind { Unsupported, Ssd, Nvme }
+// 数值顺序同时代表介质从慢到快，Plan 用 Min 取整批最慢的介质。
+internal enum FastDiskKind { Unsupported, Hdd, Smb, Usb, Ssd, Nvme }
 
 /// <summary>快速传输的准入规则、排序和文案。全部是纯函数。</summary>
 internal static class FastTransferLogic
 {
     internal const string ExtensionId = "fast-transfer";
 
-    /// <summary>少于这么多项时继续走系统引擎，日常小操作保持原生体验。</summary>
-    internal const int MinItems = 50;
+    /// <summary>动态准入：达到这么多项，或包含目录，或总大小达到 MinBytes。</summary>
+    internal const int MinItems = 20;
+
+    internal const long MinBytes = 64L << 20;
 
     /// <summary>达到这个大小的文件先开始复制。</summary>
     internal const long BigFile = 8L << 20;
 
     /// <summary>达到这个大小的文件才挂进度回调，小文件省掉回调开销。</summary>
     internal const long ProgressFile = 4L << 20;
+
+    /// <summary>达到这个大小的文件启用 COPY_FILE_NO_BUFFERING，失败再回落常规 CopyFile2。</summary>
+    internal const long UnbufferedFile = 16L << 20;
+
+    internal static bool UseUnbufferedCopy(long size) => size >= UnbufferedFile;
+
+    internal const uint FileSupportsBlockRefcounting = 0x08000000;
+
+    /// <summary>仅 ReFS / Dev Drive 且卷声明块引用计数、并且同卷时才允许块克隆。</summary>
+    internal static bool CanBlockClone(string? fileSystem, uint volumeFlags, bool sameVolume)
+        => sameVolume
+            && string.Equals(fileSystem, "ReFS", StringComparison.OrdinalIgnoreCase)
+            && (volumeFlags & FileSupportsBlockRefcounting) != 0;
+
+    /// <summary>NVMe 并发微调：吞吐上升则加一档，下降则退回上一档。</summary>
+    internal static int AdjustNvmeThreads(int current, int cores, double previousRate, double currentRate)
+    {
+        var min = Math.Clamp(Math.Min(4, cores), 1, 16);
+        var max = Math.Clamp(cores, 4, 16);
+        if (previousRate <= 0 || currentRate <= 0) return Math.Clamp(current, min, max);
+        if (currentRate >= previousRate * 1.05) return Math.Clamp(current + 1, min, max);
+        if (currentRate <= previousRate * 0.95) return Math.Clamp(current - 1, min, max);
+        return Math.Clamp(current, min, max);
+    }
 
     /// <summary>每个文件除字节数外折算的工作量，让大量小文件的进度也平稳前进。</summary>
     internal const long ItemWork = 64L << 10;
@@ -114,11 +141,14 @@ internal static class FastTransferLogic
     /// </summary>
     internal static bool MayHandlePaste(
         FastTransferKind kind, IReadOnlyList<string> sources, string? destination,
-        Func<string, bool> isFixedDrive, Func<string, bool> isDirectory)
+        Func<string, bool> isFixedDrive, Func<string, bool> isDirectory,
+        Func<string, long>? sizeOf = null)
     {
         if (sources.Count == 0 || !IsPlainPath(destination) || !isFixedDrive(destination!)) return false;
         var target = Normalize(destination!);
         var checkedDrives = 0;
+        var hasDirectory = false;
+        long totalBytes = 0;
         foreach (var source in sources)
         {
             if (!IsPlainPath(source)) return false;
@@ -127,28 +157,46 @@ internal static class FastTransferLogic
             if (parent is null) return false;
             if (string.Equals(parent, target, StringComparison.OrdinalIgnoreCase)) return false;
             if (IsSameOrInside(target, path)) return false;
-            if (kind == FastTransferKind.Move && !SameDrive(path, target)) return false;
             var bit = 1 << (char.ToUpperInvariant(path[0]) - 'A');
             if ((checkedDrives & bit) == 0)
             {
                 checkedDrives |= bit;
                 if (!isFixedDrive(path)) return false;
             }
+            if (isDirectory(path))
+            {
+                hasDirectory = true;
+            }
+            else if (sizeOf is not null)
+            {
+                try
+                {
+                    var size = sizeOf(path);
+                    if (size > 0) totalBytes += size;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // 无法读取大小时仍按其余条件判断，计划阶段会再确认。
+                }
+            }
         }
-        if (sources.Count >= MinItems) return true;
-        return kind == FastTransferKind.Copy && sources.Any(isDirectory);
+        return sources.Count >= MinItems || hasDirectory || totalBytes >= MinBytes;
     }
 
-    /// <summary>只接受内置总线上、没有寻道开销的磁盘。</summary>
+    /// <summary>按介质分级：NVMe、SATA SSD、USB、HDD 分别走不同并发档位。</summary>
     internal static FastDiskKind ClassifyDisk(int busType, bool removable, bool seekPenalty)
     {
-        if (removable || seekPenalty) return FastDiskKind.Unsupported;
+        // USB、1394、SD/MMC 以及可移动介质按 USB 档限流。
+        if (removable || busType is 0x4 or 0x7 or 0xC or 0xD) return FastDiskKind.Usb;
         return busType switch
         {
             0x11 => FastDiskKind.Nvme,
-            // SCSI、ATA、RAID、SAS、SATA、SCM、存储空间、UFS
-            0x1 or 0x3 or 0x8 or 0xA or 0xB or 0x10 or 0x12 or 0x13 => FastDiskKind.Ssd,
-            _ => FastDiskKind.Unsupported,
+            // SCSI、ATA、RAID、SAS、SATA、虚拟盘、SCM、存储空间、UFS：有寻道开销就是 HDD。
+            0x1 or 0x3 or 0x8 or 0xA or 0xB or 0xE or 0xF or 0x10 or 0x12 or 0x13
+                => seekPenalty ? FastDiskKind.Hdd : FastDiskKind.Ssd,
+            // iSCSI/光纤等按寻道属性区分，避免误当成高速并行盘。
+            0x5 or 0x6 or 0x9 => seekPenalty ? FastDiskKind.Hdd : FastDiskKind.Ssd,
+            _ => seekPenalty ? FastDiskKind.Hdd : FastDiskKind.Unsupported,
         };
     }
 
@@ -156,8 +204,13 @@ internal static class FastTransferLogic
     {
         FastDiskKind.Nvme => Math.Clamp(cores, 4, 16),
         FastDiskKind.Ssd => Math.Clamp(cores, 4, 8),
+        FastDiskKind.Usb or FastDiskKind.Smb => Math.Clamp(cores, 2, 4),
+        FastDiskKind.Hdd => Math.Clamp(cores, 1, 2),
         _ => 1,
     };
+
+    /// <summary>HDD 上顺序处理文件，避免多线程随机寻道。</summary>
+    internal static bool SequentialOrder(FastDiskKind kind) => kind == FastDiskKind.Hdd;
 
     internal static long SpaceFor(long bytes) => Math.Max(ClusterSize, (bytes + ClusterSize - 1) / ClusterSize * ClusterSize);
 
@@ -168,6 +221,14 @@ internal static class FastTransferLogic
     /// 大文件按从大到小排在前面；小文件从各个目录轮流取，
     /// 避免多个线程同时写同一个目录而互相等待。
     /// </summary>
+    internal static List<T> OrderSequential<T>(IReadOnlyList<List<T>> groups)
+    {
+        var total = groups.Sum(group => group.Count);
+        var result = new List<T>(total);
+        foreach (var group in groups) result.AddRange(group);
+        return result;
+    }
+
     internal static List<T> Order<T>(IReadOnlyList<List<T>> groups, Func<T, long> sizeOf)
     {
         var total = groups.Sum(group => group.Count);

@@ -120,16 +120,21 @@ public sealed class ExtensionWindowSize
 
 /// <summary>
 /// settings.json 里的 Extensions 节点。Enabled 中未出现的 Id 一律视为
-/// false（全新安装即 6 项全关）；Version 用于后续结构演进。
-/// 用字典而不是 6 个 bool，新增扩展时不需要改类定义。
+/// false；快速传输自 v2 起默认开启，其余扩展保持默认关闭。
+/// 用字典而不是多个 bool，新增扩展时不需要改类定义。
 /// </summary>
 public sealed class ExtensionSettings
 {
-    private Dictionary<string, bool> _enabled = new(StringComparer.Ordinal);
+    internal const int FastTransferDefaultVersion = 2;
+
+    private Dictionary<string, bool> _enabled = new(StringComparer.Ordinal)
+    {
+        [FastTransferLogic.ExtensionId] = true,
+    };
     private Dictionary<string, int> _order = new(StringComparer.Ordinal);
     private Dictionary<string, ExtensionWindowSize> _windowSizes = new(StringComparer.Ordinal);
 
-    public int Version { get; set; } = ExtensionSettingsLogic.CurrentVersion;
+    public int Version { get; set; } = FastTransferDefaultVersion;
 
     public Dictionary<string, bool> Enabled { get => _enabled; set => _enabled = value ?? new(StringComparer.Ordinal); }
 
@@ -409,6 +414,17 @@ public sealed class AppSettings
     {
         var settings = AppStorage.LoadSettings();
         return settings ?? new AppSettings();
+    }
+
+    /// <summary>旧版设置没有快速传输开关时迁移为默认开启；之后用户可显式关闭。</summary>
+    internal static void EnsureFastTransferDefault(ExtensionSettings settings)
+    {
+        if (settings.Version >= ExtensionSettings.FastTransferDefaultVersion) return;
+        if (!settings.Enabled.ContainsKey(FastTransferLogic.ExtensionId))
+        {
+            settings.Enabled[FastTransferLogic.ExtensionId] = true;
+        }
+        settings.Version = ExtensionSettings.FastTransferDefaultVersion;
     }
 }
 
@@ -949,9 +965,11 @@ public static class AppStorage
     public static AppSettings? LoadSettings()
     {
         var file = Path.Combine(DataDirectory, "settings.json");
-        return TryLoadJsonWithBackup<AppSettings>(file, JsonOptions, out var settings)
+        var loaded = TryLoadJsonWithBackup<AppSettings>(file, JsonOptions, out var settings)
             ? settings ?? new AppSettings()
             : new AppSettings();
+        AppSettings.EnsureFastTransferDefault(loaded.Extensions);
+        return loaded;
     }
 
     // 数据恢复流程把备份直接写回主文件后、进程重启前，任何内存态的延迟
@@ -966,6 +984,7 @@ public static class AppStorage
         if (_settingsWritesSuspended) return;
         try
         {
+            AppSettings.EnsureFastTransferDefault(settings.Extensions);
             // JsonOptions 已开启 AllowNamedFloatingPointLiterals，NaN 哨兵可以
             // 直接序列化为 "NaN" 并原样读回；不再临时改成 0，避免把窗口
             // 位置改成屏幕左上角，也避免并发写入看到被改过的值。

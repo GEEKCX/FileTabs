@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Enumeration;
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 
 namespace FileTabs;
 
@@ -101,6 +103,10 @@ internal sealed class FastTransferOptions
     internal bool CheckSystemFolders { get; init; } = true;
     /// <summary>测试用：在写入每个文件前调用，返回 false 模拟写入失败。</summary>
     internal Func<string, bool>? BeforeWrite { get; init; }
+    /// <summary>测试用：覆盖单次复制的 HRESULT；返回 null 走真实复制。</summary>
+    internal Func<string, string, int?>? CopyHook { get; init; }
+    /// <summary>测试用：流水线阶段事件（scan / mkdir / copy）。</summary>
+    internal Action<string>? PipelineEvent { get; init; }
 }
 
 internal sealed class FastTransferItem
@@ -110,8 +116,11 @@ internal sealed class FastTransferItem
     internal required FastFileInfo Info { get; init; }
     internal required int Top { get; init; }
     internal FastTransferItem? Parent { get; init; }
-    internal bool Done;
-    internal bool Skipped;
+    internal FastVolume? Volume { get; init; }
+    internal volatile bool Done;
+    internal volatile bool Skipped;
+    internal volatile bool Scanned;
+    internal List<FastTransferItem>? PendingFiles;
 }
 
 internal sealed class FastTransferPlan
@@ -125,7 +134,17 @@ internal sealed class FastTransferPlan
     internal int FileCount { get; set; }
     internal long TotalBytes { get; set; }
     internal int Threads { get; set; } = 1;
-    internal int ItemCount => Kind == FastTransferKind.Move ? Tops.Count : Folders.Count + FileCount;
+    internal bool SequentialOrder { get; set; }
+    internal FastVolume? TargetVolume { get; set; }
+    internal FastDiskKind SlowestDisk { get; set; }
+    internal bool AdaptiveNvme { get; set; }
+    internal long FreeBytes { get; set; }
+    internal long InitialSpace { get; set; }
+    /// <summary>跨盘移动也需要走文件树复制路径，再删源。</summary>
+    internal bool UseCopyPath { get; set; }
+    /// <summary>计划阶段就发现重名的项，统一交回系统引擎处理。</summary>
+    internal List<FastTransferLeftover> Leftovers { get; } = [];
+    internal int ItemCount => UseCopyPath ? Folders.Count + FileCount : Tops.Count;
 }
 
 internal sealed record FastTransferLeftover(string Source, string Destination);
@@ -143,8 +162,9 @@ internal sealed class FastTransferResult
 }
 
 /// <summary>
-/// 快速传输引擎。先完整扫描并确认整批都没有冲突和特殊文件，再用多线程
-/// CopyFile2 复制或逐个 MoveFileExW 移动。任何不确定的情况都在写入前退出。
+/// 快速传输引擎。计划阶段确认顶层准入后，复制走扫描 / 建目录 / CopyFile2
+/// 三段 Channel 流水线：父目录建好即派发文件。同卷移动仍逐个 MoveFileExW。
+/// 扫描发现特殊文件或空间不足时回滚本批写入并整批交回系统。
 /// </summary>
 internal static class FastTransferEngine
 {
@@ -222,18 +242,18 @@ internal static class FastTransferEngine
         FastTransferJob job, FastTransferOptions options)
     {
         Require(sources.Count > 0, "empty");
-        Require(kind == FastTransferKind.Copy || sources.Count >= options.MinItems, "small batch");
         Require(FastTransferLogic.IsPlainPath(destination), "destination path");
         destination = FastTransferLogic.Normalize(destination);
 
-        var volumes = new Dictionary<char, FastVolume>();
+        var customProbe = options.ProbeVolume.Method.DeclaringType != typeof(FastTransferNative);
+        var volumes = new Dictionary<string, FastVolume>(StringComparer.OrdinalIgnoreCase);
         FastVolume VolumeOf(string path)
         {
-            var letter = char.ToUpperInvariant(path[0]);
-            if (volumes.TryGetValue(letter, out var known)) return known;
+            var key = customProbe ? path : char.ToUpperInvariant(path[0]).ToString();
+            if (volumes.TryGetValue(key, out var known)) return known;
             var probed = options.ProbeVolume(path);
             Require(probed is not null, "unsupported disk");
-            return volumes[letter] = probed!;
+            return volumes[key] = probed!;
         }
 
         var targetVolume = VolumeOf(destination);
@@ -253,10 +273,10 @@ internal static class FastTransferEngine
         RequireOrdinary(realDestination);
 
         // 先按所在目录分组，同一目录的大量条目一次列出来。
-        var paths = new List<(string Path, string Parent, string Name)>(sources.Count);
+        var paths = new List<(string Path, string Parent, string Name, FastVolume Volume)>(sources.Count);
         var perParent = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var sourceSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var targetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var anyCrossVolume = false;
         foreach (var raw in sources)
         {
             Require(FastTransferLogic.IsPlainPath(raw), "source path");
@@ -265,13 +285,16 @@ internal static class FastTransferEngine
             Require(parent is not null, "drive root");
             var name = Path.GetFileName(path);
             Require(!FastTransferLogic.LooksLikeShortName(name), "short name");
-            Require(sourceSet.Add(path) && targetNames.Add(name), "duplicate");
+            Require(sourceSet.Add(path), "duplicate");
             Require(!string.Equals(parent, destination, StringComparison.OrdinalIgnoreCase), "same folder");
             Require(!FastTransferLogic.IsSameOrInside(destination, path), "into itself");
             var volume = VolumeOf(path);
-            if (kind == FastTransferKind.Move) Require(volume.Guid == targetVolume.Guid, "cross volume move");
+            if (kind == FastTransferKind.Move && volume.Guid != targetVolume.Guid)
+            {
+                anyCrossVolume = true;
+            }
             perParent[parent!] = perParent.GetValueOrDefault(parent!) + 1;
-            paths.Add((path, parent!, name));
+            paths.Add((path, parent!, name, volume));
         }
 
         var listings = new Dictionary<string, Dictionary<string, FastFileInfo>>(StringComparer.OrdinalIgnoreCase);
@@ -299,10 +322,19 @@ internal static class FastTransferEngine
             ? new HashSet<string>(List(destination).Select(entry => entry.Name), StringComparer.OrdinalIgnoreCase)
             : null;
 
-        var plan = new FastTransferPlan { Kind = kind, Destination = destination, Tops = new(sources.Count) };
+        var plan = new FastTransferPlan
+        {
+            Kind = kind,
+            Destination = destination,
+            Tops = new(sources.Count),
+            UseCopyPath = kind == FastTransferKind.Copy || anyCrossVolume,
+        };
         var topFiles = new List<FastTransferItem>();
         long space = 0;
-        foreach (var (path, parent, name) in paths)
+        var hasDirectory = false;
+        long topBytes = 0;
+        var targetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, parent, name, volume) in paths)
         {
             FastFileInfo info;
             if (listings.TryGetValue(parent, out var listing))
@@ -315,10 +347,17 @@ internal static class FastTransferEngine
                 info = FromNative(raw);
             }
             Require(!FastTransferLogic.HasRejectedAttributes(info.Attributes), "special attributes");
+            if (info.IsDirectory) hasDirectory = true;
+            else topBytes += info.Size;
 
             var target = Path.Combine(destination, name);
-            Require(existing is null || !existing.Contains(name), "conflict");
-            if (existing is null) Require(FastTransferNative.IsMissing(target), "conflict");
+            var conflict = !targetNames.Add(name)
+                || (existing is not null ? existing.Contains(name) : !FastTransferNative.IsMissing(target));
+            if (conflict)
+            {
+                plan.Leftovers.Add(new(path, destination));
+                continue;
+            }
 
             foreach (var partner in FastTransferLogic.ConnectedNames(name, info.IsDirectory))
             {
@@ -337,9 +376,12 @@ internal static class FastTransferEngine
                 }
             }
 
-            var item = new FastTransferItem { Source = path, Target = target, Info = info, Top = plan.Tops.Count };
+            var item = new FastTransferItem
+            {
+                Source = path, Target = target, Info = info, Top = plan.Tops.Count, Volume = volume,
+            };
             plan.Tops.Add(item);
-            if (kind == FastTransferKind.Move) continue;
+            if (!plan.UseCopyPath) continue;
             if (info.IsDirectory) plan.Folders.Add(item);
             else
             {
@@ -350,51 +392,22 @@ internal static class FastTransferEngine
             }
         }
 
-        if (kind == FastTransferKind.Move) return plan;
-        Require(plan.Folders.Count > 0 || plan.FileCount >= options.MinItems, "small batch");
+        Require(hasDirectory || sources.Count >= options.MinItems
+            || topBytes >= FastTransferLogic.MinBytes, "small batch");
+        var slowest = volumes.Values.Min(volume => volume.Kind);
+        plan.Threads = Math.Max(1,
+            options.Threads ?? FastTransferLogic.ThreadsFor(slowest, Environment.ProcessorCount));
+        plan.SequentialOrder = FastTransferLogic.SequentialOrder(slowest);
+        plan.TargetVolume = targetVolume;
+        plan.SlowestDisk = slowest;
+        plan.AdaptiveNvme = options.Threads is null && slowest == FastDiskKind.Nvme;
+        plan.InitialSpace = space;
         if (topFiles.Count > 0) plan.FileGroups.Add(topFiles);
+        if (!plan.UseCopyPath) return plan;
 
         var free = options.FreeSpace(destination);
         Require(FastTransferLogic.HasRoom(space, free), "no space");
-
-        // 广度优先扫描，列表边走边增长。
-        for (var i = 0; i < plan.Folders.Count; i++)
-        {
-            if (!job.WaitWhilePaused()) throw new OperationCanceledException();
-            var folder = plan.Folders[i];
-            space += FastTransferLogic.ClusterSize;
-            var entries = List(folder.Source);
-            var files = new List<FastTransferItem>(entries.Count);
-            var names = new HashSet<string>(entries.Count, StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in entries)
-            {
-                Require(!FastTransferLogic.HasRejectedAttributes(entry.Info.Attributes), "special attributes");
-                Require(FastTransferLogic.IsPlainName(entry.Name), "unusual name");
-                Require(names.Add(entry.Name), "case-sensitive folder");
-                var item = new FastTransferItem
-                {
-                    Source = folder.Source + "\\" + entry.Name,
-                    Target = folder.Target + "\\" + entry.Name,
-                    Info = entry.Info,
-                    Top = folder.Top,
-                    Parent = folder,
-                };
-                if (entry.Info.IsDirectory) plan.Folders.Add(item);
-                else
-                {
-                    files.Add(item);
-                    plan.TotalBytes += entry.Info.Size;
-                    space += FastTransferLogic.SpaceFor(entry.Info.Size);
-                }
-            }
-            Require(FastTransferLogic.HasRoom(space, free), "no space");
-            plan.FileCount += files.Count;
-            if (files.Count > 0) plan.FileGroups.Add(files);
-        }
-
-        Require(plan.ItemCount >= options.MinItems, "small batch");
-        var slowest = volumes.Values.Min(volume => volume.Kind);
-        plan.Threads = Math.Max(1, options.Threads ?? FastTransferLogic.ThreadsFor(slowest, Environment.ProcessorCount));
+        plan.FreeBytes = free;
         return plan;
     }
 
@@ -414,11 +427,10 @@ internal static class FastTransferEngine
         job.TotalItems = plan.ItemCount;
         job.TotalWork = plan.TotalBytes + plan.ItemCount * FastTransferLogic.ItemWork;
         job.Phase = FastTransferPhase.Running;
-        var result = plan.Kind == FastTransferKind.Move ? ExecuteMove(plan, job, options) : ExecuteCopy(plan, job, options);
+        var result = plan.UseCopyPath ? ExecuteCopy(plan, job, options) : ExecuteMove(plan, job, options);
         if (result.Written.Count == 0 && !result.Cancelled)
         {
             result.Aborted = true;
-            result.Leftovers.Clear();
         }
         return result;
     }
@@ -426,6 +438,8 @@ internal static class FastTransferEngine
     private static FastTransferResult ExecuteMove(FastTransferPlan plan, FastTransferJob job, FastTransferOptions options)
     {
         var result = new FastTransferResult();
+        result.Leftovers.AddRange(plan.Leftovers);
+        var failures = 0;
         foreach (var item in plan.Tops)
         {
             if (!job.WaitWhilePaused())
@@ -442,7 +456,7 @@ internal static class FastTransferEngine
             else
             {
                 result.Leftovers.Add(new(item.Source, plan.Destination));
-                if (result.Completed == 0 && result.Leftovers.Count >= EarlyAbortFailures) break;
+                if (result.Completed == 0 && ++failures >= EarlyAbortFailures) break;
             }
             job.CompleteItem(0);
         }
@@ -451,103 +465,68 @@ internal static class FastTransferEngine
 
     private static FastTransferResult ExecuteCopy(FastTransferPlan plan, FastTransferJob job, FastTransferOptions options)
     {
+        var crossMove = plan.Kind == FastTransferKind.Move;
         var result = new FastTransferResult();
+        result.Leftovers.AddRange(plan.Leftovers);
         var failures = 0;
+        var failedTops = new HashSet<int>();
 
         void Fail(FastTransferItem item)
         {
             item.Skipped = true;
+            if (crossMove)
+            {
+                failedTops.Add(item.Top);
+                result.PartialTops.Add(item.Top);
+                return;
+            }
             result.Leftovers.Add(new(item.Source, item.Parent?.Target ?? plan.Destination));
             if (item.Parent is not null) result.PartialTops.Add(item.Top);
         }
 
-        foreach (var folder in plan.Folders)
+        var files = new List<FastTransferItem>();
+        foreach (var group in plan.FileGroups)
         {
-            if (!job.WaitWhilePaused())
-            {
-                result.Cancelled = true;
-                break;
-            }
-            if (folder.Parent is { Done: false })
-            {
-                folder.Skipped = true;
-            }
-            else if ((options.BeforeWrite?.Invoke(folder.Source) ?? true)
-                && FastTransferNative.CreateFolder(folder.Source, folder.Target))
-            {
-                folder.Done = true;
-                result.Completed++;
-            }
-            else
-            {
-                Fail(folder);
-                if (result.Completed == 0 && ++failures >= EarlyAbortFailures) return result;
-            }
-            job.CompleteItem(0);
+            files.AddRange(group);
         }
 
-        var files = FastTransferLogic.Order(plan.FileGroups, static file => file.Info.Size);
-        var failed = new bool[files.Count];
-        if (!result.Cancelled && files.Count > 0)
+        var pipeline = RunCopyPipeline(plan, job, options, result, files, crossMove, failedTops, Fail, ref failures);
+        if (pipeline.ScanRejected)
         {
-            var next = -1;
-            var copied = 0;
-            var fileFailures = 0;
-            var stop = 0;
-            void Work()
-            {
-                while (Volatile.Read(ref stop) == 0 && job.WaitWhilePaused())
-                {
-                    var index = Interlocked.Increment(ref next);
-                    if (index >= files.Count) return;
-                    var file = files[index];
-                    if (file.Parent is { Done: false })
-                    {
-                        file.Skipped = true;
-                        job.CompleteItem(file.Info.Size);
-                        continue;
-                    }
-                    var hr = -1;
-                    try
-                    {
-                        if (options.BeforeWrite?.Invoke(file.Source) ?? true)
-                        {
-                            hr = FastTransferNative.CopyFile(file.Source, file.Target, job,
-                                file.Info.Size >= FastTransferLogic.ProgressFile);
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        // 交给系统重试并给出提示。
-                    }
-                    if (hr >= 0)
-                    {
-                        file.Done = true;
-                        Interlocked.Increment(ref copied);
-                    }
-                    else
-                    {
-                        if (job.IsCancelled) return;
-                        failed[index] = true;
-                        var count = Interlocked.Increment(ref fileFailures);
-                        if (hr is DiskFull or HandleDiskFull
-                            || (count >= EarlyAbortFailures && Volatile.Read(ref copied) == 0))
-                        {
-                            Volatile.Write(ref stop, 1);
-                        }
-                    }
-                    job.CompleteItem(file.Info.Size);
-                }
-            }
-            RunWorkers(Math.Min(plan.Threads, files.Count), Work);
-            result.Cancelled = job.IsCancelled && files.Any(file => !file.Done && !file.Skipped);
+            RollbackAllTargets(plan, files);
+            foreach (var top in plan.Tops) top.Done = false;
+            result.Completed = 0;
+            result.Written.Clear();
+            result.Leftovers.Clear();
+            result.Aborted = true;
+            return result;
         }
+
+        result.Cancelled = pipeline.Cancelled;
 
         for (var i = 0; i < files.Count; i++)
         {
             var file = files[i];
-            if (file.Done) result.Completed++;
-            else if (!result.Cancelled && !file.Skipped) Fail(file);
+            if (!crossMove)
+            {
+                if (file.Done) result.Completed++;
+                else if (!result.Cancelled && !file.Skipped) Fail(file);
+            }
+            else if (!result.Cancelled && !file.Skipped && !file.Done)
+            {
+                Fail(file);
+            }
+            else if (file.Skipped && failedTops.Count > 0)
+            {
+                failedTops.Add(file.Top);
+            }
+        }
+
+        if (crossMove)
+        {
+            if (job.IsCancelled) result.Cancelled = true;
+            FinishCrossMove(plan, result, files, failedTops);
+            return result;
         }
 
         // 自底向上：清掉没写进任何内容的新目录，其余恢复修改时间。
@@ -557,7 +536,14 @@ internal static class FastTransferEngine
             if (file.Done && file.Parent is not null) kept.Add(file.Parent);
         }
         var nothingCopied = result.Completed == plan.Folders.Count(folder => folder.Done) && files.Count > 0;
-        var dropEmpty = result.Cancelled || nothingCopied;
+        var dropEmpty = result.Cancelled || nothingCopied || pipeline.DiskFull;
+        if (pipeline.DiskFull)
+        {
+            foreach (var file in files)
+            {
+                if (!file.Done) DeleteBestEffort(file.Target);
+            }
+        }
         if (nothingCopied && !result.Cancelled)
         {
             // 只建了空目录：撤掉后整批交给系统，用户只需处理一次。
@@ -589,6 +575,608 @@ internal static class FastTransferEngine
         if (result.Cancelled) result.Leftovers.Clear();
         result.Written.AddRange(plan.Tops.Where(top => top.Done));
         return result;
+    }
+
+    private sealed class PipelineOutcome
+    {
+        internal bool Cancelled;
+        internal bool ScanRejected;
+        internal bool DiskFull;
+    }
+
+    /// <summary>
+    /// 扫描、建目录、复制三段并行：扫描发现子目录立刻交给建目录，
+    /// 父目录落地且该层扫描完成后立刻把文件送进复制通道。
+    /// </summary>
+    private static PipelineOutcome RunCopyPipeline(
+        FastTransferPlan plan, FastTransferJob job, FastTransferOptions options,
+        FastTransferResult result, List<FastTransferItem> files, bool crossMove,
+        HashSet<int> failedTops, Action<FastTransferItem> fail, ref int failures)
+    {
+        var outcome = new PipelineOutcome();
+        var mkdirChannel = Channel.CreateUnbounded<FastTransferItem>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = true,
+        });
+        var copyChannel = Channel.CreateUnbounded<FastTransferItem>(new UnboundedChannelOptions
+        {
+            SingleReader = false,
+            SingleWriter = false,
+        });
+
+        var stop = 0;
+        var copied = 0;
+        var fileFailures = 0;
+        var folderFailures = failures;
+        var scanRejected = 0;
+        var diskFull = 0;
+        var foldersDoneCount = 0;
+        long space = plan.InitialSpace;
+        var free = plan.FreeBytes > 0 ? plan.FreeBytes : options.FreeSpace(plan.Destination);
+        var filesByFolder = new ConcurrentDictionary<FastTransferItem, List<FastTransferItem>>();
+        var emitGate = new object();
+        var readyQueues = new ConcurrentQueue<ConcurrentQueue<FastTransferItem>>();
+        var pendingCopy = 0;
+        var copyClosed = 0;
+
+        void SignalStop()
+        {
+            Volatile.Write(ref stop, 1);
+            mkdirChannel.Writer.TryComplete();
+            copyChannel.Writer.TryComplete();
+        }
+
+        void RefreshTotals()
+        {
+            job.TotalItems = plan.ItemCount;
+            job.TotalWork = plan.TotalBytes + plan.ItemCount * FastTransferLogic.ItemWork;
+        }
+
+        static bool Take<T>(ChannelReader<T> reader, out T item)
+        {
+            while (true)
+            {
+                if (reader.TryRead(out item!)) return true;
+                if (reader.Completion.IsCompleted)
+                {
+                    item = default!;
+                    return false;
+                }
+                reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult();
+            }
+        }
+
+        void PublishGroup(List<FastTransferItem> group)
+        {
+            var queue = new ConcurrentQueue<FastTransferItem>(group);
+            readyQueues.Enqueue(queue);
+            Interlocked.Add(ref pendingCopy, group.Count);
+            foreach (var file in group) copyChannel.Writer.TryWrite(file);
+        }
+
+        bool TryTakeInterleaved(out FastTransferItem file)
+        {
+            var reader = copyChannel.Reader;
+            while (Volatile.Read(ref stop) == 0)
+            {
+                if (readyQueues.TryDequeue(out var queue) && queue.TryDequeue(out file!))
+                {
+                    if (!queue.IsEmpty) readyQueues.Enqueue(queue);
+                    Interlocked.Decrement(ref pendingCopy);
+                    return true;
+                }
+                if (Volatile.Read(ref copyClosed) != 0 && Volatile.Read(ref pendingCopy) == 0
+                    && readyQueues.IsEmpty)
+                {
+                    file = null!;
+                    return false;
+                }
+                if (!Take(reader, out _))
+                {
+                    Volatile.Write(ref copyClosed, 1);
+                }
+            }
+            file = null!;
+            return false;
+        }
+
+        void EmitFiles(FastTransferItem folder, bool copy)
+        {
+            List<FastTransferItem>? group;
+            lock (emitGate)
+            {
+                if (!filesByFolder.TryRemove(folder, out group)) return;
+            }
+            if (group.Count == 0) return;
+            if (copy && Volatile.Read(ref stop) == 0 && !job.IsCancelled)
+            {
+                PublishGroup(group);
+                return;
+            }
+            foreach (var file in group)
+            {
+                file.Skipped = true;
+                if (crossMove) failedTops.Add(file.Top);
+                job.CompleteItem(file.Info.Size);
+            }
+        }
+
+        bool ScanFolder(FastTransferItem folder, Queue<FastTransferItem> pending)
+        {
+            options.PipelineEvent?.Invoke("scan");
+            List<Entry> entries;
+            try
+            {
+                entries = List(folder.Source);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Volatile.Write(ref scanRejected, 1);
+                return false;
+            }
+
+            var group = new List<FastTransferItem>(entries.Count);
+            var names = new HashSet<string>(entries.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in entries)
+            {
+                if (FastTransferLogic.HasRejectedAttributes(entry.Info.Attributes)
+                    || !FastTransferLogic.IsPlainName(entry.Name)
+                    || !names.Add(entry.Name))
+                {
+                    Volatile.Write(ref scanRejected, 1);
+                    return false;
+                }
+                var item = new FastTransferItem
+                {
+                    Source = folder.Source + "\\" + entry.Name,
+                    Target = folder.Target + "\\" + entry.Name,
+                    Info = entry.Info,
+                    Top = folder.Top,
+                    Parent = folder,
+                    Volume = folder.Volume,
+                };
+                if (entry.Info.IsDirectory)
+                {
+                    lock (emitGate) plan.Folders.Add(item);
+                    pending.Enqueue(item);
+                    mkdirChannel.Writer.TryWrite(item);
+                    space += FastTransferLogic.ClusterSize;
+                }
+                else
+                {
+                    group.Add(item);
+                    lock (emitGate)
+                    {
+                        files.Add(item);
+                        plan.TotalBytes += entry.Info.Size;
+                        plan.FileCount++;
+                    }
+                    space += FastTransferLogic.SpaceFor(entry.Info.Size);
+                }
+            }
+
+            if (!FastTransferLogic.HasRoom(space, free))
+            {
+                Volatile.Write(ref scanRejected, 1);
+                return false;
+            }
+
+            bool ready;
+            lock (emitGate)
+            {
+                if (group.Count > 0) plan.FileGroups.Add(group);
+                filesByFolder[folder] = group;
+                folder.Scanned = true;
+                ready = folder.Done;
+            }
+            RefreshTotals();
+            if (ready) EmitFiles(folder, copy: true);
+            return true;
+        }
+
+        void ScanLoop()
+        {
+            try
+            {
+                var pending = new Queue<FastTransferItem>(plan.Folders);
+                foreach (var folder in plan.Folders)
+                {
+                    mkdirChannel.Writer.TryWrite(folder);
+                }
+                while (pending.Count > 0 && Volatile.Read(ref stop) == 0 && job.WaitWhilePaused())
+                {
+                    if (!ScanFolder(pending.Dequeue(), pending))
+                    {
+                        SignalStop();
+                        return;
+                    }
+                }
+            }
+            finally
+            {
+                mkdirChannel.Writer.TryComplete();
+            }
+        }
+
+        void MkdirLoop()
+        {
+            try
+            {
+                var tops = files.Where(file => file.Parent is null).ToList();
+                if (tops.Count > 0)
+                {
+                    PublishGroup(tops);
+                }
+
+                var reader = mkdirChannel.Reader;
+                while (Volatile.Read(ref stop) == 0 && job.WaitWhilePaused())
+                {
+                    if (!Take(reader, out var folder)) break;
+
+                    options.PipelineEvent?.Invoke("mkdir");
+                    if (folder.Parent is { Done: false })
+                    {
+                        folder.Skipped = true;
+                        if (crossMove) failedTops.Add(folder.Top);
+                    }
+                    else if ((options.BeforeWrite?.Invoke(folder.Source) ?? true)
+                        && FastTransferNative.CreateFolder(folder.Source, folder.Target))
+                    {
+                        lock (emitGate) folder.Done = true;
+                        Interlocked.Increment(ref foldersDoneCount);
+                    }
+                    else
+                    {
+                        fail(folder);
+                        if (!crossMove && Volatile.Read(ref foldersDoneCount) == 0
+                            && Interlocked.Increment(ref folderFailures) >= EarlyAbortFailures)
+                        {
+                            SignalStop();
+                        }
+                    }
+                    job.CompleteItem(0);
+                    bool scanned;
+                    lock (emitGate) scanned = folder.Scanned;
+                    if (scanned) EmitFiles(folder, folder.Done);
+                }
+            }
+            finally
+            {
+                FastTransferItem[] folders;
+                lock (emitGate) folders = plan.Folders.ToArray();
+                foreach (var folder in folders)
+                {
+                    if (folder.Done) continue;
+                    if (!folder.Skipped) folder.Skipped = true;
+                    EmitFiles(folder, copy: false);
+                }
+                Volatile.Write(ref copyClosed, 1);
+                copyChannel.Writer.TryComplete();
+            }
+        }
+
+        var activeLimit = Math.Max(1, plan.Threads);
+        var activeCopy = 0;
+        var sampleBytes = 0L;
+        var sampleCopied = 0;
+        var sampleTick = Environment.TickCount64;
+        var previousRate = 0.0;
+        var cores = Environment.ProcessorCount;
+
+        void MaybeAdapt()
+        {
+            if (!plan.AdaptiveNvme) return;
+            var done = Volatile.Read(ref copied);
+            if (done - Volatile.Read(ref sampleCopied) < 32) return;
+            var now = Environment.TickCount64;
+            var elapsed = Math.Max(1, now - sampleTick);
+            var bytes = Interlocked.Read(ref sampleBytes);
+            var rate = bytes * 1000.0 / elapsed;
+            var next = FastTransferLogic.AdjustNvmeThreads(
+                Volatile.Read(ref activeLimit), cores, previousRate, rate);
+            Volatile.Write(ref activeLimit, next);
+            previousRate = rate;
+            Volatile.Write(ref sampleCopied, done);
+            Interlocked.Exchange(ref sampleBytes, 0);
+            sampleTick = now;
+        }
+
+        void CopyLoop()
+        {
+            var adapt = plan.AdaptiveNvme;
+            while (Volatile.Read(ref stop) == 0)
+            {
+                if (!job.WaitWhilePaused()) return;
+                if (!TryTakeInterleaved(out var file)) return;
+                if (adapt)
+                {
+                    while (Volatile.Read(ref activeCopy) >= Volatile.Read(ref activeLimit)
+                        && Volatile.Read(ref stop) == 0)
+                    {
+                        Thread.Sleep(0);
+                    }
+                    Interlocked.Increment(ref activeCopy);
+                }
+
+                options.PipelineEvent?.Invoke("copy");
+                if (file.Parent is { Done: false })
+                {
+                    file.Skipped = true;
+                    job.CompleteItem(file.Info.Size);
+                    if (adapt) Interlocked.Decrement(ref activeCopy);
+                    continue;
+                }
+
+                var hr = -1;
+                try
+                {
+                    if (options.BeforeWrite?.Invoke(file.Source) ?? true)
+                    {
+                        hr = options.CopyHook?.Invoke(file.Source, file.Target)
+                            ?? FastTransferNative.CopyFile(file.Source, file.Target, job,
+                                file.Info.Size >= FastTransferLogic.ProgressFile, file.Info.Size,
+                                file.Volume, plan.TargetVolume);
+                    }
+                }
+                catch (Exception)
+                {
+                    // 交给系统重试并给出提示。
+                }
+
+                if (hr >= 0)
+                {
+                    file.Done = true;
+                    Interlocked.Increment(ref copied);
+                    Interlocked.Add(ref sampleBytes, file.Info.Size);
+                    MaybeAdapt();
+                }
+                else
+                {
+                    if (job.IsCancelled)
+                    {
+                        if (adapt) Interlocked.Decrement(ref activeCopy);
+                        return;
+                    }
+                    var count = Interlocked.Increment(ref fileFailures);
+                    if (hr is DiskFull or HandleDiskFull)
+                    {
+                        Volatile.Write(ref diskFull, 1);
+                        SignalStop();
+                    }
+                    else if (count >= EarlyAbortFailures && Volatile.Read(ref copied) == 0)
+                    {
+                        SignalStop();
+                    }
+                }
+                job.CompleteItem(file.Info.Size);
+                if (adapt) Interlocked.Decrement(ref activeCopy);
+            }
+        }
+
+        var scanThread = new Thread(ScanLoop) { IsBackground = true, Name = "FileTabs.FastTransfer.Scan" };
+        var mkdirThread = new Thread(MkdirLoop) { IsBackground = true, Name = "FileTabs.FastTransfer.Mkdir" };
+        scanThread.Start();
+        mkdirThread.Start();
+
+        var workers = plan.AdaptiveNvme
+            ? Math.Max(plan.Threads, FastTransferLogic.ThreadsFor(FastDiskKind.Nvme, cores))
+            : Math.Max(1, plan.Threads);
+        var threads = new Thread[workers];
+        for (var i = 0; i < threads.Length; i++)
+        {
+            threads[i] = new Thread(CopyLoop) { IsBackground = true, Name = "FileTabs.FastTransfer" };
+            threads[i].Start();
+        }
+
+        scanThread.Join();
+        mkdirThread.Join();
+        foreach (var thread in threads) thread.Join();
+
+        failures = folderFailures;
+        if (!crossMove) result.Completed += foldersDoneCount;
+        outcome.ScanRejected = Volatile.Read(ref scanRejected) != 0;
+        outcome.DiskFull = Volatile.Read(ref diskFull) != 0;
+        outcome.Cancelled = job.IsCancelled;
+        return outcome;
+    }
+
+    /// <summary>
+    /// 跨盘移动：复制阶段完成后逐项核对目标大小与落盘状态，全部通过才删源；
+    /// 取消或任一项失败时回滚本批新建的目标副本，源文件绝不删除。
+    /// </summary>
+    private static void FinishCrossMove(
+        FastTransferPlan plan, FastTransferResult result,
+        List<FastTransferItem> files, HashSet<int> failedTops)
+    {
+        if (result.Cancelled)
+        {
+            RollbackAllTargets(plan, files);
+            foreach (var top in plan.Tops) top.Done = false;
+            result.Completed = 0;
+            result.Written.Clear();
+            result.Leftovers.Clear();
+            return;
+        }
+
+        foreach (var file in files)
+        {
+            if (failedTops.Contains(file.Top)) continue;
+            if (!file.Done || !VerifyTarget(file))
+            {
+                failedTops.Add(file.Top);
+                result.PartialTops.Add(file.Top);
+            }
+        }
+
+        foreach (var topIndex in failedTops.OrderBy(index => index))
+        {
+            RollbackTopTargets(plan, files, topIndex);
+            var top = plan.Tops[topIndex];
+            top.Done = false;
+            if (!result.Leftovers.Any(leftover => string.Equals(
+                    leftover.Source, top.Source, StringComparison.OrdinalIgnoreCase)))
+            {
+                result.Leftovers.Add(new FastTransferLeftover(top.Source, plan.Destination));
+            }
+        }
+
+        foreach (var top in plan.Tops)
+        {
+            if (failedTops.Contains(top.Top)) continue;
+            var deleted = true;
+            foreach (var file in files)
+            {
+                if (file.Top != top.Top) continue;
+                if (!TryDeleteSourceFile(file.Source))
+                {
+                    deleted = false;
+                    break;
+                }
+            }
+            if (deleted)
+            {
+                for (var i = plan.Folders.Count - 1; i >= 0; i--)
+                {
+                    var folder = plan.Folders[i];
+                    if (folder.Top != top.Top) continue;
+                    if (!TryDeleteSourceFolder(folder.Source))
+                    {
+                        deleted = false;
+                        break;
+                    }
+                }
+            }
+            if (deleted)
+            {
+                top.Done = true;
+                continue;
+            }
+            // 删源失败时保留已核验的目标副本，绝不把半成品当成功写进撤销记录。
+            failedTops.Add(top.Top);
+            top.Done = false;
+            result.PartialTops.Add(top.Top);
+        }
+
+        for (var i = plan.Folders.Count - 1; i >= 0; i--)
+        {
+            var folder = plan.Folders[i];
+            if (!folder.Done || failedTops.Contains(folder.Top)) continue;
+            if (folder.Info.Modified > 0)
+            {
+                FastTransferNative.SetFolderModified(folder.Target, ToFileTime(folder.Info.Modified));
+            }
+        }
+
+        result.Completed = 0;
+        foreach (var folder in plan.Folders)
+        {
+            if (folder.Done && !failedTops.Contains(folder.Top)) result.Completed++;
+        }
+        foreach (var file in files)
+        {
+            if (file.Done && !failedTops.Contains(file.Top)) result.Completed++;
+        }
+        result.Written.AddRange(plan.Tops.Where(top => top.Done && !failedTops.Contains(top.Top)));
+    }
+
+    private static bool VerifyTarget(FastTransferItem file)
+    {
+        if (!FastTransferNative.TryStat(file.Target, out var raw)) return false;
+        var info = FromNative(raw);
+        return !info.IsDirectory && info.Size == file.Info.Size;
+    }
+
+    private static void RollbackAllTargets(FastTransferPlan plan, List<FastTransferItem> files)
+    {
+        foreach (var file in files)
+        {
+            if (file.Done) DeleteBestEffort(file.Target);
+            file.Done = false;
+        }
+        for (var i = plan.Folders.Count - 1; i >= 0; i--)
+        {
+            var folder = plan.Folders[i];
+            if (!folder.Done) continue;
+            FastTransferNative.RemoveEmptyFolder(folder.Target);
+            folder.Done = false;
+        }
+    }
+
+    private static void RollbackTopTargets(
+        FastTransferPlan plan, List<FastTransferItem> files, int topIndex)
+    {
+        foreach (var file in files)
+        {
+            if (file.Top != topIndex) continue;
+            if (file.Done) DeleteBestEffort(file.Target);
+            file.Done = false;
+        }
+        for (var i = plan.Folders.Count - 1; i >= 0; i--)
+        {
+            var folder = plan.Folders[i];
+            if (folder.Top != topIndex) continue;
+            if (folder.Done) FastTransferNative.RemoveEmptyFolder(folder.Target);
+            folder.Done = false;
+        }
+    }
+
+    private static void DeleteBestEffort(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+            }
+            catch (Exception inner) when (inner is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static bool TryDeleteSourceFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return true;
+            File.Delete(path);
+            return !File.Exists(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+                return !File.Exists(path);
+            }
+            catch (Exception inner) when (inner is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+    }
+
+    private static bool TryDeleteSourceFolder(string path)
+    {
+        if (FastTransferNative.RemoveEmptyFolder(path)) return true;
+        try
+        {
+            if (!Directory.Exists(path)) return true;
+            File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(path, recursive: false);
+            return !Directory.Exists(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static void RunWorkers(int count, Action work)
@@ -722,7 +1310,7 @@ internal static class FastTransferEngine
             Fingerprint? print = null;
             if (plan.Kind == FastTransferKind.Copy)
             {
-                print = result.PartialTops.Contains(item.Top) ? Measure(item.Target) : prints.GetValueOrDefault(item.Top);
+                print = prints.GetValueOrDefault(item.Top);
             }
             entries.Add(new FastTransferUndoEntry(item.Source, item.Target, id, print));
         }
@@ -757,9 +1345,162 @@ internal static class FastTransferEngine
         var failed = new List<FastTransferUndoEntry>();
         foreach (var entry in entries)
         {
-            if (!FastTransferNative.Move(entry.Target, entry.Source)) failed.Add(entry);
+            if (!TryMoveBack(entry)) failed.Add(entry);
         }
         return failed;
+    }
+
+    private static bool TryMoveBack(FastTransferUndoEntry entry)
+    {
+        if (!FastTransferNative.IsMissing(entry.Source)) return false;
+        if (FastTransferNative.IsMissing(entry.Target)) return false;
+        if (FastTransferNative.Move(entry.Target, entry.Source)) return true;
+        // 跨卷时改用复制、核验、删目标的顺序，失败时目标保留，绝不覆盖源位置的新文件。
+        if (!FastTransferNative.IsMissing(entry.Source)) return false;
+        if (!FastTransferNative.TryStat(entry.Target, out var raw)) return false;
+        if (FastTransferLogic.HasRejectedAttributes(raw.Attributes)) return false;
+        if (!raw.IsDirectory)
+        {
+            return CopyBackFile(entry.Target, entry.Source, raw.Size);
+        }
+        return CopyBackTree(entry.Target, entry.Source);
+    }
+
+    private static bool CopyBackFile(string source, string target, long expectedSize)
+    {
+        if (!FastTransferNative.IsMissing(target)) return false;
+        var job = new FastTransferJob(FastTransferKind.Move, Path.GetDirectoryName(target) ?? "");
+        try
+        {
+            if (FastTransferNative.CopyFile(source, target, job, false) < 0)
+            {
+                DeleteBestEffort(target);
+                return false;
+            }
+            if (!TargetSizeMatches(target, expectedSize))
+            {
+                DeleteBestEffort(target);
+                return false;
+            }
+            return TryDeleteSourceFile(source);
+        }
+        finally
+        {
+            job.Release();
+        }
+    }
+
+    private static bool CopyBackTree(string source, string target)
+    {
+        if (!FastTransferNative.IsMissing(target)) return false;
+        var dirs = new List<string>();
+        var files = new List<string>();
+        var ok = true;
+        void Walk(string relative)
+        {
+            if (!ok) return;
+            var folder = relative.Length == 0 ? source : source + "\\" + relative;
+            dirs.Add(relative);
+            try
+            {
+                foreach (var path in Directory.EnumerateFileSystemEntries(folder))
+                {
+                    var name = Path.GetFileName(path);
+                    var child = relative.Length == 0 ? name : relative + "\\" + name;
+                    if (!FastTransferNative.TryStat(path, out var info)
+                        || FastTransferLogic.HasRejectedAttributes(info.Attributes))
+                    {
+                        ok = false;
+                        return;
+                    }
+                    if (info.IsDirectory) Walk(child);
+                    else files.Add(child);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ok = false;
+            }
+        }
+        Walk("");
+        if (!ok) return false;
+
+        var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var relative in files)
+        {
+            if (!FastTransferNative.TryStat(source + "\\" + relative, out var info)) return false;
+            sizes[relative] = info.Size;
+        }
+
+        var createdDirs = new List<string>();
+        var createdFiles = new List<string>();
+        void Rollback()
+        {
+            foreach (var file in createdFiles) DeleteBestEffort(file);
+            for (var i = createdDirs.Count - 1; i >= 0; i--) FastTransferNative.RemoveEmptyFolder(createdDirs[i]);
+        }
+
+        try
+        {
+            foreach (var relative in dirs)
+            {
+                var from = relative.Length == 0 ? source : source + "\\" + relative;
+                var to = relative.Length == 0 ? target : target + "\\" + relative;
+                if (!FastTransferNative.IsMissing(to) || !FastTransferNative.CreateFolder(from, to))
+                {
+                    Rollback();
+                    return false;
+                }
+                createdDirs.Add(to);
+            }
+            var job = new FastTransferJob(FastTransferKind.Move, Path.GetDirectoryName(target) ?? "");
+            try
+            {
+                foreach (var relative in files)
+                {
+                    var from = source + "\\" + relative;
+                    var to = target + "\\" + relative;
+                    if (!FastTransferNative.IsMissing(to)
+                        || FastTransferNative.CopyFile(from, to, job, false) < 0)
+                    {
+                        Rollback();
+                        return false;
+                    }
+                    createdFiles.Add(to);
+                    if (!TargetSizeMatches(to, sizes[relative]))
+                    {
+                        Rollback();
+                        return false;
+                    }
+                }
+            }
+            finally
+            {
+                job.Release();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Rollback();
+            return false;
+        }
+
+        foreach (var relative in files)
+        {
+            if (!TryDeleteSourceFile(source + "\\" + relative)) return false;
+        }
+        for (var i = dirs.Count - 1; i >= 0; i--)
+        {
+            var folder = dirs[i].Length == 0 ? source : source + "\\" + dirs[i];
+            if (!FastTransferNative.RemoveEmptyFolder(folder) && Directory.Exists(folder)) return false;
+        }
+        return !Directory.Exists(source);
+    }
+
+    private static bool TargetSizeMatches(string path, long expectedSize)
+    {
+        if (!FastTransferNative.TryStat(path, out var raw)) return false;
+        return !raw.IsDirectory && raw.Size == expectedSize;
     }
 }
 

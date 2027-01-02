@@ -15,12 +15,28 @@ internal readonly record struct FastFileInfo(int Attributes, long Size, long Cre
 /// <summary>卷序列号加文件编号。同卷移动后保持不变。</summary>
 internal readonly record struct FastFileId(uint Volume, ulong Index);
 
-internal sealed record FastVolume(string Root, string Guid, FastDiskKind Kind);
+internal sealed record FastVolume(
+    string Root, string Guid, FastDiskKind Kind,
+    bool BlockRefcounting = false, string FileSystem = "NTFS", uint VolumeFlags = 0);
 
 /// <summary>快速传输用到的 Win32 调用。写入类调用一律不覆盖已有目标。</summary>
 internal static class FastTransferNative
 {
     private const uint CopyFileFailIfExists = 0x1;
+    private const uint CopyFileNoBuffering = 0x1000;
+    internal static int UnbufferedAttempts;
+    internal static int UnbufferedFallbacks;
+    /// <summary>测试用：强制第一次 NO_BUFFERING 失败以覆盖回落路径。</summary>
+    internal static bool ForceUnbufferedFailure;
+    internal static int CloneAttempts;
+    internal static int CloneFallbacks;
+    /// <summary>测试用：强制块克隆失败以覆盖回落路径。</summary>
+    internal static bool ForceCloneFailure;
+    private const uint FsctlDuplicateExtentsToFile = 0x00098344;
+    private const uint GenericRead = 0x80000000;
+    private const uint GenericWrite = 0x40000000;
+    private const uint CreateNew = 1;
+    private const uint FileFlagBackupSemantics = 0x02000000;
     private const int ChunkFinished = 1;
     private const int CallbackContinue = 0;
     private const int CallbackCancel = 1;
@@ -77,12 +93,144 @@ internal static class FastTransferNative
     }
 
     /// <summary>复制单个文件，目标已存在时失败。返回 HRESULT。</summary>
-    internal static int CopyFile(string source, string target, FastTransferJob job, bool reportProgress)
+    internal static int CopyFile(
+        string source, string target, FastTransferJob job, bool reportProgress, long size = 0,
+        FastVolume? sourceVolume = null, FastVolume? targetVolume = null)
     {
+        if (ShouldClone(sourceVolume, targetVolume, size)
+            && TryCloneFile(source, target, size))
+        {
+            return 0;
+        }
+
+        var unbuffered = FastTransferLogic.UseUnbufferedCopy(size);
+        var hr = CopyFileCore(source, target, job, reportProgress, unbuffered);
+        if (hr >= 0 || !unbuffered || job.IsCancelled) return hr;
+
+        Interlocked.Increment(ref UnbufferedFallbacks);
+        TryDeletePartial(target);
+        return CopyFileCore(source, target, job, reportProgress, unbuffered: false);
+    }
+
+    internal static bool ShouldClone(FastVolume? source, FastVolume? target, long size)
+    {
+        if (source is null || target is null || size <= 0) return false;
+        if (!string.Equals(source.Guid, target.Guid, StringComparison.OrdinalIgnoreCase)) return false;
+        return FastTransferLogic.CanBlockClone(target.FileSystem, target.VolumeFlags, sameVolume: true)
+            && source.BlockRefcounting && target.BlockRefcounting;
+    }
+
+    private static bool TryCloneFile(string source, string target, long size)
+    {
+        Interlocked.Increment(ref CloneAttempts);
+        if (ForceCloneFailure)
+        {
+            ForceCloneFailure = false;
+            Interlocked.Increment(ref CloneFallbacks);
+            return false;
+        }
+
+        // 普通 NTFS 绝不能走到这里；调用方必须先通过 ShouldClone。
+        try
+        {
+            if (!GetDiskFreeSpaceW(Path.GetPathRoot(source)!, out var sectorsPerCluster, out var bytesPerSector, out _, out _))
+            {
+                Interlocked.Increment(ref CloneFallbacks);
+                return false;
+            }
+            var cluster = (long)sectorsPerCluster * bytesPerSector;
+            if (cluster <= 0 || size % cluster != 0)
+            {
+                Interlocked.Increment(ref CloneFallbacks);
+                return false;
+            }
+
+            using var sourceHandle = CreateFileW(Native(source), GenericRead, ShareAll, IntPtr.Zero,
+                OpenExisting, 0, IntPtr.Zero);
+            if (sourceHandle.IsInvalid)
+            {
+                Interlocked.Increment(ref CloneFallbacks);
+                return false;
+            }
+            using var targetHandle = CreateFileW(Native(target), GenericRead | GenericWrite, ShareAll, IntPtr.Zero,
+                CreateNew, 0, IntPtr.Zero);
+            if (targetHandle.IsInvalid)
+            {
+                Interlocked.Increment(ref CloneFallbacks);
+                return false;
+            }
+
+            if (!SetFilePointerEx(targetHandle, size, out _, 0) || !SetEndOfFile(targetHandle))
+            {
+                TryDeletePartial(target);
+                Interlocked.Increment(ref CloneFallbacks);
+                return false;
+            }
+
+            const long maxChunk = 1L << 30; // 低于 4 GB 限制
+            for (long offset = 0; offset < size; offset += maxChunk)
+            {
+                var chunk = Math.Min(maxChunk, size - offset);
+                chunk -= chunk % cluster;
+                if (chunk <= 0) break;
+                var data = new DuplicateExtents
+                {
+                    SourceHandle = sourceHandle.DangerousGetHandle(),
+                    SourceOffset = offset,
+                    TargetOffset = offset,
+                    ByteCount = chunk,
+                };
+                if (!DeviceIoControlDup(targetHandle, FsctlDuplicateExtentsToFile, ref data,
+                        Marshal.SizeOf<DuplicateExtents>(), IntPtr.Zero, 0, out _, IntPtr.Zero))
+                {
+                    TryDeletePartial(target);
+                    Interlocked.Increment(ref CloneFallbacks);
+                    return false;
+                }
+            }
+
+            CopyFileMetadata(source, target);
+            return true;
+        }
+        catch (Exception)
+        {
+            TryDeletePartial(target);
+            Interlocked.Increment(ref CloneFallbacks);
+            return false;
+        }
+    }
+
+    private static void CopyFileMetadata(string source, string target)
+    {
+        try
+        {
+            File.SetAttributes(target, File.GetAttributes(source));
+            File.SetCreationTimeUtc(target, File.GetCreationTimeUtc(source));
+            File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(source));
+            File.SetLastAccessTimeUtc(target, File.GetLastAccessTimeUtc(source));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static int CopyFileCore(
+        string source, string target, FastTransferJob job, bool reportProgress, bool unbuffered)
+    {
+        if (unbuffered)
+        {
+            Interlocked.Increment(ref UnbufferedAttempts);
+            if (ForceUnbufferedFailure)
+            {
+                ForceUnbufferedFailure = false;
+                return unchecked((int)0x80070057); // E_INVALIDARG：模拟对齐或卷不支持
+            }
+        }
+
         var parameters = new CopyParameters
         {
             Size = (uint)Marshal.SizeOf<CopyParameters>(),
-            Flags = CopyFileFailIfExists,
+            Flags = CopyFileFailIfExists | (unbuffered ? CopyFileNoBuffering : 0),
             Cancel = job.CancelFlag,
             Progress = reportProgress ? ProgressPointer : IntPtr.Zero,
         };
@@ -99,6 +247,21 @@ internal static class FastTransferNative
             job.AddBytes(-_reported);
             _job = null;
             _reported = 0;
+        }
+    }
+
+    private static void TryDeletePartial(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 
@@ -239,11 +402,15 @@ internal static class FastTransferNative
         var guid = buffer.ToString();
 
         var fileSystem = new StringBuilder(64);
-        if (!GetVolumeInformationW(root, null, 0, out _, out _, out _, fileSystem, fileSystem.Capacity)) return null;
-        if (!string.Equals(fileSystem.ToString(), "NTFS", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!GetVolumeInformationW(root, null, 0, out _, out _, out var flags, fileSystem, fileSystem.Capacity)) return null;
+        var fs = fileSystem.ToString();
+        var refs = string.Equals(fs, "ReFS", StringComparison.OrdinalIgnoreCase);
+        if (!refs && !string.Equals(fs, "NTFS", StringComparison.OrdinalIgnoreCase)) return null;
 
         var kind = DiskKinds.GetOrAdd(guid, static (_, drive) => ProbeDisk(drive), root[..2]);
-        return kind == FastDiskKind.Unsupported ? null : new FastVolume(root, guid, kind);
+        if (kind == FastDiskKind.Unsupported) return null;
+        var clone = refs && FastTransferLogic.CanBlockClone(fs, flags, sameVolume: true);
+        return new FastVolume(root, guid, kind, clone, fs, flags);
     }
 
     private static FastDiskKind ProbeDisk(string drive)
@@ -338,6 +505,15 @@ internal static class FastTransferNative
         public IntPtr Context;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DuplicateExtents
+    {
+        public IntPtr SourceHandle;
+        public long SourceOffset;
+        public long TargetOffset;
+        public long ByteCount;
+    }
+
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     private struct AttributeData
     {
@@ -387,6 +563,22 @@ internal static class FastTransferNative
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool GetDiskFreeSpaceExW(string path, out ulong free, out ulong total, out ulong totalFree);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool GetDiskFreeSpaceW(
+        string root, out uint sectorsPerCluster, out uint bytesPerSector,
+        out uint freeClusters, out uint totalClusters);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetFilePointerEx(SafeFileHandle handle, long distance, out long newPointer, uint method);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetEndOfFile(SafeFileHandle handle);
+
+    [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl")]
+    private static extern bool DeviceIoControlDup(
+        SafeFileHandle handle, uint code, ref DuplicateExtents input, int inputSize,
+        IntPtr output, int outputSize, out int returned, IntPtr overlapped);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern SafeFileHandle CreateFileW(

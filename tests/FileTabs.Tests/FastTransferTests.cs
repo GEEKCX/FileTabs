@@ -5,7 +5,7 @@ namespace FileTabs.Tests;
 
 public sealed class FastTransferTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"filetabs-ft-{Guid.NewGuid():N}");
+    private readonly string _root = Path.Combine(@"D:\Temp", $"filetabs-ft-{Guid.NewGuid():N}");
     private readonly string _src;
     private readonly string _dst;
 
@@ -26,12 +26,12 @@ public sealed class FastTransferTests : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static FastTransferOptions Options(int min = 1, Func<string, bool>? beforeWrite = null, int threads = 4,
-        long free = 1L << 40) => new()
+    private static FastTransferOptions Options(int min = 1, Func<string, bool>? beforeWrite = null, int? threads = 4,
+        long free = 1L << 40, Func<string, FastVolume?>? probeVolume = null) => new()
     {
         MinItems = min,
         Threads = threads,
-        ProbeVolume = path => new FastVolume(path[..3], path[..1].ToUpperInvariant(), FastDiskKind.Nvme),
+        ProbeVolume = probeVolume ?? (path => new FastVolume(path[..3], path[..1].ToUpperInvariant(), FastDiskKind.Nvme)),
         FreeSpace = _ => free,
         CheckSystemFolders = false,
         BeforeWrite = beforeWrite,
@@ -87,12 +87,96 @@ public sealed class FastTransferTests : IDisposable
     {
         Assert.Equal(FastDiskKind.Nvme, FastTransferLogic.ClassifyDisk(0x11, false, false));
         Assert.Equal(FastDiskKind.Ssd, FastTransferLogic.ClassifyDisk(0xB, false, false));
-        Assert.Equal(FastDiskKind.Unsupported, FastTransferLogic.ClassifyDisk(0xB, false, true));
-        Assert.Equal(FastDiskKind.Unsupported, FastTransferLogic.ClassifyDisk(0x7, false, false));
-        Assert.Equal(FastDiskKind.Unsupported, FastTransferLogic.ClassifyDisk(0xF, false, false));
+        Assert.Equal(FastDiskKind.Hdd, FastTransferLogic.ClassifyDisk(0xB, false, true));
+        Assert.Equal(FastDiskKind.Hdd, FastTransferLogic.ClassifyDisk(0x3, false, true));
+        Assert.Equal(FastDiskKind.Usb, FastTransferLogic.ClassifyDisk(0x7, false, false));
+        Assert.Equal(FastDiskKind.Usb, FastTransferLogic.ClassifyDisk(0xB, true, false));
         Assert.Equal(16, FastTransferLogic.ThreadsFor(FastDiskKind.Nvme, 32));
+        Assert.Equal(4, FastTransferLogic.ThreadsFor(FastDiskKind.Nvme, 1));
         Assert.Equal(8, FastTransferLogic.ThreadsFor(FastDiskKind.Ssd, 32));
         Assert.Equal(4, FastTransferLogic.ThreadsFor(FastDiskKind.Ssd, 2));
+        Assert.Equal(4, FastTransferLogic.ThreadsFor(FastDiskKind.Usb, 32));
+        Assert.Equal(2, FastTransferLogic.ThreadsFor(FastDiskKind.Usb, 1));
+        Assert.Equal(4, FastTransferLogic.ThreadsFor(FastDiskKind.Smb, 32));
+        Assert.Equal(2, FastTransferLogic.ThreadsFor(FastDiskKind.Smb, 1));
+        Assert.Equal(2, FastTransferLogic.ThreadsFor(FastDiskKind.Hdd, 32));
+        Assert.Equal(1, FastTransferLogic.ThreadsFor(FastDiskKind.Hdd, 1));
+        Assert.True(FastTransferLogic.SequentialOrder(FastDiskKind.Hdd));
+        Assert.False(FastTransferLogic.SequentialOrder(FastDiskKind.Nvme));
+        Assert.False(FastTransferLogic.UseUnbufferedCopy((16L << 20) - 1));
+        Assert.True(FastTransferLogic.UseUnbufferedCopy(16L << 20));
+        Assert.Equal(8, FastTransferLogic.AdjustNvmeThreads(8, 16, 50, 50));
+    }
+
+    [Fact]
+    public void HddPlanIsLimitedToOneOrTwoThreadsAndSequential()
+    {
+        var files = MakeMany(4);
+        var options = Options(threads: null, probeVolume: path => new FastVolume(
+            path[..3], "hdd", FastDiskKind.Hdd));
+        var job = new FastTransferJob(FastTransferKind.Copy, _dst);
+        try
+        {
+            var plan = FastTransferEngine.TryPlan(
+                FastTransferKind.Copy, files, _dst, job, options, out var reason);
+            Assert.True(plan is not null, reason);
+            Assert.InRange(plan!.Threads, 1, 2);
+            Assert.True(plan.SequentialOrder);
+        }
+        finally
+        {
+            job.Release();
+        }
+    }
+
+    [Fact]
+    public void DynamicAdmissionUsesCountDirectoryOrSize()
+    {
+        Assert.Equal(20, FastTransferLogic.MinItems);
+        Assert.Equal(64L << 20, FastTransferLogic.MinBytes);
+        var options = Options(min: FastTransferLogic.MinItems);
+        Assert.Equal("small batch", Reject(FastTransferKind.Copy, [Make("one.txt")], _dst, options));
+
+        var many = MakeMany(20);
+        var manyJob = new FastTransferJob(FastTransferKind.Copy, _dst);
+        try
+        {
+            Assert.NotNull(FastTransferEngine.TryPlan(
+                FastTransferKind.Copy, many, _dst, manyJob, options, out _));
+        }
+        finally
+        {
+            manyJob.Release();
+        }
+
+        Directory.CreateDirectory(Path.Combine(_src, "folder"));
+        var folderJob = new FastTransferJob(FastTransferKind.Copy, _dst);
+        try
+        {
+            Assert.NotNull(FastTransferEngine.TryPlan(
+                FastTransferKind.Copy, [Path.Combine(_src, "folder")], _dst, folderJob, options, out _));
+        }
+        finally
+        {
+            folderJob.Release();
+        }
+
+        var large = Path.Combine(_src, "large.bin");
+        using (var stream = File.Create(large)) stream.SetLength(FastTransferLogic.MinBytes);
+        var largeJob = new FastTransferJob(FastTransferKind.Copy, _dst);
+        try
+        {
+            Assert.NotNull(FastTransferEngine.TryPlan(
+                FastTransferKind.Copy, [large], _dst, largeJob, options, out _));
+        }
+        finally
+        {
+            largeJob.Release();
+        }
+
+        var almost = Path.Combine(_src, "almost.bin");
+        using (var stream = File.Create(almost)) stream.SetLength(FastTransferLogic.MinBytes - 1);
+        Assert.Equal("small batch", Reject(FastTransferKind.Copy, [almost], _dst, options));
     }
 
     [Fact]
@@ -117,14 +201,19 @@ public sealed class FastTransferTests : IDisposable
 
         Assert.True(May(FastTransferKind.Copy, many, @"D:\b"));
         Assert.True(May(FastTransferKind.Move, many, @"C:\b"));
-        Assert.False(May(FastTransferKind.Move, many, @"D:\b"));
+        Assert.True(May(FastTransferKind.Move, many, @"D:\b"));
         Assert.False(May(FastTransferKind.Copy, many, @"C:\a"));
         Assert.False(May(FastTransferKind.Copy, many, @"Z:\b"));
         Assert.False(May(FastTransferKind.Copy, many, null));
-        Assert.False(May(FastTransferKind.Copy, [@"C:\a\1.txt"], @"C:\b"));
+        var one = new[] { @"C:\a\1.txt" };
+        Assert.False(May(FastTransferKind.Copy, one, @"C:\b"));
+        Assert.True(FastTransferLogic.MayHandlePaste(FastTransferKind.Copy, one, @"D:\b",
+            _ => true, _ => false, _ => FastTransferLogic.MinBytes));
+        Assert.False(FastTransferLogic.MayHandlePaste(FastTransferKind.Copy, one, @"D:\b",
+            _ => true, _ => false, _ => FastTransferLogic.MinBytes - 1));
         Assert.True(May(FastTransferKind.Copy, [@"C:\a\dir"], @"C:\b"));
         Assert.False(May(FastTransferKind.Copy, [@"C:\a\dir"], @"C:\a\dir\sub"));
-        Assert.False(May(FastTransferKind.Move, [@"C:\a\dir"], @"C:\b"));
+        Assert.True(May(FastTransferKind.Move, [@"C:\a\dir"], @"C:\b"));
     }
 
     [Fact]
@@ -137,12 +226,13 @@ public sealed class FastTransferTests : IDisposable
     }
 
     [Fact]
-    public void ExtensionIsRegisteredAndOffByDefault()
+    public void ExtensionIsRegisteredAndOnByDefault()
     {
         var feature = ExtensionsRegistry.Find(FastTransferLogic.ExtensionId);
         Assert.NotNull(feature);
         Assert.Equal("快速传输", feature.Title);
-        Assert.False(ExtensionSettingsLogic.IsEnabled(new ExtensionSettings(), feature.Id));
+        Assert.True(ExtensionSettingsLogic.IsEnabled(new ExtensionSettings(), feature.Id));
+        Assert.False(ExtensionSettingsLogic.IsEnabled(new ExtensionSettings(), "quick-look"));
     }
 
     // ---------- 准入 ----------
@@ -156,16 +246,51 @@ public sealed class FastTransferTests : IDisposable
         Assert.Equal("into itself", Reject(FastTransferKind.Copy, [dir], Path.Combine(dir, "sub")));
         Assert.Equal("nested sources", Reject(FastTransferKind.Copy, [dir, file], _dst));
         Assert.Equal("duplicate", Reject(FastTransferKind.Copy, [file, file], _dst));
-        Assert.Equal("small batch", Reject(FastTransferKind.Copy, [dir], _dst, Options(min: 50)));
-        Assert.Equal("small batch", Reject(FastTransferKind.Move, [dir], _dst, Options(min: 50)));
+        var single = Make("single.txt");
+        Assert.Equal("small batch", Reject(FastTransferKind.Copy, [single], _dst, Options(min: 50)));
+        Assert.Equal("small batch", Reject(FastTransferKind.Move, [single], _dst, Options(min: 50)));
         Assert.Equal("no space", Reject(FastTransferKind.Copy, [dir], _dst, Options(free: 1024)));
         Assert.Equal("unsupported disk", Reject(FastTransferKind.Copy, [dir], _dst,
             new FastTransferOptions { MinItems = 1, ProbeVolume = _ => null }));
 
         File.WriteAllText(Path.Combine(_dst, "A.TXT"), "keep");
-        Assert.Equal("conflict", Reject(FastTransferKind.Copy, [file], _dst));
-        Assert.Equal("conflict", Reject(FastTransferKind.Move, [file], _dst));
-        Assert.Equal("conflict", Reject(FastTransferKind.Copy, [.. MakeMany(20), file], _dst));
+    }
+
+    [Fact]
+    public void ConflictItemsSplitIntoLeftoversAndGoodItemsStillCopy()
+    {
+        var good1 = Make("good1.txt", 11);
+        var conflict = Make("conflict.txt", 22);
+        var good2 = Make("good2.txt", 33);
+        File.WriteAllText(Path.Combine(_dst, "conflict.txt"), "keep");
+
+        var (plan, result) = Run(FastTransferKind.Copy, [good1, conflict, good2]);
+
+        Assert.Equal(new FastTransferLeftover(conflict, _dst), Assert.Single(result.Leftovers));
+        Assert.DoesNotContain(plan.Tops, item => item.Source == conflict);
+        Assert.DoesNotContain(result.Written, item => item.Target == Path.Combine(_dst, "conflict.txt"));
+        Assert.Equal(11, new FileInfo(Path.Combine(_dst, "good1.txt")).Length);
+        Assert.Equal(33, new FileInfo(Path.Combine(_dst, "good2.txt")).Length);
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(_dst, "conflict.txt")));
+        Assert.Equal(2, result.Completed);
+    }
+
+    [Fact]
+    public void ConflictDirectoryIsLeftoverWhileNewDirectoryCopies()
+    {
+        Make(@"newdir\a.txt");
+        Make(@"olddir\b.txt");
+        Directory.CreateDirectory(Path.Combine(_dst, "olddir"));
+        File.WriteAllText(Path.Combine(_dst, @"olddir\keep.txt"), "keep");
+
+        var (_, result) = Run(FastTransferKind.Copy,
+            [Path.Combine(_src, "newdir"), Path.Combine(_src, "olddir")]);
+
+        Assert.Contains(result.Leftovers,
+            item => item.Source == Path.Combine(_src, "olddir") && item.Destination == _dst);
+        Assert.True(File.Exists(Path.Combine(_dst, @"newdir\a.txt")));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(_dst, @"olddir\keep.txt")));
+        Assert.False(File.Exists(Path.Combine(_dst, @"olddir\b.txt")));
     }
 
     [Fact]
@@ -186,7 +311,14 @@ public sealed class FastTransferTests : IDisposable
         {
             Assert.True(Directory.Exists(link));
             var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
-            Assert.Equal("special attributes", Reject(FastTransferKind.Copy, [Path.Combine(_src, "dir")], other));
+            var job = new FastTransferJob(FastTransferKind.Copy, other);
+            var plan = FastTransferEngine.TryPlan(
+                FastTransferKind.Copy, [Path.Combine(_src, "dir")], other, job, Options(), out var reason);
+            Assert.True(plan is not null, reason);
+            var rejected = FastTransferEngine.Execute(plan!, job, Options());
+            job.Release();
+            Assert.True(rejected.Aborted);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(other));
             Assert.Equal("linked folder", Reject(FastTransferKind.Copy, [Make("b.txt")], link));
         }
         finally
@@ -361,6 +493,179 @@ public sealed class FastTransferTests : IDisposable
         Assert.Equal([files[2]], call.Sources);
         Assert.Equal(_dst, call.Destination);
         Assert.Equal(4, service.LastUndo!.Entries.Count);
+    }
+
+    [Fact]
+    public async Task ServiceSendsOnlyConflictsToShellAndKeepsUndoForFastItems()
+    {
+        var good = Make("good.txt", 12);
+        var conflict = Make("conflict.txt", 34);
+        File.WriteAllText(Path.Combine(_dst, "conflict.txt"), "keep");
+        var service = Service();
+
+        await service.RunAsync(FastTransferKind.Copy, [good, conflict], _dst, IntPtr.Zero);
+
+        var call = Assert.Single(_shellCalls);
+        Assert.Equal([conflict], call.Sources);
+        Assert.Equal(_dst, call.Destination);
+        Assert.Equal(12, new FileInfo(Path.Combine(_dst, "good.txt")).Length);
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(_dst, "conflict.txt")));
+        var undo = Assert.Single(service.LastUndo!.Entries);
+        Assert.Equal(good, undo.Source);
+    }
+
+    [Fact]
+    public async Task ConflictMoveLeavesExistingTargetAndMovesGoodItems()
+    {
+        var good = Make("good.txt", 9);
+        var conflict = Make("conflict.txt", 15);
+        File.WriteAllText(Path.Combine(_dst, "conflict.txt"), "keep");
+        var service = Service(Options(probeVolume: path => new FastVolume(
+            path[..3], path[..1].ToUpperInvariant(), FastDiskKind.Nvme)));
+
+        await service.RunAsync(FastTransferKind.Move, [good, conflict], _dst, IntPtr.Zero);
+
+        var call = Assert.Single(_shellCalls);
+        Assert.Equal([conflict], call.Sources);
+        Assert.False(File.Exists(good));
+        Assert.True(File.Exists(conflict));
+        Assert.Equal(9, new FileInfo(Path.Combine(_dst, "good.txt")).Length);
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(_dst, "conflict.txt")));
+        Assert.Equal(good, Assert.Single(service.LastUndo!.Entries).Source);
+    }
+
+    private FastTransferOptions CrossOptions(Func<string, bool>? beforeWrite = null, int? threads = 2) => Options(
+        threads: threads,
+        beforeWrite: beforeWrite,
+        probeVolume: path => new FastVolume("D:\\",
+            path.StartsWith(_dst, StringComparison.OrdinalIgnoreCase) ? "dst-volume" : "src-volume",
+            FastDiskKind.Nvme));
+
+    [Fact]
+    public void CrossVolumeMoveCancelMidwayKeepsEverySourceByteAndRollsBackTarget()
+    {
+        var files = MakeMany(10);
+        var original = files.ToDictionary(file => file, File.ReadAllBytes);
+        var job = new FastTransferJob(FastTransferKind.Move, _dst);
+        var seen = 0;
+        var options = CrossOptions(beforeWrite: source =>
+        {
+            if (source.EndsWith(".txt") && Interlocked.Increment(ref seen) == 4) job.Cancel();
+            return true;
+        }, threads: 1);
+        var plan = FastTransferEngine.TryPlan(FastTransferKind.Move, files, _dst, job, options, out var reason);
+        Assert.True(plan is not null, reason);
+        Assert.True(plan!.UseCopyPath);
+        var result = FastTransferEngine.Execute(plan, job, options);
+        job.Release();
+
+        Assert.True(result.Cancelled);
+        Assert.Equal(0, result.Completed);
+        Assert.Empty(result.Written);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_dst));
+        Assert.All(files, file =>
+        {
+            Assert.True(File.Exists(file));
+            Assert.Equal(original[file], File.ReadAllBytes(file));
+        });
+    }
+
+    [Fact]
+    public void CrossVolumeMoveVerificationFailureKeepsSourcesAndRollsBackTarget()
+    {
+        var one = Make(@"dir\one.txt", 10);
+        var two = Make(@"dir\two.txt", 20);
+        var top = Path.Combine(_src, "dir");
+        var (plan, result) = Run(FastTransferKind.Move, [top], CrossOptions(beforeWrite: source =>
+        {
+            if (source == one) File.AppendAllText(one, "growth");
+            return true;
+        }));
+
+        Assert.True(plan.UseCopyPath);
+        Assert.Equal(0, result.Completed);
+        Assert.Empty(result.Written);
+        Assert.Equal(new FastTransferLeftover(top, _dst), Assert.Single(result.Leftovers));
+        Assert.False(Directory.Exists(Path.Combine(_dst, "dir")));
+        Assert.True(File.Exists(one));
+        Assert.Equal(16, new FileInfo(one).Length);
+        Assert.True(File.Exists(two));
+        Assert.Equal(20, new FileInfo(two).Length);
+    }
+
+    [Fact]
+    public async Task CrossVolumeMoveCopiesVerifiesDeletesSourceAndUndoesSafely()
+    {
+        var file = Make("a.txt", 12);
+        Make(@"dir\b.txt", 20);
+        Make(@"dir\sub\c.txt", 30);
+        Directory.CreateDirectory(Path.Combine(_src, @"dir\empty"));
+        var dir = Path.Combine(_src, "dir");
+        var service = Service(CrossOptions());
+
+        await service.RunAsync(FastTransferKind.Move, [file, dir], _dst, IntPtr.Zero);
+
+        Assert.False(File.Exists(file));
+        Assert.False(Directory.Exists(dir));
+        Assert.Equal(12, new FileInfo(Path.Combine(_dst, "a.txt")).Length);
+        Assert.Equal(20, new FileInfo(Path.Combine(_dst, @"dir\b.txt")).Length);
+        Assert.Equal(30, new FileInfo(Path.Combine(_dst, @"dir\sub\c.txt")).Length);
+        Assert.True(Directory.Exists(Path.Combine(_dst, @"dir\empty")));
+        var undo = service.LastUndo!;
+        Assert.Equal(2, undo.Entries.Count);
+        var check = await service.CheckUndoAsync(undo);
+        Assert.Equal(2, check.Ready.Count);
+
+        var outcome = await service.UndoAsync(undo, check, IntPtr.Zero);
+        Assert.Equal(2, outcome.Undone);
+        Assert.True(File.Exists(file));
+        Assert.True(File.Exists(Path.Combine(dir, @"sub\c.txt")));
+        Assert.False(File.Exists(Path.Combine(_dst, "a.txt")));
+        Assert.False(Directory.Exists(Path.Combine(_dst, "dir")));
+
+        await service.RedoAsync(IntPtr.Zero);
+        Assert.False(File.Exists(file));
+        Assert.Equal(30, new FileInfo(Path.Combine(_dst, @"dir\sub\c.txt")).Length);
+        Assert.Empty(_shellCalls);
+    }
+
+    [Fact]
+    public async Task CrossVolumeMoveUndoesAcrossRealVolumes()
+    {
+        if (!Directory.Exists(@"F:\Temp")) return;
+        var remote = Directory.CreateDirectory(
+            Path.Combine(@"F:\Temp", $"filetabs-ft-undo-{Guid.NewGuid():N}")).FullName;
+        try
+        {
+            var file = Make("real.txt", 64);
+            Make(@"realdir\inner.txt", 48);
+            var dir = Path.Combine(_src, "realdir");
+            var service = Service(Options(probeVolume: FastTransferNative.ProbeVolume));
+
+            await service.RunAsync(FastTransferKind.Move, [file, dir], remote, IntPtr.Zero);
+
+            Assert.False(File.Exists(file));
+            Assert.False(Directory.Exists(dir));
+            Assert.Equal(64, new FileInfo(Path.Combine(remote, "real.txt")).Length);
+            Assert.Equal(48, new FileInfo(Path.Combine(remote, @"realdir\inner.txt")).Length);
+            var undo = service.LastUndo!;
+            var outcome = await service.UndoAsync(undo, await service.CheckUndoAsync(undo), IntPtr.Zero);
+            Assert.Equal(2, outcome.Undone);
+            Assert.Equal(64, new FileInfo(file).Length);
+            Assert.Equal(48, new FileInfo(Path.Combine(dir, "inner.txt")).Length);
+            Assert.False(File.Exists(Path.Combine(remote, "real.txt")));
+            Assert.False(Directory.Exists(Path.Combine(remote, "realdir")));
+        }
+        finally
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(remote, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(remote, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     [Fact]

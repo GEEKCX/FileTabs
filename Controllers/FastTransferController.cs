@@ -135,7 +135,10 @@ internal sealed class FastTransferController
             var sources = FileCommandCoordinator.ClipboardFilePaths();
             var kind = FileCommandCoordinator.ClipboardIsCut() ? FastTransferKind.Move : FastTransferKind.Copy;
             if (!FastTransferLogic.MayHandlePaste(kind, sources, folder,
-                    FastTransferNative.IsFixedDrive, FastTransferNative.IsDirectory)) return null;
+                    FastTransferNative.IsFixedDrive, FastTransferNative.IsDirectory,
+                    path => FastTransferNative.TryStat(path, out var info) && !info.IsDirectory
+                        ? info.Size
+                        : 0)) return null;
             return () =>
             {
                 if (files.IsPasteInProgress)
@@ -267,7 +270,7 @@ internal sealed class FastTransferController
         var redo = service.LastRedo;
         if (job is null && undo is null && redo is null)
         {
-            _window.ShowStatusHint($"快速传输已开启，粘贴 {FastTransferLogic.MinItems} 项以上时自动加速");
+            _window.ShowStatusHint($"快速传输已开启，粘贴 {FastTransferLogic.MinItems} 项以上、含文件夹或超过 64 MB 时自动加速");
             return;
         }
 

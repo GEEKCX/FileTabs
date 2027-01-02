@@ -81,7 +81,14 @@ public static class ShellFileOperations
 
     /// <summary>测速对照：不弹界面、不进撤销栈。</summary>
     internal static Task CopySilentlyAsync(string source, string destinationFolder)
-        => RunOnStaThread(() =>
+    {
+        // 机械盘现由快速传输以 1-2 线程顺序策略处理，不再整批回退系统引擎。
+        if (Directory.Exists(source)
+            && FastTransferNative.ProbeVolume(source) is { Kind: FastDiskKind.Hdd } hdd)
+        {
+            return CopyHddSilentlyAsync(source, destinationFolder, hdd);
+        }
+        return RunOnStaThread(() =>
         {
             const uint silent = 0x0004 | 0x0010 | 0x0400;
             var operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(FileOperationClsid)!)!;
@@ -100,6 +107,35 @@ public static class ShellFileOperations
                 Marshal.ReleaseComObject(operation);
             }
         }, IntPtr.Zero);
+    }
+
+    private static Task CopyHddSilentlyAsync(string source, string destinationFolder, FastVolume hdd)
+    {
+        var options = new FastTransferOptions
+        {
+            Threads = FastTransferLogic.ThreadsFor(hdd.Kind, Environment.ProcessorCount),
+            CheckSystemFolders = false,
+            ProbeVolume = _ => hdd,
+        };
+        var job = new FastTransferJob(FastTransferKind.Copy, destinationFolder);
+        try
+        {
+            var plan = FastTransferEngine.TryPlan(
+                    FastTransferKind.Copy, [source], destinationFolder, job, options, out var reason)
+                ?? throw new IOException($"快速传输未接管机械盘复制：{reason}");
+            var result = FastTransferEngine.Execute(plan, job, options);
+            if (result.Aborted || result.Cancelled || result.Leftovers.Count > 0
+                || result.Completed != plan.ItemCount)
+            {
+                throw new IOException($"快速传输未完成机械盘复制：{result.Completed}/{plan.ItemCount} 项");
+            }
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            job.Release();
+        }
+    }
 
     private static void NoteMutation() => FastTransferService.Current?.NoteOtherMutation();
 

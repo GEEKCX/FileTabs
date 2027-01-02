@@ -19,7 +19,8 @@ public sealed class ExtensionSettingsLogicTests
         {
             Assert.False(ExtensionSettingsLogic.IsEnabled(settings, id));
         }
-        Assert.Equal(0, ExtensionSettingsLogic.EnabledCount(settings));
+        Assert.True(ExtensionSettingsLogic.IsEnabled(settings, "fast-transfer"));
+        Assert.Equal(1, ExtensionSettingsLogic.EnabledCount(settings));
     }
 
     [Fact]
@@ -36,6 +37,7 @@ public sealed class ExtensionSettingsLogicTests
     public void ToggleRoundTripsAndCountsOnlyEnabled()
     {
         var settings = new ExtensionSettings();
+        ExtensionSettingsLogic.SetEnabled(settings, "fast-transfer", false);
         ExtensionSettingsLogic.SetEnabled(settings, "quick-look", true);
         ExtensionSettingsLogic.SetEnabled(settings, "droppoint", true);
         ExtensionSettingsLogic.SetEnabled(settings, "droppoint", false);
