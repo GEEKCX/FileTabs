@@ -510,6 +510,14 @@ internal sealed class TabStripController
         }
         if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         _window.Activate();
+        // 双栏时从哪个窗格打开就回到哪个窗格：副窗格里的双击/回车同样经
+        // 系统重定向回到这里，不能一律改左栏（原来会改掉主窗格的位置）。
+        if (_window.DualPaneController.IsSecondaryFocused
+            && _window.DualPaneController.Secondary is not null)
+        {
+            _window.DualPaneController.NavigateSecondaryTo(path);
+            return;
+        }
         if (_active is null)
         {
             AddTab(path);

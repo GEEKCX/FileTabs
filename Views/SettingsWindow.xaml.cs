@@ -576,7 +576,7 @@ public partial class SettingsWindow : Window
         => CancelShortcutCapture();
 
     /// <summary>
-    /// 原地退出捕获。这里重建列表会销毁用户正按下的「删除」「重置」按钮，
+    /// 原地退出捕获。这里重建列表会销毁用户正按下的清除 X 或「重置」按钮，
     /// 那次点击就丢了。
     /// </summary>
     private void CancelShortcutCapture()

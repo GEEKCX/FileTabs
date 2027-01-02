@@ -94,6 +94,46 @@ public sealed class BrowserTabNavigationTests
     }
 
     [Fact]
+    public async Task NavigateToAsync_RapidSequenceDiscardsAllStaleGenerations()
+    {
+        var tab = new BrowserTab(@"C:\Initial", "Initial")
+        {
+            IsReadyForDirectNavigationOverride = true,
+        };
+        var navigated = new List<string>();
+        var slow1 = new TaskCompletionSource<ShellObject?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slow2 = new TaskCompletionSource<ShellObject?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var latest = new TaskCompletionSource<ShellObject?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        tab.ParseLocationOverride = path => path.Contains("Slow1", StringComparison.Ordinal)
+            ? slow1.Task
+            : path.Contains("Slow2", StringComparison.Ordinal)
+                ? slow2.Task
+                : latest.Task;
+        tab.NavigateOverride = loc => navigated.Add(loc.ParsingName);
+
+        var first = tab.NavigateToAsync(@"C:\Slow1");
+        var second = tab.NavigateToAsync(@"C:\Slow2");
+        var third = tab.NavigateToAsync(@"C:\Windows");
+
+        using var latestShell = ShellObject.FromParsingName(@"C:\Windows");
+        latest.SetResult(latestShell);
+        await third;
+
+        // 后完成的两条旧导航都必须被 generation 丢弃，不能覆盖最新路径。
+        using var stale2 = ShellObject.FromParsingName(@"C:\");
+        slow2.SetResult(stale2);
+        await second;
+        using var stale1 = ShellObject.FromParsingName(@"C:\");
+        slow1.SetResult(stale1);
+        await first;
+
+        Assert.Single(navigated);
+        Assert.Equal(@"C:\Windows", navigated[0], ignoreCase: true);
+        Assert.Equal(@"C:\Windows", tab.CurrentPath);
+        Assert.Equal("Windows", tab.Title);
+    }
+
+    [Fact]
     public async Task NavigateToAsync_CurrentFailureRestoresCommittedMetadataAndThrows()
     {
         var tab = new BrowserTab(@"C:\Initial", "Initial")

@@ -440,8 +440,10 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
+                        <!-- TextBox 自己会按 Padding 排列内容区；这里再绑一次会让
+                             文本和光标多缩进一段（搜索框光标落到占位文字中间）。 -->
                         <Border Background="Transparent">
-                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
+                            <ScrollViewer x:Name="PART_ContentHost"
                                           VerticalAlignment="Center"/>
                         </Border>
                     </ControlTemplate>

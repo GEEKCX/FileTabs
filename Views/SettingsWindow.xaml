@@ -16,11 +16,12 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
-        <!-- 快捷键捕获按钮：按下即开始监听，Esc 取消，Backspace 清空绑定。 -->
+        <!-- 快捷键捕获按钮：按下即开始监听，Esc 取消，Delete / Backspace 清空绑定。
+             右侧预留 X 的位置；指针移到 X 上时芯片仍保持悬停底色。 -->
         <Style x:Key="ShortcutCaptureButton" TargetType="Button">
             <Setter Property="Height" Value="28"/>
             <Setter Property="MinWidth" Value="120"/>
-            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Padding" Value="10,0,24,0"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
@@ -54,6 +55,70 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Grid}}"
+                             Value="True">
+                    <Setter Property="Background"
+                            Value="{DynamicResource ControlFillColorSecondaryBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 快捷键芯片上的清除按钮：默认隐藏，悬停或键盘焦点时才出现。
+             不进 Tab 序列，键盘用户用 Delete 删除。 -->
+        <Style x:Key="ShortcutClearButton" TargetType="Button">
+            <Setter Property="Width" Value="20"/>
+            <Setter Property="Height" Value="20"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bg" Background="{TemplateBinding Background}"
+                                CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource ControlFillColorTertiaryBrush}"/>
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bg" Property="Background"
+                                        Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Grid}}"
+                                   Value="True"/>
+                        <Condition Binding="{Binding HasBinding}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=Grid}}"
+                                   Value="True"/>
+                        <Condition Binding="{Binding HasBinding}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+            </Style.Triggers>
         </Style>
 
         <!-- 设置页的普通按钮。App.xaml 的隐式 Button 样式把 Focusable 设成 False
@@ -485,11 +550,15 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="登录 Windows 时自动启动 FileTabs"
-                                       Style="{StaticResource SettingsRowTitle}"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="开机静默启动"
+                                           Style="{StaticResource SettingsRowTitle}"/>
+                                <TextBlock Text="登录 Windows 时在后台自动启动 FileTabs，不显示主窗口，只在系统托盘运行。"
+                                           Style="{StaticResource SettingsRowHint}"/>
+                            </StackPanel>
                             <ui:ToggleSwitch x:Name="StartWithWindowsCheckBox" Grid.Column="1"
                                              Margin="16,0,0,0" VerticalAlignment="Center"
-                                             AutomationProperties.Name="登录 Windows 时自动启动 FileTabs"/>
+                                             AutomationProperties.Name="开机静默启动"/>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource SettingsRow}">
@@ -816,7 +885,7 @@
                     </DockPanel>
                     <Border Style="{StaticResource SettingsRow}">
                         <StackPanel>
-                            <TextBlock Text="点击按键后直接按下新组合；Esc 取消，Delete 或 Backspace 删除。也可以直接点某一行的「删除」。可用 Ctrl 或 Alt（可加 Shift）搭配字母、数字、符号、方向键、翻页键和 Tab，F1–F12 也可以单按。改绑或删除某个动作后，它的备用按键会一并停用。"
+                            <TextBlock Text="点击按键后直接按下新组合；Esc 取消。悬停按键后点 X，或按 Delete 删除。可用 Ctrl 或 Alt（可加 Shift）搭配字母、数字、符号、方向键、翻页键和 Tab，F1–F12 也可以单按。改绑或删除某个动作后，它的备用按键会一并停用。"
                                        Style="{StaticResource SettingsRowHint}" Margin="0,0,0,0"/>
                             <TextBlock x:Name="ShortcutHintText" Style="{StaticResource SettingsRowHint}"
                                        Margin="0,8,0,0" Visibility="Collapsed"/>
@@ -834,7 +903,6 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="150"/>
                                                 <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
                                                 <TextBlock Text="{Binding DisplayName}"
@@ -845,25 +913,29 @@
                                             </StackPanel>
                                             <!-- 捕获按钮的无障碍名称沿用内容（当前按键），
                                                  HelpText 补上这一行对应的动作名，
-                                                 否则读屏里只会念出十个“Ctrl+…”。 -->
-                                            <Button Grid.Column="1" Style="{StaticResource ShortcutCaptureButton}"
-                                                    Content="{Binding Display}"
-                                                    Tag="{Binding Action}"
-                                                    PreviewKeyDown="ShortcutCapture_PreviewKeyDown"
-                                                    GotFocus="ShortcutCapture_GotFocus"
-                                                    Click="ShortcutCapture_GotFocus"
-                                                    LostFocus="ShortcutCapture_LostFocus"
-                                                    AutomationProperties.HelpText="{Binding DisplayName}"
-                                                    ToolTip="点击后按下新组合键"/>
-                                            <Button Grid.Column="2" Content="删除" Height="28" Padding="10,0"
-                                                    Margin="8,0,0,0" Click="ShortcutClear_Click"
-                                                    IsEnabled="{Binding HasBinding}"
-                                                    Style="{StaticResource SettingsButton}"
-                                                    AutomationProperties.HelpText="{Binding DisplayName}"
-                                                    ToolTip="删除这一项的快捷键"
-                                                    Tag="{Binding Action}"/>
-                                            <Button Grid.Column="3" Content="重置" Height="28" Padding="10,0"
-                                                    Margin="6,0,0,0" Click="ShortcutReset_Click"
+                                                 否则读屏里只会念出十个“Ctrl+…”。
+                                                 悬停时右侧出现 X，点它或按 Delete 删除绑定。 -->
+                                            <Grid Grid.Column="1">
+                                                <Button Style="{StaticResource ShortcutCaptureButton}"
+                                                        Content="{Binding Display}"
+                                                        Tag="{Binding Action}"
+                                                        PreviewKeyDown="ShortcutCapture_PreviewKeyDown"
+                                                        GotFocus="ShortcutCapture_GotFocus"
+                                                        Click="ShortcutCapture_GotFocus"
+                                                        LostFocus="ShortcutCapture_LostFocus"
+                                                        AutomationProperties.HelpText="{Binding DisplayName}"
+                                                        ToolTip="点击后按下新组合键；悬停点 X 或按 Delete 删除"/>
+                                                <Button Style="{StaticResource ShortcutClearButton}"
+                                                        Click="ShortcutClear_Click"
+                                                        Tag="{Binding Action}"
+                                                        AutomationProperties.Name="删除快捷键"
+                                                        AutomationProperties.HelpText="{Binding DisplayName}"
+                                                        ToolTip="删除这一项的快捷键">
+                                                    <local:LucideIcon Kind="X" Width="12" Height="12"/>
+                                                </Button>
+                                            </Grid>
+                                            <Button Grid.Column="2" Content="重置" Height="28" Padding="10,0"
+                                                    Margin="8,0,0,0" Click="ShortcutReset_Click"
                                                     Style="{StaticResource SettingsButton}"
                                                     AutomationProperties.HelpText="{Binding DisplayName}"
                                                     Tag="{Binding Action}"/>
