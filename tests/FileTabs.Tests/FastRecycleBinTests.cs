@@ -15,7 +15,22 @@ public sealed class FastRecycleBinTests : IDisposable
 
     public FastRecycleBinTests()
     {
+        FastRecycleBin.ResetCacheForTests();
         Directory.CreateDirectory(_root);
+    }
+
+    private static byte[] WriteVersion2Metadata(string bin, string suffix, long size = 0)
+    {
+        var header = FastRecycleBin.BuildMetadataHeader(
+            size, DateTime.UtcNow, @"D:\Bench\sample.bin");
+        File.WriteAllBytes(Path.Combine(bin, "$I" + suffix), header);
+        return header;
+    }
+
+    private static void BumpDirectoryStamp(string bin)
+    {
+        var next = Directory.GetLastWriteTimeUtc(bin).AddSeconds(5);
+        Directory.SetLastWriteTimeUtc(bin, next);
     }
 
     public void Dispose()
@@ -252,6 +267,120 @@ public sealed class FastRecycleBinTests : IDisposable
             Assert.Equal(FastRecycleOutcome.NotEligible, FastRecycleBin.TryRecycleCore(plan, batch: batch));
             Assert.True(File.Exists(source));
         }
+    }
+
+    [Fact]
+    public void BinCache_HitSkipsRescanAndUsesVolumeGuidKey()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var header = WriteVersion2Metadata(bin, "CACHE1");
+        File.WriteAllBytes(Path.Combine(bin, "$RCACHE1"), new byte[123]);
+        const string volumeGuid = "Vol{GUID-CACHE-TEST-1}";
+
+        var first = new FastRecycleBin.Batch().GetBin(bin, default, volumeGuid);
+        Assert.True(first.Eligible);
+        Assert.Equal(123 + header.Length, first.Usage);
+        Assert.Equal(1, first.MetadataCount);
+        Assert.Equal(0, FastRecycleBin.BinCacheHits);
+        Assert.Equal(1, FastRecycleBin.BinCacheMisses);
+
+        // 新 Batch 再次校验：目录时间未变，直接命中卷 GUID 缓存。
+        var second = new FastRecycleBin.Batch().GetBin(bin, default, volumeGuid);
+        Assert.True(second.Eligible);
+        Assert.Equal(123 + header.Length, second.Usage);
+        Assert.Equal(1, second.MetadataCount);
+        Assert.Equal(1, FastRecycleBin.BinCacheHits);
+        Assert.Equal(1, FastRecycleBin.BinCacheMisses);
+    }
+
+    [Fact]
+    public void BinCache_ExternalChangeInvalidatesAndRescans()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var firstHeader = WriteVersion2Metadata(bin, "ORIG01");
+        File.WriteAllBytes(Path.Combine(bin, "$RORIG01"), new byte[100]);
+        const string volumeGuid = "Vol{GUID-CACHE-TEST-2}";
+
+        var before = new FastRecycleBin.Batch().GetBin(bin, default, volumeGuid);
+        Assert.Equal(100 + firstHeader.Length, before.Usage);
+
+        // 模拟外部进程往回收站新增条目：目录 LastWriteTimeUtc 改变。
+        var externalHeader = WriteVersion2Metadata(bin, "EXT001");
+        File.WriteAllBytes(Path.Combine(bin, "$REXT001"), new byte[250]);
+        BumpDirectoryStamp(bin);
+
+        var after = new FastRecycleBin.Batch().GetBin(bin, default, volumeGuid);
+        Assert.True(after.Eligible);
+        Assert.Equal(2, after.MetadataCount);
+        Assert.Equal(
+            100 + firstHeader.Length + 250 + externalHeader.Length, after.Usage);
+        Assert.Equal(2, FastRecycleBin.BinCacheMisses);
+        Assert.Equal(0, FastRecycleBin.BinCacheHits);
+    }
+
+    [Fact]
+    public void BinCache_RecordAddsIncrementallyAndNextBatchHits()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var existingHeader = WriteVersion2Metadata(bin, "BASE01");
+        File.WriteAllBytes(Path.Combine(bin, "$RBASE01"), new byte[50]);
+        const string volumeGuid = "Vol{GUID-CACHE-TEST-3}";
+        var initialUsage = 50 + existingHeader.Length;
+
+        var batch = new FastRecycleBin.Batch();
+        var source = Path.Combine(_root, "added.txt");
+        File.WriteAllBytes(source, new byte[40]);
+        var deletedAt = DateTime.UtcNow;
+        var plan = new FastRecyclePlan(
+            source, bin, "ADD001", 40, 10 * 1024 * 1024, false, deletedAt, volumeGuid);
+
+        Assert.Equal(FastRecycleOutcome.Recycled,
+            FastRecycleBin.TryRecycleCore(plan, batch: batch));
+        var newMetadata = FastRecycleBin.BuildMetadataHeader(40, deletedAt, source);
+
+        var next = new FastRecycleBin.Batch().GetBin(bin, default, volumeGuid);
+        Assert.True(next.Eligible);
+        Assert.Equal(2, next.MetadataCount);
+        Assert.Equal(initialUsage + 40 + newMetadata.Length, next.Usage);
+        Assert.Equal(1, FastRecycleBin.BinCacheHits);
+        Assert.Equal(1, FastRecycleBin.BinCacheMisses);
+    }
+
+    [Fact]
+    public void BinCache_QuotaShortfallStillFallsBackConservatively()
+    {
+        var bin = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(bin);
+        var header = WriteVersion2Metadata(bin, "QUOT01");
+        File.WriteAllBytes(Path.Combine(bin, "$RQUOT01"), new byte[100]);
+        const string volumeGuid = "Vol{GUID-CACHE-TEST-4}";
+        var usage = 100 + header.Length;
+        // 先建立缓存快照。
+        var cached = new FastRecycleBin.Batch().GetBin(bin, default, volumeGuid);
+        Assert.Equal(usage, cached.Usage);
+
+        var source = Path.Combine(_root, "too-big.txt");
+        File.WriteAllBytes(source, new byte[60]);
+        // 剩余配额只有 10 字节，条目 60 字节必须在搬移前拒绝。
+        var plan = new FastRecyclePlan(
+            source, bin, "OVER01", 60, usage + 10, false, DateTime.UtcNow, volumeGuid);
+        var batch = new FastRecycleBin.Batch();
+        Assert.Equal(FastRecycleOutcome.NotEligible,
+            FastRecycleBin.TryRecycleCore(plan, batch: batch));
+
+        Assert.True(File.Exists(source));
+        Assert.False(File.Exists(Path.Combine(bin, "$IOVER01")));
+        Assert.False(File.Exists(Path.Combine(bin, "$ROVER01")));
+        Assert.Equal(1, FastRecycleBin.BinCacheHits);
+    }
+
+    [Fact]
+    public void BinCache_DefaultsToSixtySecondTtl()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(60), FastRecycleBin.BinCacheTtl);
     }
 
     [Fact]
