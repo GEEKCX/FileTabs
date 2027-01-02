@@ -1,0 +1,98 @@
+{
+  "tool": "FileTabs",
+  "version": "1.8.1",
+  "runtime": "win-x64",
+  "mode": "hdd",
+  "timestamp": "2027-01-02T20:17:50+08:00",
+  "items": [
+    {
+      "name": "move_fast",
+      "count": 2000,
+      "setup_ms": 1971,
+      "samples": 3,
+      "samplesMs": [
+        1085.8,
+        1341.8,
+        1254.3
+      ],
+      "mean": 1227.3,
+      "medianMs": 1254.3,
+      "p50": 1254.3,
+      "p95": 1341.8,
+      "min": 1085.8,
+      "max": 1341.8,
+      "note": "MoveFileEx 逐项，3 次采样，磁盘类型 机械盘/不在加速范围"
+    },
+    {
+      "name": "move_shell",
+      "count": 2000,
+      "setup_ms": 0,
+      "samples": 3,
+      "samplesMs": [
+        8197.6,
+        6182.5,
+        6258.9
+      ],
+      "mean": 6879.7,
+      "medianMs": 6258.9,
+      "p50": 6258.9,
+      "p95": 8197.6,
+      "min": 6182.5,
+      "max": 8197.6,
+      "note": "IFileOperation，3 次采样"
+    },
+    {
+      "name": "copy_hdd",
+      "count": 500,
+      "setup_ms": 177.3,
+      "samples": 3,
+      "samplesMs": [
+        1891,
+        1589.1,
+        1679.6
+      ],
+      "mean": 1719.9,
+      "medianMs": 1679.6,
+      "p50": 1679.6,
+      "p95": 1891,
+      "min": 1589.1,
+      "max": 1891,
+      "note": "系统引擎 IFileOperation（机械盘快速传输回退路径），3 次采样，磁盘类型 机械盘/不在加速范围"
+    },
+    {
+      "name": "dir_cleanup_scan",
+      "count": 10000,
+      "setup_ms": 3978.8,
+      "samples": 3,
+      "samplesMs": [
+        76.8,
+        17.6,
+        19.5
+      ],
+      "mean": 38,
+      "medianMs": 19.5,
+      "p50": 19.5,
+      "p95": 76.8,
+      "min": 17.6,
+      "max": 76.8,
+      "note": "10,000 个文件的多层目录，3 次采样"
+    },
+    {
+      "name": "recycle_quota_check",
+      "count": 1,
+      "samples": 3,
+      "samplesMs": [
+        5.8,
+        0.3,
+        0.2
+      ],
+      "mean": 2.1,
+      "medianMs": 0.3,
+      "p50": 0.3,
+      "p95": 5.8,
+      "min": 0.2,
+      "max": 5.8,
+      "note": "只读校验目标卷回收站配额与 $I 元数据，3 次采样；配额 190756 MB，已用 0 MB，$I 0 个，可用=True"
+    }
+  ]
+}
